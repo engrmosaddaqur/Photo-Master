@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PRESETS } from '../presets/library';
 import { analyzeImageMetrics, computeAutoCropSuggestions, computeAutoEnhance, extractImageMetadata, recommendPresetsOffline } from '../preset-engine/analyzer';
-import { combineParameters, DEFAULT_PARAMETERS, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
+import { combineParameters, DEFAULT_PARAMETERS, DEFAULT_TRANSFORM, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
+import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
   AndroidTabId,
   AutoCropSuggestion,
@@ -22,6 +23,7 @@ import {
   TemplateDefinition,
   ThemeMode,
   ToolId,
+  TransformParams,
   WorkspacePlatformMode,
 } from '../types/editor';
 import { SAMPLE_PHOTOS, fileToDataUrl, loadImageElement, urlToDataUrl } from '../services/samplePhotos';
@@ -50,9 +52,23 @@ import {
 } from '../export/exporter';
 import { computeAutoBlendForDocument } from '../layers/autoBlend';
 import { BatchSourceItem } from '../services/batchProcessor';
+import { getSystemPrefersDark, resolveThemeMode } from '../services/theme';
+import { buildResetAllDocument } from './documentOps';
+import { computeExifLensCorrection, ExifLensCorrectionResult } from '../services/lensCorrection';
+
+export interface AiDenoiseResult {
+  recommendedDenoise: number;
+  noiseSeverity: string;
+  lightingCondition: string;
+  edgeDetailPriority: string;
+  explanation: string;
+}
 
 interface EditorContextValue {
   theme: ThemeMode;
+  resolvedTheme: 'dark' | 'light';
+  systemPrefersDark: boolean;
+  setThemeMode: (m: ThemeMode) => void;
   toggleTheme: () => void;
   platformMode: WorkspacePlatformMode;
   setPlatformMode: (m: WorkspacePlatformMode) => void;
@@ -69,6 +85,7 @@ interface EditorContextValue {
   closeDocument: (id: string) => void;
   savedProjects: PhotoDocument[];
   openSamplePhoto: (url: string, name: string) => Promise<void>;
+  openCapturedPhoto: (dataUrl: string, width: number, height: number, name: string) => Promise<void>;
   importImageFiles: (files: FileList | File[]) => Promise<void>;
   openProjectRecord: (project: PhotoDocument) => void;
   deleteSavedProject: (id: string) => Promise<void>;
@@ -97,6 +114,8 @@ interface EditorContextValue {
   renameCustomPreset: (presetId: string, newName: string) => void;
   deleteCustomPreset: (presetId: string) => void;
   importPresetsJson: (rawJson: string) => number;
+  importCubeLut: (cubeText: string, fileName?: string) => PresetDefinition;
+  exportCurrentCubeLut: () => void;
   restoreBuiltinPresets: () => void;
 
   // Signature Feature, Auto Enhance & Auto-Crop
@@ -117,6 +136,10 @@ interface EditorContextValue {
   updateManualAdjustment: <K extends keyof PresetParameters>(key: K, value: PresetParameters[K]) => void;
   updateManualAdjustmentsBatch: (patch: Partial<PresetParameters>, label?: string) => void;
   commitAdjustmentHistory: (label: string) => void;
+  isPreviewDragging: boolean;
+  setIsPreviewDragging: (v: boolean) => void;
+  activeLocalMaskId: string | null;
+  setActiveLocalMaskId: (id: string | null) => void;
 
   // Layers
   selectLayer: (layerId: string) => void;
@@ -130,6 +153,10 @@ interface EditorContextValue {
   updateLayerProps: (layerId: string, patch: Partial<LayerItem>, pushHist?: boolean) => void;
   groupSelectedLayer: () => void;
   toggleLayerMask: (layerId: string) => void;
+  isPaintingMask: boolean;
+  setIsPaintingMask: (v: boolean) => void;
+  maskPaintMode: 'reveal' | 'hide';
+  setMaskPaintMode: (m: 'reveal' | 'hide') => void;
   autoBlendLayers: (targetLayerId?: string) => Promise<void>;
   flattenAndExportLayer: (layerId: string) => Promise<void>;
   importImageAsLayer: (file: File) => Promise<void>;
@@ -160,6 +187,7 @@ interface EditorContextValue {
   selection: SelectionRect | null;
   setSelection: (s: SelectionRect | null) => void;
   applyCropRect: (crop: CropRect | null) => void;
+  updateTransform: (patch: Partial<TransformParams>, historyLabel?: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -183,6 +211,8 @@ interface EditorContextValue {
   performAiInstruction: (instruction: string) => Promise<{ title: string; explanation: string } | null>;
   performAiDescribe: () => Promise<{ description: string; lightingAssessment: string; dominantMood: string; suggestions: Array<{ title: string; instruction: string }> } | null>;
   askAiAssistant: (message: string) => Promise<{ reply: string; applied: boolean }>;
+  analyzeAiDenoise: () => Promise<AiDenoiseResult | null>;
+  applyAutoLensCorrection: () => ExifLensCorrectionResult | null;
 
   // Templates & Workspace UI
   applyTemplateToDocument: (tpl: TemplateDefinition, customHeadline?: string, customSubheadline?: string) => Promise<void>;
@@ -210,6 +240,10 @@ interface EditorContextValue {
   setAboutModalOpen: (v: boolean) => void;
   shortcutsModalOpen: boolean;
   setShortcutsModalOpen: (v: boolean) => void;
+  settingsModalOpen: boolean;
+  setSettingsModalOpen: (v: boolean) => void;
+  cameraModalOpen: boolean;
+  setCameraModalOpen: (v: boolean) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -247,6 +281,7 @@ function createDocumentFromData(
     manualAdjustments: {},
     layers: structuredClone(initialLayers),
     crop: null,
+    transform: { ...DEFAULT_TRANSFORM },
   };
   return {
     id: makeId('doc'),
@@ -260,6 +295,7 @@ function createDocumentFromData(
     layers: initialLayers,
     selectedLayerId: baseLayerId,
     crop: null,
+    transform: { ...DEFAULT_TRANSFORM },
     history: [initialHistory],
     historyIndex: 0,
     createdAt: Date.now(),
@@ -269,6 +305,7 @@ function createDocumentFromData(
 
 export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setTheme] = useState<ThemeMode>(() => loadLocalMeta<ThemeMode>('theme', 'dark'));
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
   const [platformMode, setPlatformMode] = useState<WorkspacePlatformMode>('auto');
   const [viewportWidth, setViewportWidth] = useState<number>(
     typeof window !== 'undefined' ? window.innerWidth : 1440
@@ -311,6 +348,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [splitPosition, setSplitPosition] = useState<number>(50);
   const [selection, setSelection] = useState<SelectionRect | null>(null);
   const [sampledColor, setSampledColor] = useState<string>('#f59e0b');
+  const [isPreviewDragging, setIsPreviewDragging] = useState<boolean>(false);
+  const [activeLocalMaskId, setActiveLocalMaskId] = useState<string | null>(null);
+  const [isPaintingMask, setIsPaintingMask] = useState<boolean>(false);
+  const [maskPaintMode, setMaskPaintMode] = useState<'reveal' | 'hide'>('reveal');
 
   const [isProcessingAi, setIsProcessingAi] = useState<boolean>(false);
   const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
@@ -337,6 +378,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [workflowModalType, setWorkflowModalType] = useState<'portrait' | 'landscape' | 'product' | 'social' | null>(null);
   const [aboutModalOpen, setAboutModalOpen] = useState<boolean>(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -346,20 +389,48 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     toastTimer.current = window.setTimeout(() => setToastMessage(null), 3200);
   }, []);
 
-  // Theme sync with <html> class
+  // Listen to OS/browser prefers-color-scheme changes for System Theme mode
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemPrefersDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const resolvedTheme = useMemo(
+    () => resolveThemeMode(theme, systemPrefersDark),
+    [theme, systemPrefersDark]
+  );
+
+  // Theme sync with <html> class (leveraging CSS @custom-variant dark)
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    if (resolvedTheme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
     saveMetaValue('theme', theme);
-  }, [theme]);
+  }, [resolvedTheme, theme]);
+
+  const setThemeMode = useCallback(
+    (m: ThemeMode) => {
+      setTheme(m);
+      const nextResolved = resolveThemeMode(m, systemPrefersDark);
+      showToast(
+        m === 'system'
+          ? `Theme synced to System (${nextResolved === 'dark' ? 'Dark' : 'Light'})`
+          : `Switched to ${nextResolved === 'dark' ? 'Dark' : 'Light'} mode`
+      );
+    },
+    [showToast, systemPrefersDark]
+  );
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+  }, [resolvedTheme]);
 
   // Responsive viewport listener
   useEffect(() => {
@@ -388,6 +459,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const loaded = await urlToDataUrl(defaultSample.url, 1600);
         if (!mounted) return;
         const doc = createDocumentFromData(defaultSample.name, loaded.dataUrl, loaded.width, loaded.height);
+        if (defaultSample.exif) {
+          doc.exif = { ...defaultSample.exif };
+        }
         setDocuments([doc]);
         setActiveDocId(doc.id);
       } catch {
@@ -487,6 +561,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               manualAdjustments: structuredClone(updated.manualAdjustments),
               layers: structuredClone(updated.layers),
               crop: updated.crop ? { ...updated.crop } : null,
+              transform: updated.transform ? { ...updated.transform } : { ...DEFAULT_TRANSFORM },
             };
             const truncated = updated.history.slice(0, updated.historyIndex + 1);
             const nextHistory = [...truncated, entry].slice(-30);
@@ -518,6 +593,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(`Opened ${name}`);
   }, [showToast]);
 
+  const openCapturedPhoto = useCallback(
+    async (dataUrl: string, width: number, height: number, name: string) => {
+      const doc = createDocumentFromData(name, dataUrl, width, height);
+      doc.exif = {
+        captureDate: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        cameraMakeModel: 'Device Camera',
+      };
+      await saveProjectToDb(doc);
+      setSavedProjects((prev) => [doc, ...prev]);
+      setDocuments((prev) => [...prev, doc]);
+      setActiveDocId(doc.id);
+      setRecommendations([]);
+      setRecommendationSummary(null);
+      setAutoCropSuggestions([]);
+      setAutoCropSubject(null);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      setAndroidEditorOpen(true);
+      showToast(`Captured "${name}" — ready to edit`);
+    },
+    [showToast]
+  );
+
   const importImageFiles = useCallback(async (files: FileList | File[]) => {
     const arr = Array.from(files);
     for (const file of arr) {
@@ -537,13 +635,20 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const loaded = await fileToDataUrl(file, 2200);
       const doc = createDocumentFromData(loaded.name, loaded.dataUrl, loaded.width, loaded.height);
+      if (loaded.exif) {
+        doc.exif = loaded.exif;
+      }
       setDocuments((prev) => [...prev, doc]);
       setActiveDocId(doc.id);
       setRecommendations([]);
       setRecommendationSummary(null);
       setZoom(1);
       setPan({ x: 0, y: 0 });
-      showToast(`Imported ${loaded.name}`);
+      showToast(
+        loaded.exif?.cameraMakeModel
+          ? `Imported ${loaded.name} (${loaded.exif.cameraMakeModel} EXIF detected)`
+          : `Imported ${loaded.name}`
+      );
     }
   }, [showToast]);
 
@@ -653,18 +758,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const resetAllEdits = useCallback(() => {
-    mutateActiveDoc(
-      (doc) => ({
-        ...doc,
-        activePresetId: null,
-        presetIntensity: 100,
-        manualAdjustments: {},
-        crop: null,
-      }),
-      'Reset to Original'
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== (activeDocId ?? prev[0]?.id)) return doc;
+        return buildResetAllDocument(doc);
+      })
     );
-    showToast('Reset to original photo');
-  }, [mutateActiveDoc, showToast]);
+    showToast('Reset all adjustments to original (history preserved)');
+  }, [activeDocId, showToast]);
 
   const toggleFavoritePreset = useCallback((presetId: string) => {
     setFavoritePresetIds((prev) => {
@@ -751,6 +852,34 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(`Imported ${imported.length} preset(s)`);
     return imported.length;
   }, [showToast]);
+
+  const importCubeLut = useCallback(
+    (cubeText: string, fileName?: string) => {
+      const lutPreset = parseCubeLutToPreset(cubeText, fileName);
+      setCustomPresets((prev) => {
+        const next = [lutPreset, ...prev];
+        saveCustomPresetsLocal(next);
+        return next;
+      });
+      applyPreset(lutPreset.id, 100);
+      showToast(`Imported 3D LUT "${lutPreset.name}"`);
+      return lutPreset;
+    },
+    [applyPreset, showToast]
+  );
+
+  const exportCurrentCubeLut = useCallback(() => {
+    const combined = combineParameters(
+      activePreset?.parameters,
+      activeDoc?.presetIntensity ?? 100,
+      activeDoc?.manualAdjustments
+    );
+    const title = activePreset?.name ?? activeDoc?.name?.replace(/\.[^.]+$/, '') ?? 'PHOTO MASTER LUT';
+    const cubeStr = exportPresetToCubeLut(title, combined, 17);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'photo-master';
+    triggerBlobDownload(new Blob([cubeStr], { type: 'text/plain;charset=utf-8' }), `${slug}.cube`);
+    showToast(`Exported ${slug}.cube (17×17×17 3D LUT)`);
+  }, [activeDoc?.manualAdjustments, activeDoc?.name, activeDoc?.presetIntensity, activePreset?.name, activePreset?.parameters, showToast]);
 
   const restoreBuiltinPresets = useCallback(() => {
     setFavoritePresetIds(['portrait-natural', 'cinema-teal-orange', 'land-nature-vibrance']);
@@ -1216,6 +1345,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 opacity: 100,
                 blendMode: 'source-over',
                 rasterDataUrl: loaded.dataUrl,
+                x: 0.1,
+                y: 0.1,
+                width: 0.8,
+                height: 0.8,
               },
               ...doc.layers,
             ],
@@ -1234,6 +1367,23 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const applyCropRect = useCallback(
     (crop: CropRect | null) => {
       mutateActiveDoc((doc) => ({ ...doc, crop }), crop ? 'Crop Image' : 'Reset Crop');
+    },
+    [mutateActiveDoc]
+  );
+
+  const updateTransform = useCallback(
+    (patch: Partial<TransformParams>, historyLabel?: string) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          transform: {
+            ...DEFAULT_TRANSFORM,
+            ...(doc.transform ?? {}),
+            ...patch,
+          },
+        }),
+        historyLabel
+      );
     },
     [mutateActiveDoc]
   );
@@ -1306,6 +1456,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           manualAdjustments: structuredClone(snap.manualAdjustments),
           layers: structuredClone(snap.layers),
           crop: snap.crop ? { ...snap.crop } : null,
+          transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
           historyIndex: targetIdx,
         };
       })
@@ -1325,6 +1476,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           manualAdjustments: structuredClone(snap.manualAdjustments),
           layers: structuredClone(snap.layers),
           crop: snap.crop ? { ...snap.crop } : null,
+          transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
           historyIndex: targetIdx,
         };
       })
@@ -1344,6 +1496,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             manualAdjustments: structuredClone(snap.manualAdjustments),
             layers: structuredClone(snap.layers),
             crop: snap.crop ? { ...snap.crop } : null,
+            transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
             historyIndex: index,
           };
         })
@@ -1685,6 +1838,82 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc, mutateActiveDoc]
   );
 
+  const analyzeAiDenoise = useCallback(async (): Promise<AiDenoiseResult | null> => {
+    if (!activeDoc) return null;
+    setIsProcessingAi(true);
+    setAiStatusMessage('Analyzing low-light sensor noise & edge detail...');
+    setAiError(null);
+    try {
+      const img = await loadImageElement(activeDoc.originalDataUrl);
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = Math.max(160, Math.round((img.height / img.width) * 320));
+      const ctx = c.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+
+      const resp = await fetch('/api/ai/analyze-denoise', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: c.toDataURL('image/jpeg', 0.85),
+          exif: activeDoc.exif,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.message || 'AI Denoise analysis failed');
+
+      const recommended = Math.max(0, Math.min(100, Math.round(Number(data.recommendedDenoise) || 0)));
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          manualAdjustments: {
+            ...doc.manualAdjustments,
+            denoise: recommended,
+          },
+        }),
+        `AI Denoise (${recommended}%)`
+      );
+      showToast(`AI Denoise tuned to ${recommended}% (${data.noiseSeverity || 'Balanced'})`);
+      return {
+        recommendedDenoise: recommended,
+        noiseSeverity: String(data.noiseSeverity ?? 'Evaluated'),
+        lightingCondition: String(data.lightingCondition ?? 'Detected'),
+        edgeDetailPriority: String(data.edgeDetailPriority ?? 'Fine edges protected'),
+        explanation: String(data.explanation ?? 'Edge-preserving noise reduction calibrated.'),
+      };
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'AI Denoise analysis failed');
+      return null;
+    } finally {
+      setIsProcessingAi(false);
+      setAiStatusMessage(null);
+    }
+  }, [activeDoc, mutateActiveDoc, showToast]);
+
+  const applyAutoLensCorrection = useCallback((): ExifLensCorrectionResult | null => {
+    if (!activeDoc) return null;
+    const solved = computeExifLensCorrection(activeDoc.exif);
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        manualAdjustments: {
+          ...doc.manualAdjustments,
+          lensCorrection: {
+            enabled: true,
+            distortion: solved.distortion,
+            chromaticAberration: solved.chromaticAberration,
+            vignetteCorrection: solved.vignetteCorrection,
+            profileLabel: solved.profileLabel,
+          },
+        },
+      }),
+      'Auto Lens Correction (EXIF)'
+    );
+    showToast(`Lens correction applied (${solved.profileLabel})`);
+    return solved;
+  }, [activeDoc, mutateActiveDoc, showToast]);
+
   // Apply Template
   const applyTemplateToDocument = useCallback(
     async (tpl: TemplateDefinition, customHeadline?: string, customSubheadline?: string) => {
@@ -1888,6 +2117,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const value: EditorContextValue = {
     theme,
+    resolvedTheme,
+    systemPrefersDark,
+    setThemeMode,
     toggleTheme,
     platformMode,
     setPlatformMode,
@@ -1902,6 +2134,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     closeDocument,
     savedProjects,
     openSamplePhoto,
+    openCapturedPhoto,
     importImageFiles,
     openProjectRecord,
     deleteSavedProject,
@@ -1928,6 +2161,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     renameCustomPreset,
     deleteCustomPreset,
     importPresetsJson,
+    importCubeLut,
+    exportCurrentCubeLut,
     restoreBuiltinPresets,
     recommendations,
     recommendationSummary,
@@ -1944,6 +2179,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateManualAdjustment,
     updateManualAdjustmentsBatch,
     commitAdjustmentHistory,
+    isPreviewDragging,
+    setIsPreviewDragging,
+    activeLocalMaskId,
+    setActiveLocalMaskId,
     selectLayer,
     addLayer,
     duplicateLayer,
@@ -1955,6 +2194,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLayerProps,
     groupSelectedLayer,
     toggleLayerMask,
+    isPaintingMask,
+    setIsPaintingMask,
+    maskPaintMode,
+    setMaskPaintMode,
     autoBlendLayers,
     flattenAndExportLayer,
     importImageAsLayer,
@@ -1983,6 +2226,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     selection,
     setSelection,
     applyCropRect,
+    updateTransform,
     undo,
     redo,
     canUndo,
@@ -2004,6 +2248,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     performAiInstruction,
     performAiDescribe,
     askAiAssistant,
+    analyzeAiDenoise,
+    applyAutoLensCorrection,
     applyTemplateToDocument,
     rightPanelTab,
     setRightPanelTab,
@@ -2029,6 +2275,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAboutModalOpen,
     shortcutsModalOpen,
     setShortcutsModalOpen,
+    settingsModalOpen,
+    setSettingsModalOpen,
+    cameraModalOpen,
+    setCameraModalOpen,
     toastMessage,
     showToast,
   };

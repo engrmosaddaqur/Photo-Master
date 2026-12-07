@@ -1,4 +1,39 @@
-import { PresetDefinition, PresetParameters } from '../types/editor';
+import {
+  HslChannelKey,
+  HslMixerParams,
+  LocalAdjustmentMask,
+  Lut3dData,
+  PresetDefinition,
+  PresetParameters,
+  ToneCurveParams,
+  ToneCurvePoint,
+  TransformParams,
+} from '../types/editor';
+
+export const DEFAULT_TRANSFORM: TransformParams = {
+  rotation90: 0,
+  straighten: 0,
+  flipH: false,
+  flipV: false,
+  perspectiveV: 0,
+  perspectiveH: 0,
+};
+
+export const DEFAULT_HSL_MIXER: HslMixerParams = {
+  reds: { hue: 0, saturation: 0, luminance: 0 },
+  oranges: { hue: 0, saturation: 0, luminance: 0 },
+  yellows: { hue: 0, saturation: 0, luminance: 0 },
+  greens: { hue: 0, saturation: 0, luminance: 0 },
+  blues: { hue: 0, saturation: 0, luminance: 0 },
+  purples: { hue: 0, saturation: 0, luminance: 0 },
+};
+
+export const DEFAULT_TONE_CURVE: ToneCurveParams = {
+  rgb: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+  r: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+  g: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+  b: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+};
 
 export const DEFAULT_PARAMETERS: PresetParameters = {
   exposure: 0,
@@ -42,6 +77,17 @@ export const DEFAULT_PARAMETERS: PresetParameters = {
     watercolor: 0,
     highPass: 0,
   },
+  lensCorrection: {
+    enabled: false,
+    distortion: 0,
+    chromaticAberration: 0,
+    vignetteCorrection: 0,
+    profileLabel: '',
+  },
+  hsl: structuredClone(DEFAULT_HSL_MIXER),
+  toneCurve: structuredClone(DEFAULT_TONE_CURVE),
+  localMasks: [],
+  lut3d: null,
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -50,6 +96,31 @@ function clamp(val: number, min: number, max: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function normalizeHsl(partial?: Partial<HslMixerParams>): HslMixerParams {
+  const keys: HslChannelKey[] = ['reds', 'oranges', 'yellows', 'greens', 'blues', 'purples'];
+  const out = structuredClone(DEFAULT_HSL_MIXER);
+  if (!partial) return out;
+  for (const k of keys) {
+    if (partial[k]) {
+      out[k] = {
+        hue: clamp(partial[k].hue ?? 0, -45, 45),
+        saturation: clamp(partial[k].saturation ?? 0, -80, 80),
+        luminance: clamp(partial[k].luminance ?? 0, -60, 60),
+      };
+    }
+  }
+  return out;
+}
+
+function normalizeToneCurve(partial?: Partial<ToneCurveParams>): ToneCurveParams {
+  return {
+    rgb: partial?.rgb?.length ? structuredClone(partial.rgb) : structuredClone(DEFAULT_TONE_CURVE.rgb),
+    r: partial?.r?.length ? structuredClone(partial.r) : structuredClone(DEFAULT_TONE_CURVE.r),
+    g: partial?.g?.length ? structuredClone(partial.g) : structuredClone(DEFAULT_TONE_CURVE.g),
+    b: partial?.b?.length ? structuredClone(partial.b) : structuredClone(DEFAULT_TONE_CURVE.b),
+  };
 }
 
 export function normalizeParameters(partial?: Partial<PresetParameters>): PresetParameters {
@@ -65,6 +136,14 @@ export function normalizeParameters(partial?: Partial<PresetParameters>): Preset
       ...DEFAULT_PARAMETERS.creative,
       ...(partial.creative ?? {}),
     },
+    lensCorrection: {
+      ...DEFAULT_PARAMETERS.lensCorrection,
+      ...(partial.lensCorrection ?? {}),
+    },
+    hsl: normalizeHsl(partial.hsl),
+    toneCurve: normalizeToneCurve(partial.toneCurve),
+    localMasks: partial.localMasks ? structuredClone(partial.localMasks) : [],
+    lut3d: partial.lut3d ?? null,
   };
 }
 
@@ -124,6 +203,28 @@ export function interpolateParameters(
       watercolor: lerp(0, target.creative.watercolor, t),
       highPass: lerp(0, target.creative.highPass, t),
     },
+    lensCorrection: {
+      enabled: target.lensCorrection.enabled && t > 0.1,
+      distortion: lerp(0, target.lensCorrection.distortion, t),
+      chromaticAberration: lerp(0, target.lensCorrection.chromaticAberration, t),
+      vignetteCorrection: lerp(0, target.lensCorrection.vignetteCorrection, t),
+      profileLabel: target.lensCorrection.profileLabel ?? '',
+    },
+    hsl: (() => {
+      const keys: HslChannelKey[] = ['reds', 'oranges', 'yellows', 'greens', 'blues', 'purples'];
+      const out = structuredClone(DEFAULT_HSL_MIXER);
+      for (const k of keys) {
+        out[k] = {
+          hue: lerp(0, target.hsl[k].hue, t),
+          saturation: lerp(0, target.hsl[k].saturation, t),
+          luminance: lerp(0, target.hsl[k].luminance, t),
+        };
+      }
+      return out;
+    })(),
+    toneCurve: t > 0.05 ? structuredClone(target.toneCurve) : structuredClone(DEFAULT_TONE_CURVE),
+    localMasks: t > 0.1 ? structuredClone(target.localMasks) : [],
+    lut3d: t > 0.1 ? target.lut3d : null,
   };
 }
 
@@ -188,6 +289,39 @@ export function combineParameters(
       watercolor: clamp(base.creative.watercolor + (m.creative?.watercolor ?? 0), 0, 100),
       highPass: clamp(base.creative.highPass + (m.creative?.highPass ?? 0), 0, 100),
     },
+    lensCorrection: {
+      enabled: m.lensCorrection?.enabled !== undefined ? m.lensCorrection.enabled : base.lensCorrection.enabled,
+      distortion: clamp(base.lensCorrection.distortion + (m.lensCorrection?.distortion ?? 0), -50, 50),
+      chromaticAberration: clamp(
+        base.lensCorrection.chromaticAberration + (m.lensCorrection?.chromaticAberration ?? 0),
+        0,
+        100
+      ),
+      vignetteCorrection: clamp(
+        base.lensCorrection.vignetteCorrection + (m.lensCorrection?.vignetteCorrection ?? 0),
+        0,
+        100
+      ),
+      profileLabel: m.lensCorrection?.profileLabel ?? base.lensCorrection.profileLabel,
+    },
+    hsl: (() => {
+      const keys: HslChannelKey[] = ['reds', 'oranges', 'yellows', 'greens', 'blues', 'purples'];
+      const out = structuredClone(base.hsl);
+      if (!m.hsl) return out;
+      for (const k of keys) {
+        if (m.hsl[k]) {
+          out[k] = {
+            hue: clamp(out[k].hue + (m.hsl[k].hue ?? 0), -45, 45),
+            saturation: clamp(out[k].saturation + (m.hsl[k].saturation ?? 0), -80, 80),
+            luminance: clamp(out[k].luminance + (m.hsl[k].luminance ?? 0), -60, 60),
+          };
+        }
+      }
+      return out;
+    })(),
+    toneCurve: m.toneCurve ? normalizeToneCurve(m.toneCurve) : base.toneCurve,
+    localMasks: m.localMasks !== undefined ? structuredClone(m.localMasks) : base.localMasks,
+    lut3d: m.lut3d !== undefined ? m.lut3d : base.lut3d,
   };
 }
 
@@ -220,6 +354,231 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
     Math.round(hue2rgb(hue) * 255),
     Math.round(hue2rgb(hue - 1 / 3) * 255),
   ];
+}
+
+function rgbToHslFloat(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h * 60, s, l];
+}
+
+function hslFloatToRgb(hDeg: number, s: number, l: number): [number, number, number] {
+  const hue = (((hDeg % 360) + 360) % 360) / 360;
+  if (s <= 0.0001) {
+    const v = clamp(l * 255, 0, 255);
+    return [v, v, v];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [hue2rgb(hue + 1 / 3) * 255, hue2rgb(hue) * 255, hue2rgb(hue - 1 / 3) * 255];
+}
+
+const HSL_BAND_CENTERS: Array<{ key: HslChannelKey; centerDeg: number; halfWidth: number }> = [
+  { key: 'reds', centerDeg: 0, halfWidth: 32 },
+  { key: 'oranges', centerDeg: 30, halfWidth: 28 },
+  { key: 'yellows', centerDeg: 60, halfWidth: 32 },
+  { key: 'greens', centerDeg: 125, halfWidth: 55 },
+  { key: 'blues', centerDeg: 215, halfWidth: 55 },
+  { key: 'purples', centerDeg: 288, halfWidth: 48 },
+];
+
+export function hasActiveHsl(hsl: HslMixerParams): boolean {
+  return Object.values(hsl).some(
+    (c) => Math.abs(c.hue) > 0.2 || Math.abs(c.saturation) > 0.2 || Math.abs(c.luminance) > 0.2
+  );
+}
+
+/**
+ * Evaluates a monotone piecewise cubic Hermite spline (Fritsch-Carlson) for a list of
+ * normalized [0..1] tone curve points into a 256-entry 0..255 Float32Array LUT.
+ */
+export function evaluateToneCurveLut(rawPoints?: ToneCurvePoint[]): Float32Array {
+  const lut = new Float32Array(256);
+  const pts = (rawPoints && rawPoints.length >= 2 ? [...rawPoints] : [{ x: 0, y: 0 }, { x: 1, y: 1 }])
+    .map((p) => ({ x: clamp(p.x, 0, 1), y: clamp(p.y, 0, 1) }))
+    .sort((a, b) => a.x - b.x);
+
+  const isIdentity =
+    pts.length === 2 &&
+    Math.abs(pts[0].x) < 0.001 &&
+    Math.abs(pts[0].y) < 0.001 &&
+    Math.abs(pts[1].x - 1) < 0.001 &&
+    Math.abs(pts[1].y - 1) < 0.001;
+  if (isIdentity) {
+    for (let i = 0; i < 256; i++) lut[i] = i;
+    return lut;
+  }
+
+  const n = pts.length;
+  const dxs: number[] = [];
+  const dys: number[] = [];
+  const ms: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = Math.max(0.0001, pts[i + 1].x - pts[i].x);
+    const dy = pts[i + 1].y - pts[i].y;
+    dxs.push(dx);
+    dys.push(dy);
+    ms.push(dy / dx);
+  }
+
+  const tangents = new Array<number>(n).fill(0);
+  tangents[0] = ms[0];
+  tangents[n - 1] = ms[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (ms[i - 1] * ms[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      const common = dxs[i - 1] + dxs[i];
+      tangents[i] = (3 * common) / ((common + dxs[i]) / ms[i - 1] + (common + dxs[i - 1]) / ms[i]);
+    }
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(ms[i]) < 1e-6) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    }
+  }
+
+  let seg = 0;
+  for (let v = 0; v < 256; v++) {
+    const x = v / 255;
+    if (x <= pts[0].x) {
+      lut[v] = pts[0].y * 255;
+      continue;
+    }
+    if (x >= pts[n - 1].x) {
+      lut[v] = pts[n - 1].y * 255;
+      continue;
+    }
+    while (seg < n - 2 && x > pts[seg + 1].x) seg++;
+    const dx = dxs[seg];
+    const t = (x - pts[seg].x) / dx;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + t;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+    const y = h00 * pts[seg].y + h10 * dx * tangents[seg] + h01 * pts[seg + 1].y + h11 * dx * tangents[seg + 1];
+    lut[v] = clamp(y * 255, 0, 255);
+  }
+  return lut;
+}
+
+/**
+ * Evaluates spatial influence weight [0..1] for a Radial or Linear Gradient Local Adjustment Mask.
+ */
+export function sampleLocalMaskWeight(
+  mask: LocalAdjustmentMask,
+  nx: number,
+  ny: number
+): number {
+  if (!mask.enabled) return 0;
+  const featherNorm = clamp(mask.feather / 100, 0.05, 0.95);
+  let w = 0;
+
+  if (mask.kind === 'radial') {
+    const rx = Math.max(0.04, Math.abs(mask.radiusX));
+    const ry = Math.max(0.04, Math.abs(mask.radiusY));
+    const dx = (nx - mask.x) / rx;
+    const dy = (ny - mask.y) / ry;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const inner = Math.max(0, 1 - featherNorm);
+    if (dist <= inner) {
+      w = 1;
+    } else if (dist >= 1) {
+      w = 0;
+    } else {
+      const t = (dist - inner) / Math.max(0.01, 1 - inner);
+      w = 1 - t * t * (3 - 2 * t);
+    }
+  } else {
+    // Linear gradient from (mask.x, mask.y) along (mask.radiusX, mask.radiusY)
+    const vx = mask.radiusX;
+    const vy = mask.radiusY;
+    const lenSq = vx * vx + vy * vy || 0.04;
+    const proj = ((nx - mask.x) * vx + (ny - mask.y) * vy) / lenSq;
+    const halfSpan = 0.5 * featherNorm;
+    const start = 0.5 - halfSpan;
+    const end = 0.5 + halfSpan;
+    if (proj <= start) {
+      w = 1;
+    } else if (proj >= end) {
+      w = 0;
+    } else {
+      const t = (proj - start) / Math.max(0.01, end - start);
+      w = 1 - t * t * (3 - 2 * t);
+    }
+  }
+
+  return mask.invert ? 1 - w : w;
+}
+
+function sampleLut3d(r: number, g: number, b: number, lut: Lut3dData): [number, number, number] {
+  const s = lut.size;
+  const maxIdx = s - 1;
+  const rf = clamp(r / 255, 0, 1) * maxIdx;
+  const gf = clamp(g / 255, 0, 1) * maxIdx;
+  const bf = clamp(b / 255, 0, 1) * maxIdx;
+
+  const r0 = Math.floor(rf);
+  const g0 = Math.floor(gf);
+  const b0 = Math.floor(bf);
+  const r1 = Math.min(maxIdx, r0 + 1);
+  const g1 = Math.min(maxIdx, g0 + 1);
+  const b1 = Math.min(maxIdx, b0 + 1);
+
+  const dr = rf - r0;
+  const dg = gf - g0;
+  const db = bf - b0;
+
+  const fetch = (ri: number, gi: number, bi: number, ch: number) => {
+    const idx = (bi * s * s + gi * s + ri) * 3 + ch;
+    return lut.data[idx] ?? 0;
+  };
+
+  const out: [number, number, number] = [0, 0, 0];
+  for (let ch = 0; ch < 3; ch++) {
+    const c000 = fetch(r0, g0, b0, ch);
+    const c100 = fetch(r1, g0, b0, ch);
+    const c010 = fetch(r0, g1, b0, ch);
+    const c110 = fetch(r1, g1, b0, ch);
+    const c001 = fetch(r0, g0, b1, ch);
+    const c101 = fetch(r1, g0, b1, ch);
+    const c011 = fetch(r0, g1, b1, ch);
+    const c111 = fetch(r1, g1, b1, ch);
+
+    const c00 = lerp(c000, c100, dr);
+    const c10 = lerp(c010, c110, dr);
+    const c01 = lerp(c001, c101, dr);
+    const c11 = lerp(c011, c111, dr);
+
+    const c0 = lerp(c00, c10, dg);
+    const c1 = lerp(c01, c11, dg);
+    out[ch] = clamp(lerp(c0, c1, db) * 255, 0, 255);
+  }
+  return out;
 }
 
 function rotateHueRgb(r: number, g: number, b: number, deg: number): [number, number, number] {
@@ -299,6 +658,236 @@ function boxBlur(src: Uint8ClampedArray, w: number, h: number, radius: number): 
 }
 
 /**
+ * Bilinear channel sampler helper for optical lens geometry & lateral CA correction
+ */
+function sampleChannelBilinear(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  fx: number,
+  fy: number,
+  channelOffset: number
+): number {
+  const cx = clamp(fx, 0, w - 1);
+  const cy = clamp(fy, 0, h - 1);
+  const x0 = Math.floor(cx);
+  const y0 = Math.floor(cy);
+  const x1 = Math.min(w - 1, x0 + 1);
+  const y1 = Math.min(h - 1, y0 + 1);
+  const tx = cx - x0;
+  const ty = cy - y0;
+
+  const v00 = src[(y0 * w + x0) * 4 + channelOffset];
+  const v10 = src[(y0 * w + x1) * 4 + channelOffset];
+  const v01 = src[(y1 * w + x0) * 4 + channelOffset];
+  const v11 = src[(y1 * w + x1) * 4 + channelOffset];
+
+  const top = v00 + (v10 - v00) * tx;
+  const bot = v01 + (v11 - v01) * tx;
+  return top + (bot - top) * ty;
+}
+
+/**
+ * Optical Lens Correction Pass:
+ * 1) Radial Brown-Conrady geometric distortion fix (barrel <-> pincushion)
+ * 2) Lateral Chromatic Aberration (radial R/B sub-pixel alignment + edge purple/cyan defringing)
+ * 3) Radial corner vignette illumination recovery
+ */
+function applyLensCorrectionPass(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  lens: PresetParameters['lensCorrection']
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  const cx = (w - 1) * 0.5;
+  const cy = (h - 1) * 0.5;
+  const halfDiag = Math.sqrt(cx * cx + cy * cy) || 1;
+  const invRx = cx > 0 ? 1 / cx : 1;
+  const invRy = cy > 0 ? 1 / cy : 1;
+
+  // Positive distortion fixes barrel bow by sampling slightly closer to center at corners;
+  // negative distortion fixes pincushion by sampling slightly outward.
+  const k1 = (lens.distortion / 50) * 0.24;
+  // Auto-fit keeps edges populated cleanly when correcting barrel distortion
+  const fitScale = k1 < 0 ? 1 / (1 + Math.abs(k1) * 0.65) : 1 / (1 + k1 * 0.28);
+  const caNorm = clamp(lens.chromaticAberration / 100, 0, 1);
+  const caShift = caNorm * 0.014;
+  const vigRecovery = clamp(lens.vignetteCorrection / 100, 0, 1);
+
+  for (let y = 0; y < h; y++) {
+    const dy = y - cy;
+    const ny = dy * invRy;
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const nx = dx * invRx;
+      const r2 = nx * nx + ny * ny;
+      const rNorm = clamp(Math.sqrt(dx * dx + dy * dy) / halfDiag, 0, 1);
+
+      const geomScale = (1 + k1 * r2 * 0.5) * fitScale;
+      const gx = cx + dx * geomScale;
+      const gy = cy + dy * geomScale;
+
+      let g = sampleChannelBilinear(src, w, h, gx, gy, 1);
+      let r: number;
+      let b: number;
+
+      if (caNorm > 0.01) {
+        // Shift red slightly inward and blue slightly outward radially to realign color channels
+        const rScale = geomScale * (1 - caShift * rNorm);
+        const bScale = geomScale * (1 + caShift * rNorm);
+        r = sampleChannelBilinear(src, w, h, cx + dx * rScale, cy + dy * rScale, 0);
+        b = sampleChannelBilinear(src, w, h, cx + dx * bScale, cy + dy * bScale, 2);
+
+        // Radial edge fringe attenuation: detect high-contrast edges near frame periphery
+        const gx0 = Math.max(0, Math.min(w - 1, Math.round(gx)));
+        const gy0 = Math.max(0, Math.min(h - 1, Math.round(gy)));
+        const leftIdx = (gy0 * w + Math.max(0, gx0 - 1)) * 4;
+        const rightIdx = (gy0 * w + Math.min(w - 1, gx0 + 1)) * 4;
+        const upIdx = (Math.max(0, gy0 - 1) * w + gx0) * 4;
+        const downIdx = (Math.min(h - 1, gy0 + 1) * w + gx0) * 4;
+        const edgeStrength = clamp(
+          (Math.abs(src[rightIdx + 1] - src[leftIdx + 1]) +
+            Math.abs(src[downIdx + 1] - src[upIdx + 1])) /
+            80,
+          0,
+          1
+        );
+
+        const defringeWeight = clamp(
+          caNorm * edgeStrength * (0.45 + 0.55 * rNorm),
+          0,
+          0.9
+        );
+        if (defringeWeight > 0.02) {
+          const isPurpleFringe = r > g + 18 && b > g + 18;
+          const isCyanFringe = b > r + 20 && g > r + 14;
+          if (isPurpleFringe) {
+            const keepRatio = 1 - defringeWeight * 0.82;
+            r = g + (r - g) * keepRatio;
+            b = g + (b - g) * keepRatio;
+          } else if (isCyanFringe) {
+            const keepRatio = 1 - defringeWeight * 0.72;
+            b = g + (b - g) * keepRatio;
+            r = g + (r - g) * keepRatio;
+          }
+        }
+      } else {
+        r = sampleChannelBilinear(src, w, h, gx, gy, 0);
+        b = sampleChannelBilinear(src, w, h, gx, gy, 2);
+      }
+
+      if (vigRecovery > 0.01) {
+        // Cosine-fourth / radial light falloff recovery toward corners
+        const cornerGain = 1 + vigRecovery * 0.72 * Math.pow(rNorm, 1.35);
+        r *= cornerGain;
+        g *= cornerGain;
+        b *= cornerGain;
+      }
+
+      const outIdx = (y * w + x) * 4;
+      out[outIdx] = clamp(Math.round(r), 0, 255);
+      out[outIdx + 1] = clamp(Math.round(g), 0, 255);
+      out[outIdx + 2] = clamp(Math.round(b), 0, 255);
+      out[outIdx + 3] = src[outIdx + 3];
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Edge-preserving bilateral chroma + luminance denoiser for low-light sensor noise.
+ * Smooths color speckle strongly in Cb/Cr while stopping luminance smoothing across edges.
+ */
+function applyEdgePreservingDenoise(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  strength: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  const norm = clamp(strength / 100, 0, 1);
+  // Larger neighborhood radius for heavy low-light noise reduction
+  const radius = norm > 0.55 ? 2 : 1;
+  // Tighter luminance range sigma preserves sharp detail edges; dark regions get slightly higher tolerance
+  const baseSigmaY = 12 + norm * 30;
+  const baseSigmaC = 22 + norm * 52;
+  const invTwoSigmaCSq = 1 / (2 * baseSigmaC * baseSigmaC);
+  const lumaBlend = norm * 0.82;
+  const chromaBlend = Math.min(0.96, norm * 1.05);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const cIdx = (y * w + x) * 4;
+      const rc = src[cIdx];
+      const gc = src[cIdx + 1];
+      const bc = src[cIdx + 2];
+      const yc = 0.299 * rc + 0.587 * gc + 0.114 * bc;
+      const cbc = bc - yc;
+      const crc = rc - yc;
+
+      // Boost noise tolerance slightly in deep shadows where sensor noise is strongest
+      const shadowBoost = yc < 90 ? 1 + (90 - yc) / 140 : 1;
+      const sigmaY = baseSigmaY * shadowBoost;
+      const invTwoSigmaYSq = 1 / (2 * sigmaY * sigmaY);
+
+      let sumY = 0;
+      let sumWY = 0;
+      let sumCb = 0;
+      let sumCr = 0;
+      let sumWC = 0;
+
+      for (let ky = -radius; ky <= radius; ky++) {
+        const ny = clamp(y + ky, 0, h - 1);
+        for (let kx = -radius; kx <= radius; kx++) {
+          const nx = clamp(x + kx, 0, w - 1);
+          const nIdx = (ny * w + nx) * 4;
+          const rn = src[nIdx];
+          const gn = src[nIdx + 1];
+          const bn = src[nIdx + 2];
+          const yn = 0.299 * rn + 0.587 * gn + 0.114 * bn;
+          const cbn = bn - yn;
+          const crn = rn - yn;
+
+          const dY = yn - yc;
+          const spatial = kx === 0 && ky === 0 ? 1 : Math.exp(-(kx * kx + ky * ky) / (radius === 2 ? 4.5 : 2.2));
+          const wY = spatial * Math.exp(-(dY * dY) * invTwoSigmaYSq);
+
+          const dC = (cbn - cbc) * (cbn - cbc) + (crn - crc) * (crn - crc);
+          // Chrominance filter stops only at strong luminance boundaries so color doesn't bleed across edges
+          const wC = spatial * Math.exp(-(dY * dY) * (invTwoSigmaYSq * 0.45) - dC * invTwoSigmaCSq);
+
+          sumY += yn * wY;
+          sumWY += wY;
+          sumCb += cbn * wC;
+          sumCr += crn * wC;
+          sumWC += wC;
+        }
+      }
+
+      const filteredY = sumWY > 0 ? sumY / sumWY : yc;
+      const filteredCb = sumWC > 0 ? sumCb / sumWC : cbc;
+      const filteredCr = sumWC > 0 ? sumCr / sumWC : crc;
+
+      const finalY = lerp(yc, filteredY, lumaBlend);
+      const finalCb = lerp(cbc, filteredCb, chromaBlend);
+      const finalCr = lerp(crc, filteredCr, chromaBlend);
+
+      const finalR = finalY + finalCr;
+      const finalB = finalY + finalCb;
+      const finalG = (finalY - 0.299 * finalR - 0.114 * finalB) / 0.587;
+
+      out[cIdx] = clamp(Math.round(finalR), 0, 255);
+      out[cIdx + 1] = clamp(Math.round(finalG), 0, 255);
+      out[cIdx + 2] = clamp(Math.round(finalB), 0, 255);
+      out[cIdx + 3] = src[cIdx + 3];
+    }
+  }
+  return out;
+}
+
+/**
  * Core non-destructive pixel pipeline. Mutates a cloned pixel buffer cleanly.
  */
 export function applyPixelPipeline(
@@ -311,7 +900,17 @@ export function applyPixelPipeline(
   let data: Uint8ClampedArray = new Uint8ClampedArray(len);
   data.set(sourceData);
 
-  // 1. Optional Denoise / Blur / Watercolor pre-pass
+  // 0. Optical Lens Correction (Distortion, Chromatic Aberration, Vignette Recovery)
+  if (
+    params.lensCorrection.enabled &&
+    (Math.abs(params.lensCorrection.distortion) > 0.5 ||
+      params.lensCorrection.chromaticAberration > 0.5 ||
+      params.lensCorrection.vignetteCorrection > 0.5)
+  ) {
+    data = applyLensCorrectionPass(data, width, height, params.lensCorrection);
+  }
+
+  // 1. Optional Blur or Edge-Preserving AI-Powered Denoise pre-pass
   if (params.creative.blur > 0.5) {
     if (params.creative.blurType === 'motion') {
       const r = Math.max(1, Math.round(params.creative.blur * 0.7));
@@ -356,21 +955,8 @@ export function applyPixelPipeline(
     } else {
       data = boxBlur(data, width, height, Math.max(1, Math.round(params.creative.blur * 0.45)));
     }
-  } else if (params.denoise > 8) {
-    const smooth = boxBlur(data, width, height, 1);
-    const blend = clamp(params.denoise / 100, 0, 0.75);
-    for (let i = 0; i < len; i += 4) {
-      const diff =
-        (Math.abs(data[i] - smooth[i]) +
-          Math.abs(data[i + 1] - smooth[i + 1]) +
-          Math.abs(data[i + 2] - smooth[i + 2])) /
-        3;
-      // Edge-preserving bilateral approximation
-      const edgeWeight = diff < 24 ? blend : blend * 0.15;
-      data[i] = lerp(data[i], smooth[i], edgeWeight);
-      data[i + 1] = lerp(data[i + 1], smooth[i + 1], edgeWeight);
-      data[i + 2] = lerp(data[i + 2], smooth[i + 2], edgeWeight);
-    }
+  } else if (params.denoise > 0.5) {
+    data = applyEdgePreservingDenoise(data, width, height, params.denoise);
   }
 
   // Precompute tone & color constants
@@ -405,7 +991,15 @@ export function applyPixelPipeline(
   const vignetteStr = params.vignette / 100;
   const grainAmp = params.grain * 0.7;
 
-  // Build 256-entry tone curve LUT for speed & accuracy
+  // Build 256-entry tone curve LUT + per-channel spline LUTs
+  const rgbSplineLut = evaluateToneCurveLut(params.toneCurve?.rgb);
+  const rSplineLut = evaluateToneCurveLut(params.toneCurve?.r);
+  const gSplineLut = evaluateToneCurveLut(params.toneCurve?.g);
+  const bSplineLut = evaluateToneCurveLut(params.toneCurve?.b);
+  const hslActive = hasActiveHsl(params.hsl);
+  const activeLocalMasks = (params.localMasks ?? []).filter((m) => m.enabled);
+  const activeLut3d = params.lut3d && params.lut3d.size >= 2 ? params.lut3d : null;
+
   const toneLut = new Float32Array(256);
   for (let v = 0; v < 256; v++) {
     let x = v / 255;
@@ -434,10 +1028,12 @@ export function applyPixelPipeline(
     if (fadeFloor > 0) {
       x = x * (1 - fadeFloor / 255) + fadeFloor / 255;
     }
-    toneLut[v] = clamp(x * 255, 0, 255);
+    const baseOut = clamp(Math.round(x * 255), 0, 255);
+    toneLut[v] = rgbSplineLut[baseOut];
   }
 
   for (let y = 0; y < height; y++) {
+    const ny = height > 1 ? y / (height - 1) : 0.5;
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
       if (data[i + 3] === 0) continue;
@@ -473,10 +1069,10 @@ export function applyPixelPipeline(
       g -= tintShift * 0.7;
       b -= tempShift - tintShift * 0.45;
 
-      // Apply LUT
-      r = toneLut[clamp(Math.round(r), 0, 255)];
-      g = toneLut[clamp(Math.round(g), 0, 255)];
-      b = toneLut[clamp(Math.round(b), 0, 255)];
+      // Apply composite RGB Tone Curve + per-channel RGB spline curves
+      r = rSplineLut[clamp(Math.round(toneLut[clamp(Math.round(r), 0, 255)]), 0, 255)];
+      g = gSplineLut[clamp(Math.round(toneLut[clamp(Math.round(g), 0, 255)]), 0, 255)];
+      b = bSplineLut[clamp(Math.round(toneLut[clamp(Math.round(b), 0, 255)]), 0, 255)];
 
       // Hue rotation
       if (Math.abs(params.hue) > 0.5) {
@@ -497,8 +1093,74 @@ export function applyPixelPipeline(
       g = gray + (g - gray) * totalSat;
       b = gray + (b - gray) * totalSat;
 
+      // Selective 6-Band HSL Color Mixer
+      if (hslActive) {
+        const [ph, ps, pl] = rgbToHslFloat(clamp(r, 0, 255), clamp(g, 0, 255), clamp(b, 0, 255));
+        if (ps > 0.02) {
+          let hueDelta = 0;
+          let satShift = 0;
+          let lumShift = 0;
+          for (const band of HSL_BAND_CENTERS) {
+            const adj = params.hsl[band.key];
+            if (adj.hue === 0 && adj.saturation === 0 && adj.luminance === 0) continue;
+            let dist = Math.abs(ph - band.centerDeg);
+            if (dist > 180) dist = 360 - dist;
+            if (dist < band.halfWidth) {
+              const weight = 0.5 * (1 + Math.cos((Math.PI * dist) / band.halfWidth));
+              hueDelta += adj.hue * weight;
+              satShift += (adj.saturation / 100) * weight;
+              lumShift += (adj.luminance / 160) * weight * Math.min(1, ps * 2.2);
+            }
+          }
+          const nextH = ph + hueDelta;
+          const nextS = clamp(ps * (1 + satShift), 0, 1);
+          const nextL = clamp(pl + lumShift, 0, 1);
+          [r, g, b] = hslFloatToRgb(nextH, nextS, nextL);
+        }
+      }
+
+      // Optional 3D .cube LUT color transform
+      if (activeLut3d) {
+        [r, g, b] = sampleLut3d(r, g, b, activeLut3d);
+      }
+
+      // Local Radial & Linear Gradient Adjustment Masks
+      if (activeLocalMasks.length > 0) {
+        const nx = width > 1 ? x / (width - 1) : 0.5;
+        for (const mask of activeLocalMasks) {
+          const mw = sampleLocalMaskWeight(mask, nx, ny);
+          if (mw <= 0.005) continue;
+          if (mask.exposure !== 0) {
+            const localExp = Math.pow(2, (mask.exposure * mw) / 36);
+            r *= localExp;
+            g *= localExp;
+            b *= localExp;
+          }
+          if (mask.temperature !== 0) {
+            const localTemp = mask.temperature * 0.9 * mw;
+            r += localTemp;
+            b -= localTemp;
+          }
+          if (mask.contrast !== 0) {
+            const lc = clamp((mask.contrast * mw) / 55, -0.7, 1.2);
+            const lf = (1 + lc) / (1 - lc * 0.4);
+            r = (r - 127.5) * lf + 127.5;
+            g = (g - 127.5) * lf + 127.5;
+            b = (b - 127.5) * lf + 127.5;
+          }
+          if (mask.saturation !== 0) {
+            const mGray = 0.299 * r + 0.587 * g + 0.114 * b;
+            const ms = clamp(1 + (mask.saturation / 100) * mw, 0, 2.2);
+            r = mGray + (r - mGray) * ms;
+            g = mGray + (g - mGray) * ms;
+            b = mGray + (b - mGray) * ms;
+          }
+        }
+      }
+
       // Split toning
-      const normLum = clamp(gray / 255, 0, 1);
+      const postGray = 0.299 * r + 0.587 * g + 0.114 * b;
+      const normLum = clamp(postGray / 255, 0, 1);
       const balancePivot = 0.5 + params.splitToning.balance / 120;
       if (shadowToneRgb && normLum < balancePivot) {
         const sw = (1 - normLum / Math.max(0.05, balancePivot)) * shadowToneStr;

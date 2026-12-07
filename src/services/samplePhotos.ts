@@ -1,4 +1,5 @@
 import { ExifMetadata } from '../types/editor';
+import { extractExifFromJpegBytes } from './exif';
 
 export interface SamplePhotoAsset {
   id: string;
@@ -143,7 +144,10 @@ export async function urlToDataUrl(url: string, maxDim = 2048): Promise<{ dataUr
   };
 }
 
-export async function fileToDataUrl(file: File, maxDim = 2400): Promise<{ dataUrl: string; width: number; height: number; name: string }> {
+export async function fileToDataUrl(
+  file: File,
+  maxDim = 2400
+): Promise<{ dataUrl: string; width: number; height: number; name: string; exif?: ExifMetadata }> {
   if (file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
     const text = await file.text();
     const blob = new Blob([text], { type: 'image/svg+xml' });
@@ -156,6 +160,14 @@ export async function fileToDataUrl(file: File, maxDim = 2400): Promise<{ dataUr
     }
   }
 
+  let exif: ExifMetadata | undefined;
+  try {
+    const ab = await file.arrayBuffer();
+    exif = extractExifFromJpegBytes(new Uint8Array(ab));
+  } catch {
+    // Non-JPEG or unreadable bytes; continue cleanly
+  }
+
   const reader = new FileReader();
   const rawUrl: string = await new Promise((resolve, reject) => {
     reader.onload = () => resolve(String(reader.result));
@@ -164,5 +176,6 @@ export async function fileToDataUrl(file: File, maxDim = 2400): Promise<{ dataUr
   });
 
   const res = await urlToDataUrl(rawUrl, maxDim);
-  return { ...res, name: file.name };
+  return { ...res, name: file.name, exif };
 }
+

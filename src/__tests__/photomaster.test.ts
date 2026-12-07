@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_PRESETS, PRESET_CATEGORIES } from '../presets/library';
 import {
+  DEFAULT_HSL_MIXER,
   DEFAULT_PARAMETERS,
+  DEFAULT_TONE_CURVE,
+  DEFAULT_TRANSFORM,
   applyPixelPipeline,
   combineParameters,
+  evaluateToneCurveLut,
   interpolateParameters,
+  sampleLocalMaskWeight,
 } from '../preset-engine/engine';
+import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
+import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
   analyzeImageMetrics,
   computeAutoCropSuggestions,
@@ -24,12 +31,22 @@ import { LayerItem, PhotoDocument } from '../types/editor';
 import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import { filterShortcuts } from '../components/ShortcutsModal';
 import { computeFloodFillRegion } from '../services/pixelTools';
-import { buildBatchDocument } from '../services/batchProcessor';
-import { formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
+import { buildBatchDocument, formatBatchFilename } from '../services/batchProcessor';
+import { extractExifFromJpegBytes, formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
 import { summarizeHistoryEntry } from '../panels/HistoryPanel';
 import { computeRgbHistogram } from '../components/RgbHistogram';
 import { autoBlendLayerStack, computeLayerPixelStats } from '../layers/autoBlend';
 import { collectLayerSubtreeIds } from '../layers/compositor';
+import { resolveThemeMode } from '../services/theme';
+import { buildResetAllDocument } from '../state/documentOps';
+import {
+  buildCapturedPhotoFilename,
+  computeCameraCaptureDimensions,
+} from '../components/CameraCaptureModal';
+import {
+  analyzeLowLightNoiseProfile,
+  computeExifLensCorrection,
+} from '../services/lensCorrection';
 
 function makeSyntheticBuffer(
   width: number,
@@ -573,4 +590,439 @@ describe('Layer Auto-Blend & Flatten/Export Transparent Layer PNG', () => {
   });
 });
 
+describe('System Theme Toggle & Gallery Camera Capture', () => {
+  it('resolves Light, Dark, and System theme modes using OS color-scheme preference', () => {
+    expect(resolveThemeMode('light', true)).toBe('light');
+    expect(resolveThemeMode('dark', false)).toBe('dark');
+    expect(resolveThemeMode('system', true)).toBe('dark');
+    expect(resolveThemeMode('system', false)).toBe('light');
+  });
 
+  it('generates timestamped JPEG capture filenames and scales video frames while preserving aspect ratio', () => {
+    const fname = buildCapturedPhotoFilename(new Date(2026, 11, 7, 9, 5, 4));
+    expect(fname).toBe('camera-20261207-090504.jpg');
+
+    expect(computeCameraCaptureDimensions(1920, 1080, 2200)).toEqual({
+      width: 1920,
+      height: 1080,
+    });
+
+    const scaled = computeCameraCaptureDimensions(3840, 2160, 2200);
+    expect(scaled.width).toBe(2200);
+    expect(scaled.height).toBe(1238);
+  });
+});
+
+describe('Reset All Adjustments (Preserving History) & Batch Pattern Renaming', () => {
+  it('reverts preset, manual adjustments, and crop to original while preserving full session history', () => {
+    const editedDoc: PhotoDocument = {
+      id: 'doc-reset-test',
+      name: 'portrait.jpg',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 960,
+      height: 1280,
+      activePresetId: 'cinema-teal-orange',
+      presetIntensity: 78,
+      manualAdjustments: { exposure: 16, contrast: 22, saturation: -12 },
+      layers: [
+        {
+          id: 'l-1',
+          name: 'Original Photo',
+          type: 'image',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+        },
+      ],
+      selectedLayerId: 'l-1',
+      crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+      history: [
+        {
+          id: 'h-0',
+          label: 'Open Original',
+          timestamp: 1000,
+          presetId: null,
+          presetIntensity: 100,
+          manualAdjustments: {},
+          layers: [],
+          crop: null,
+        },
+        {
+          id: 'h-1',
+          label: 'Apply Teal & Orange',
+          timestamp: 2000,
+          presetId: 'cinema-teal-orange',
+          presetIntensity: 78,
+          manualAdjustments: { exposure: 16, contrast: 22, saturation: -12 },
+          layers: [],
+          crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+        },
+      ],
+      historyIndex: 1,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    const resetDoc = buildResetAllDocument(editedDoc, 3000);
+    expect(resetDoc.activePresetId).toBeNull();
+    expect(resetDoc.presetIntensity).toBe(100);
+    expect(resetDoc.manualAdjustments).toEqual({});
+    expect(resetDoc.crop).toBeNull();
+    // Prior history entries remain intact and Reset step is appended
+    expect(resetDoc.history).toHaveLength(3);
+    expect(resetDoc.history[0].label).toBe('Open Original');
+    expect(resetDoc.history[1].label).toBe('Apply Teal & Orange');
+    expect(resetDoc.history[2].label).toBe('Reset All Adjustments');
+    expect(resetDoc.historyIndex).toBe(2);
+  });
+
+  it('renames batch files using IMG_DATE_INDEX, custom prefixes, and preset tokens', () => {
+    const imgDateRes = formatBatchFilename({
+      originalName: 'North Window Portrait.jpg',
+      queueIndex: 0,
+      exportFormat: 'jpeg',
+      renameConfig: {
+        enabled: true,
+        pattern: 'IMG_DATE_INDEX',
+        customPrefix: '',
+        startIndex: 1,
+        zeroPad: 3,
+      },
+      exifDate: '2026-11-18 10:24',
+    });
+    expect(imgDateRes.filename).toBe('IMG_20261118_001.jpg');
+
+    const customPrefixRes = formatBatchFilename({
+      originalName: 'Alpine Golden Lake.jpg',
+      queueIndex: 4,
+      exportFormat: 'png',
+      renameConfig: {
+        enabled: true,
+        pattern: '{PREFIX}_{NAME}_{INDEX}',
+        customPrefix: 'SWISS TRIP',
+        startIndex: 10,
+        zeroPad: 4,
+      },
+      presetName: 'Teal & Orange',
+    });
+    expect(customPrefixRes.filename).toBe('SWISS-TRIP_Alpine-Golden-Lake_0014.png');
+
+    const presetTokenRes = formatBatchFilename({
+      originalName: 'Morning Espresso.jpg',
+      queueIndex: 1,
+      exportFormat: 'webp',
+      renameConfig: {
+        enabled: true,
+        pattern: '{NAME}_{PRESET}_{INDEX}',
+        customPrefix: 'CAFE',
+        startIndex: 1,
+        zeroPad: 2,
+      },
+      presetName: 'Warm Mocha',
+    });
+    expect(presetTokenRes.filename).toBe('CAFE_Morning-Espresso_warm-mocha_02.webp');
+  });
+});
+
+describe('AI-Powered Edge-Preserving Denoise & EXIF Lens Correction', () => {
+  it('reduces dark low-light sensor noise while preserving sharp structural edge contrast', () => {
+    const w = 24;
+    const h = 24;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (x < 12) {
+          // Dark noisy low-light region with alternating chroma/luma speckles
+          const sign = (x + y) % 2 === 0 ? 1 : -1;
+          src[i] = 36 + sign * 22;
+          src[i + 1] = 32 - sign * 14;
+          src[i + 2] = 44 + sign * 24;
+        } else {
+          // Crisp high-contrast edge region
+          src[i] = 224;
+          src[i + 1] = 224;
+          src[i + 2] = 224;
+        }
+        src[i + 3] = 255;
+      }
+    }
+
+    const noiseProfile = analyzeLowLightNoiseProfile(src, w, h, 'ISO 1600');
+    expect(noiseProfile.lightingLabel).toBe('Low-Light / High-ISO Scene');
+    expect(noiseProfile.suggestedDenoise).toBeGreaterThan(25);
+
+    const out = applyPixelPipeline(src, w, h, {
+      ...DEFAULT_PARAMETERS,
+      denoise: 80,
+    });
+
+    const measureDarkNoise = (buf: Uint8ClampedArray) => {
+      let sum = 0;
+      let count = 0;
+      for (let y = 4; y < 20; y++) {
+        for (let x = 2; x < 9; x++) {
+          const i1 = (y * w + x) * 4;
+          const i2 = (y * w + x + 1) * 4;
+          sum += Math.abs(buf[i1] - buf[i2]) + Math.abs(buf[i1 + 2] - buf[i2 + 2]);
+          count++;
+        }
+      }
+      return sum / count;
+    };
+
+    expect(measureDarkNoise(out)).toBeLessThan(measureDarkNoise(src) * 0.45);
+
+    // Sharp edge across x=10 -> x=13 remains intact with strong luminance step
+    const darkEdgeL = out[(12 * w + 10) * 4];
+    const brightEdgeL = out[(12 * w + 13) * 4];
+    expect(brightEdgeL - darkEdgeL).toBeGreaterThan(150);
+  });
+
+  it('derives optical distortion, CA, and vignette recovery parameters from EXIF camera metadata', () => {
+    const wideFast = computeExifLensCorrection({
+      cameraMakeModel: 'Leica Q3',
+      lens: 'Summilux 28mm f/1.7',
+      focalLength: '28mm',
+      aperture: 'f/1.8',
+    });
+    expect(wideFast.enabled).toBe(true);
+    expect(wideFast.distortion).toBeGreaterThan(8);
+    expect(wideFast.chromaticAberration).toBeGreaterThan(45);
+    expect(wideFast.vignetteCorrection).toBeGreaterThan(50);
+
+    const teleStoppedDown = computeExifLensCorrection({
+      cameraMakeModel: 'Sony A7R V',
+      lens: 'FE 85mm f/1.4 GM',
+      focalLength: '85mm',
+      aperture: 'f/8.0',
+    });
+    expect(teleStoppedDown.distortion).toBeLessThan(0);
+    expect(teleStoppedDown.vignetteCorrection).toBeLessThan(wideFast.vignetteCorrection);
+    expect(teleStoppedDown.chromaticAberration).toBeLessThan(wideFast.chromaticAberration);
+  });
+
+  it('recovers dark corners and suppresses edge chromatic aberration fringes in the pixel pipeline', () => {
+    const w = 32;
+    const h = 32;
+    const src = makeSyntheticBuffer(w, h, [110, 110, 110, 255]);
+    // Put a high-contrast outer edge at corner/periphery (x=29, y=16) with strong purple CA halo
+    for (let y = 10; y < 22; y++) {
+      for (let x = 29; x < 32; x++) {
+        const i = (y * w + x) * 4;
+        src[i] = 230;
+        src[i + 1] = 230;
+        src[i + 2] = 230;
+      }
+      // Fringe column right along boundary (x=28)
+      const fIdx = (y * w + 28) * 4;
+      src[fIdx] = 220;
+      src[fIdx + 1] = 110;
+      src[fIdx + 2] = 225;
+    }
+
+    const corrected = applyPixelPipeline(src, w, h, {
+      ...DEFAULT_PARAMETERS,
+      lensCorrection: {
+        enabled: true,
+        distortion: 0,
+        chromaticAberration: 95,
+        vignetteCorrection: 85,
+      },
+    });
+
+    // Dark/even top-left corner recovers higher luminance than center relative to source
+    expect(corrected[0]).toBeGreaterThan(src[0] + 35);
+
+    // Purple CA excursion at outer edge (x=28, y=16) is significantly reduced
+    const fIdx = (16 * w + 28) * 4;
+    const srcFringe = Math.abs(src[fIdx] - src[fIdx + 1]) + Math.abs(src[fIdx + 2] - src[fIdx + 1]);
+    const outFringe =
+      Math.abs(corrected[fIdx] - corrected[fIdx + 1]) +
+      Math.abs(corrected[fIdx + 2] - corrected[fIdx + 1]);
+    expect(outFringe).toBeLessThan(srcFringe * 0.65);
+  });
+});
+
+describe('Pro Studio Upgrades: EXIF Parser, HSL, Tone Curve, Local Masks, 3D LUT & Transform Reset', () => {
+  it('extracts camera EXIF metadata back from binary JPEG APP1 bytes (IFD0 & ExifIFD)', () => {
+    const minimalJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const embedded = injectExifIntoJpegBytes(minimalJpeg, {
+      cameraMakeModel: 'Fujifilm X-T5',
+      captureDate: '2026-10-14 07:30',
+      location: 'Dolomites, Italy',
+      lens: 'XF 23mm f/1.4 R LM WR',
+      focalLength: '23mm',
+      aperture: 'f/2.8',
+      shutterSpeed: '1/250s',
+      iso: 'ISO 160',
+    });
+
+    const parsed = extractExifFromJpegBytes(embedded);
+    expect(parsed).toBeDefined();
+    expect(parsed?.cameraMakeModel).toBe('Fujifilm X-T5');
+    expect(parsed?.captureDate).toBe('2026-10-14 07:30');
+    expect(parsed?.location).toBe('Dolomites, Italy');
+    expect(parsed?.lens).toBe('XF 23mm f/1.4 R LM WR');
+    expect(parsed?.focalLength).toBe('23mm');
+    expect(parsed?.aperture).toBe('f/2.8');
+    expect(parsed?.iso).toBe('ISO 160');
+
+    // Non-JPEG data cleanly returns undefined
+    expect(extractExifFromJpegBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeUndefined();
+  });
+
+  it('selectively adjusts target HSL bands without shifting unaffected neutral or blue pixels', () => {
+    const w = 4;
+    const h = 1;
+    const src = new Uint8ClampedArray([
+      40, 200, 60, 255,   // pixel 0: saturated Green
+      50, 90, 220, 255,   // pixel 1: saturated Blue
+      128, 128, 128, 255, // pixel 2: neutral gray
+      200, 50, 50, 255,   // pixel 3: saturated Red
+    ]);
+
+    const params = {
+      ...DEFAULT_PARAMETERS,
+      hsl: {
+        ...DEFAULT_HSL_MIXER,
+        greens: { hue: 0, saturation: -80, luminance: -20 },
+      },
+    };
+    const out = applyPixelPipeline(src, w, h, params);
+
+    // Green pixel is strongly desaturated
+    const greenSpreadBefore = src[1] - src[0];
+    const greenSpreadAfter = out[1] - out[0];
+    expect(greenSpreadAfter).toBeLessThan(greenSpreadBefore * 0.45);
+
+    // Blue pixel and neutral gray stay faithful
+    expect(out[6]).toBeCloseTo(220, 0);
+    expect(out[8]).toBe(128);
+    expect(out[9]).toBe(128);
+  });
+
+  it('evaluates monotone spline Tone Curves and applies lift without ringing or inversion', () => {
+    const lut = evaluateToneCurveLut([
+      { x: 0, y: 0 },
+      { x: 0.5, y: 0.72 },
+      { x: 1, y: 1 },
+    ]);
+    expect(lut[0]).toBeCloseTo(0, 1);
+    expect(lut[128]).toBeGreaterThan(175);
+    expect(lut[255]).toBeCloseTo(255, 1);
+    // Monotone non-decreasing across entire 0..255 domain
+    for (let i = 1; i < 256; i++) {
+      expect(lut[i]).toBeGreaterThanOrEqual(lut[i - 1] - 0.01);
+    }
+
+    const midGray = makeSyntheticBuffer(8, 8, [128, 128, 128, 255]);
+    const lifted = applyPixelPipeline(midGray, 8, 8, {
+      ...DEFAULT_PARAMETERS,
+      toneCurve: {
+        ...DEFAULT_TONE_CURVE,
+        rgb: [
+          { x: 0, y: 0 },
+          { x: 0.5, y: 0.72 },
+          { x: 1, y: 1 },
+        ],
+      },
+    });
+    expect(lifted[0]).toBeGreaterThan(170);
+  });
+
+  it('applies radial and linear Local Adjustment Masks spatially within feathered falloffs', () => {
+    const radialMask = {
+      id: 'mask-r',
+      name: 'Radial Lift',
+      kind: 'radial' as const,
+      enabled: true,
+      x: 0.5,
+      y: 0.5,
+      radiusX: 0.28,
+      radiusY: 0.28,
+      feather: 60,
+      invert: false,
+      exposure: 35,
+      temperature: 0,
+      contrast: 0,
+      clarity: 0,
+      saturation: 0,
+    };
+
+    expect(sampleLocalMaskWeight(radialMask, 0.5, 0.5)).toBeCloseTo(1, 3);
+    expect(sampleLocalMaskWeight(radialMask, 0.02, 0.02)).toBe(0);
+    expect(sampleLocalMaskWeight({ ...radialMask, invert: true }, 0.02, 0.02)).toBeCloseTo(1, 3);
+
+    const w = 21;
+    const h = 21;
+    const src = makeSyntheticBuffer(w, h, [100, 100, 100, 255]);
+    const out = applyPixelPipeline(src, w, h, {
+      ...DEFAULT_PARAMETERS,
+      localMasks: [radialMask],
+    });
+    const centerIdx = (10 * w + 10) * 4;
+    const cornerIdx = 0;
+    expect(out[centerIdx]).toBeGreaterThan(src[centerIdx] + 45);
+    expect(out[cornerIdx]).toBe(100);
+  });
+
+  it('exports and re-imports 3D .cube LUTs and processes buffers via trilinear interpolation', async () => {
+    const warmPresetParams = {
+      ...DEFAULT_PARAMETERS,
+      temperature: 28,
+      contrast: 16,
+    };
+    const cubeText = exportPresetToCubeLut('Golden Test Look', warmPresetParams, 9);
+    expect(cubeText).toContain('TITLE "Golden Test Look"');
+    expect(cubeText).toContain('LUT_3D_SIZE 9');
+
+    const parsedPreset = parseCubeLutToPreset(cubeText, 'fallback.cube');
+    expect(parsedPreset.name).toBe('Golden Test Look');
+    expect(parsedPreset.parameters.lut3d?.size).toBe(9);
+    expect(parsedPreset.parameters.lut3d?.data).toHaveLength(9 * 9 * 9 * 3);
+
+    const gray = makeSyntheticBuffer(8, 8, [128, 128, 128, 255]);
+    const out = await applyPixelPipelineAsync(gray, 8, 8, {
+      ...DEFAULT_PARAMETERS,
+      lut3d: parsedPreset.parameters.lut3d ?? null,
+    });
+    // Warm LUT shifts Red > Blue
+    expect(out[0]).toBeGreaterThan(out[2] + 8);
+  });
+
+  it('resets geometric transform parameters cleanly in buildResetAllDocument while preserving history', () => {
+    const transformedDoc: PhotoDocument = {
+      id: 'doc-tr',
+      name: 'horizon.jpg',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1200,
+      height: 800,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: { exposure: 12 },
+      layers: [],
+      selectedLayerId: 'l-1',
+      crop: null,
+      transform: {
+        rotation90: 90,
+        straighten: 8.5,
+        flipH: true,
+        flipV: false,
+        perspectiveV: -12,
+        perspectiveH: 6,
+      },
+      history: [],
+      historyIndex: 0,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    const reset = buildResetAllDocument(transformedDoc, 3000);
+    expect(reset.transform).toEqual(DEFAULT_TRANSFORM);
+    expect(reset.manualAdjustments).toEqual({});
+    expect(reset.history).toHaveLength(1);
+    expect(reset.history[0].label).toBe('Reset All Adjustments');
+  });
+});

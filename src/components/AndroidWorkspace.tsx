@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
   Check,
   CheckSquare,
   Crop,
@@ -17,6 +18,7 @@ import {
   Plus,
   Redo2,
   Save,
+  Settings,
   Sliders,
   Sparkles,
   SplitSquareHorizontal,
@@ -39,7 +41,7 @@ import { AndroidTabId, PresetCategory } from '../types/editor';
 
 export const AndroidWorkspace: React.FC = () => {
   const {
-    theme,
+    resolvedTheme,
     toggleTheme,
     setPlatformMode,
     androidTab,
@@ -78,6 +80,8 @@ export const AndroidWorkspace: React.FC = () => {
     applyTemplateToDocument,
     setWorkflowModalType,
     setAboutModalOpen,
+    setSettingsModalOpen,
+    setCameraModalOpen,
   } = useEditor();
 
   const [mobileCat, setMobileCat] = useState<'Favorites' | PresetCategory>('All');
@@ -382,10 +386,17 @@ export const AndroidWorkspace: React.FC = () => {
           </button>
           <button
             onClick={toggleTheme}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800"
             aria-label="Toggle theme"
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setSettingsModalOpen(true)}
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            aria-label="Settings & System Theme"
+          >
+            <Settings className="w-4 h-4" />
           </button>
           <button
             onClick={() => fileInputRef.current?.click()}
@@ -719,7 +730,14 @@ export const AndroidWorkspace: React.FC = () => {
                   Tap any photo to edit, or select multiple photos to batch-apply a preset or AI enhancement
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  onClick={() => setCameraModalOpen(true)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Take Photo
+                </button>
                 <button
                   onClick={() => {
                     if (gallerySelectMode) {
@@ -776,6 +794,20 @@ export const AndroidWorkspace: React.FC = () => {
             )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {!gallerySelectMode && (
+                <button
+                  onClick={() => setCameraModalOpen(true)}
+                  className="rounded-2xl border-2 border-dashed border-amber-500/50 bg-amber-500/5 hover:bg-amber-500/10 flex flex-col items-center justify-center p-4 min-h-[196px] text-center transition-colors"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500 text-zinc-950 flex items-center justify-center mb-2.5 shadow">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                  <div className="text-xs font-semibold">Capture New Photo</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">
+                    Shoot with device camera &amp; edit immediately
+                  </div>
+                </button>
+              )}
               {savedProjects.map((proj) => {
                 const selId = `proj-${proj.id}`;
                 const checked = gallerySelectedIds.includes(selId);

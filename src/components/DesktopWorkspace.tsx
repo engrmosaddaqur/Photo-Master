@@ -19,7 +19,9 @@ import {
   Pencil,
   Plus,
   Redo2,
+  RotateCcw,
   Save,
+  Settings,
   Shapes,
   Sliders,
   Smartphone,
@@ -87,7 +89,7 @@ type MenuName =
 
 export const DesktopWorkspace: React.FC = () => {
   const {
-    theme,
+    resolvedTheme,
     toggleTheme,
     setPlatformMode,
     documents,
@@ -156,6 +158,8 @@ export const DesktopWorkspace: React.FC = () => {
     setWorkflowModalType,
     setAboutModalOpen,
     setShortcutsModalOpen,
+    setSettingsModalOpen,
+    setCameraModalOpen,
     applyTemplateToDocument,
     showToast,
   } = useEditor();
@@ -181,6 +185,7 @@ export const DesktopWorkspace: React.FC = () => {
     if (menu === 'File') {
       items.push(
         { label: 'Import Image or .pmaster...', action: () => { fileInputRef.current?.click(); close(); } },
+        { label: 'Capture from Camera...', action: () => { setCameraModalOpen(true); close(); } },
         { label: 'Batch Process Photos...', action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally (Ctrl+S)', action: () => { saveCurrentProject(); close(); } },
@@ -194,7 +199,8 @@ export const DesktopWorkspace: React.FC = () => {
       items.push(
         { label: 'Undo (Ctrl+Z)', action: () => { undo(); close(); } },
         { label: 'Redo (Ctrl+Y)', action: () => { redo(); close(); } },
-        { label: 'Reset All Edits', action: () => { resetAllEdits(); close(); } }
+        { label: 'Reset All Edits', action: () => { resetAllEdits(); close(); } },
+        { label: 'Studio Settings & Theme...', action: () => { setSettingsModalOpen(true); close(); } }
       );
     } else if (menu === 'Image') {
       items.push(
@@ -272,6 +278,7 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Help') {
       items.push(
+        { label: 'Studio Settings & Theme...', action: () => { setSettingsModalOpen(true); close(); } },
         { label: 'Keyboard Shortcuts (?)', action: () => { setShortcutsModalOpen(true); close(); } },
         { label: 'Switch to Android Touch Preview', action: () => { setPlatformMode('android'); close(); } },
         { label: 'About PHOTO MASTER 1.0', action: () => { setAboutModalOpen(true); close(); } }
@@ -328,7 +335,14 @@ export const DesktopWorkspace: React.FC = () => {
             title="Toggle Light/Dark Theme"
             className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            {resolvedTheme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            onClick={() => setSettingsModalOpen(true)}
+            title="Studio Settings & System Theme"
+            className="p-1.5 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <Settings className="w-3.5 h-3.5" />
           </button>
           {/* Window Controls */}
           <div className="flex items-center ml-2 border-l border-zinc-200 dark:border-zinc-800 pl-2 gap-1">
@@ -881,6 +895,32 @@ export const DesktopWorkspace: React.FC = () => {
             {rightPanelTab === 'color' && <ColorPanel />}
             {rightPanelTab === 'navigator' && <NavigatorPanel />}
           </div>
+
+          {activeDoc && (
+            <div className="px-3 py-2 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] text-zinc-500 truncate">
+                {activeDoc.activePresetId ||
+                activeDoc.crop ||
+                Object.keys(activeDoc.manualAdjustments).length > 0
+                  ? 'Non-destructive edits active'
+                  : 'Original image state'}
+              </span>
+              <button
+                type="button"
+                onClick={resetAllEdits}
+                disabled={
+                  !activeDoc.activePresetId &&
+                  !activeDoc.crop &&
+                  Object.keys(activeDoc.manualAdjustments).length === 0
+                }
+                title="Revert all adjustments, preset, and crop to the original photo without clearing history"
+                className="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-40"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset All
+              </button>
+            </div>
+          )}
         </aside>
       </div>
 

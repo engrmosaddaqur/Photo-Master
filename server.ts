@@ -422,6 +422,91 @@ async function startServer() {
     }
   });
 
+  // AI Low-Light Noise & Edge Detail Analysis -> Recommended Denoise Strength
+  app.post('/api/ai/analyze-denoise', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        message: 'Gemini API key is not configured in Settings > Secrets.',
+      });
+    }
+
+    try {
+      const { imageDataUrl, exif } = req.body as {
+        imageDataUrl?: string;
+        exif?: { cameraMakeModel?: string; lens?: string; iso?: string; aperture?: string; shutterSpeed?: string };
+      };
+      if (!imageDataUrl) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Missing imageDataUrl.' });
+      }
+      const parsed = parseDataUrl(imageDataUrl);
+      if (!parsed) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Invalid base64 imageDataUrl.' });
+      }
+
+      const exifSummary = exif
+        ? `Camera metadata: Camera=${exif.cameraMakeModel || 'Unknown'}, Lens=${exif.lens || 'Unknown'}, ISO=${exif.iso || 'Unknown'}, Aperture=${exif.aperture || 'Unknown'}, Shutter=${exif.shutterSpeed || 'Unknown'}.`
+        : 'No camera EXIF metadata present.';
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            { inlineData: parsed },
+            {
+              text:
+                'Analyze this photograph for digital sensor noise (chrominance color speckle vs luminance grain in shadows and low-light areas) while evaluating fine edge details (hair, foliage, architecture, eyes, text). ' +
+                exifSummary +
+                ' Return an optimal edge-preserving Denoise slider strength from 0 to 100 (integer) and concise diagnostic notes.',
+            },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              recommendedDenoise: {
+                type: Type.INTEGER,
+                description: 'Recommended Denoise slider strength between 0 and 100',
+              },
+              noiseSeverity: {
+                type: Type.STRING,
+                description: 'Short label like Low, Moderate, or High Low-Light Noise',
+              },
+              lightingCondition: {
+                type: Type.STRING,
+                description: 'Short lighting classification such as Low-Light Night, Dim Indoor, or Clean Daylight',
+              },
+              edgeDetailPriority: {
+                type: Type.STRING,
+                description: 'Brief note on key textures/edges preserved during denoising',
+              },
+              explanation: {
+                type: Type.STRING,
+                description: '1-2 sentence explanation of sensor noise vs edge detail balance',
+              },
+            },
+            required: [
+              'recommendedDenoise',
+              'noiseSeverity',
+              'lightingCondition',
+              'edgeDetailPriority',
+              'explanation',
+            ],
+          },
+        },
+      });
+
+      const json = JSON.parse((response.text ?? '{}').trim());
+      return res.json(json);
+    } catch (error) {
+      const err = formatGeminiError(error);
+      return res.status(err.status).json(err);
+    }
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

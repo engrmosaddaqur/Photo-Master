@@ -1,9 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
-import { CropRect } from '../types/editor';
-import { Check, Crop, Eraser, PaintBucket, RotateCcw, Sparkles, SplitSquareHorizontal, X } from 'lucide-react';
+import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
+import { CropRect, LayerItem } from '../types/editor';
+import {
+  Check,
+  Crop,
+  Eraser,
+  FlipHorizontal,
+  FlipVertical,
+  PaintBucket,
+  Paintbrush,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  SplitSquareHorizontal,
+  X,
+} from 'lucide-react';
 import { computeFloodFillRegion } from '../services/pixelTools';
+
+function isOverlayMovableLayer(layer: LayerItem): boolean {
+  return (
+    layer.type === 'text' ||
+    layer.type === 'shape' ||
+    (layer.type === 'image' && Boolean(layer.rasterDataUrl))
+  );
+}
 
 export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const {
@@ -26,12 +48,23 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     selection,
     setSelection,
     applyCropRect,
+    updateTransform,
     autoCropSuggestions,
     autoCropSubject,
     runAutoCropAnalysis,
     applyAutoCropSuggestion,
     addLayer,
+    selectLayer,
     updateLayerProps,
+    updateManualAdjustment,
+    commitAdjustmentHistory,
+    isPreviewDragging,
+    setIsPreviewDragging,
+    activeLocalMaskId,
+    isPaintingMask,
+    setIsPaintingMask,
+    maskPaintMode,
+    setMaskPaintMode,
     setSampledColor,
     importImageFiles,
     performObjectRemoval,
@@ -51,15 +84,26 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
   const [isDragOverFile, setIsDragOverFile] = useState(false);
 
-  const dragOrigin = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null);
+  const dragOrigin = useRef<{
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    startW?: number;
+    startH?: number;
+    startFontSize?: number;
+    mode?: 'pan' | 'move-layer' | 'resize-layer' | 'drag-mask';
+    targetId?: string;
+    moved?: boolean;
+  } | null>(null);
   const drawPoints = useRef<Array<{ x: number; y: number }>>([]);
   const [renderSize, setRenderSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
 
-  // Render After & Before canvases whenever document, preset, intensity, adjustments, layers, or crop change
+  // Render After & Before canvases whenever document, preset, intensity, adjustments, layers, crop, or transform change
   useEffect(() => {
     if (!activeDoc || !afterCanvasRef.current) return;
     let cancelled = false;
-    const maxDim = compact ? 960 : 1280;
+    const maxDim = isPreviewDragging ? (compact ? 420 : 540) : compact ? 960 : 1280;
 
     (async () => {
       await renderDocumentToCanvas(afterCanvasRef.current!, {
@@ -71,6 +115,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         manualAdjustments: activeDoc.manualAdjustments,
         layers: activeDoc.layers,
         crop: activeDoc.crop,
+        transform: activeDoc.transform,
         maxPreviewDim: maxDim,
         applyEdits: true,
       });
@@ -90,6 +135,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           manualAdjustments: {},
           layers: activeDoc.layers,
           crop: activeDoc.crop,
+          transform: activeDoc.transform,
           maxPreviewDim: maxDim,
           applyEdits: false,
         });
@@ -107,8 +153,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     activeDoc?.manualAdjustments,
     activeDoc?.layers,
     activeDoc?.crop,
+    activeDoc?.transform,
     activePreset,
     compact,
+    isPreviewDragging,
   ]);
 
   const getNormalizedCoords = (clientX: number, clientY: number) => {
@@ -138,6 +186,58 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     c.height = h;
     const ctx = c.getContext('2d');
     if (!ctx) return;
+
+    // Interactive Layer Mask Painting Mode (Reveal = white alpha, Hide = erase alpha)
+    if (isPaintingMask && selectedLayer && (mode === 'brush' || mode === 'eraser')) {
+      const paintMaskStrokes = () => {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = brushSize;
+        ctx.globalAlpha = Math.max(0.08, brushOpacity / 100);
+        const effectiveHide = maskPaintMode === 'hide' || mode === 'eraser';
+        if (effectiveHide) {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = '#ffffff';
+        }
+        ctx.beginPath();
+        ctx.moveTo(points[0].x * w, points[0].y * h);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x * w, points[i].y * h);
+        }
+        if (points.length === 1) {
+          ctx.lineTo(points[0].x * w + 0.5, points[0].y * h + 0.5);
+        }
+        ctx.stroke();
+        ctx.restore();
+        updateLayerProps(
+          selectedLayer.id,
+          {
+            hasMask: true,
+            maskEnabled: true,
+            maskDataUrl: c.toDataURL('image/png'),
+          },
+          true
+        );
+      };
+
+      if (selectedLayer.maskDataUrl) {
+        const maskImg = new Image();
+        maskImg.onload = () => {
+          ctx.drawImage(maskImg, 0, 0, w, h);
+          paintMaskStrokes();
+        };
+        maskImg.src = selectedLayer.maskDataUrl;
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        paintMaskStrokes();
+      }
+      return;
+    }
 
     const finalize = (targetLayerIsImageErase = false) => {
       ctx.save();
@@ -247,7 +347,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     if (activeTool === 'hand') {
       setIsDraggingCanvas(true);
-      dragOrigin.current = { x: e.clientX, y: e.clientY, startX: pan.x, startY: pan.y };
+      dragOrigin.current = { x: e.clientX, y: e.clientY, startX: pan.x, startY: pan.y, mode: 'pan' };
       return;
     }
 
@@ -277,24 +377,30 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     if (activeTool === 'move') {
       const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
-      if (selectedLayer && (selectedLayer.type === 'text' || selectedLayer.type === 'shape')) {
+      if (selectedLayer && !selectedLayer.locked && isOverlayMovableLayer(selectedLayer)) {
         setIsDraggingCanvas(true);
         dragOrigin.current = {
           x: nx,
           y: ny,
-          startX: selectedLayer.x ?? 0.5,
-          startY: selectedLayer.y ?? 0.5,
+          startX: selectedLayer.x ?? (selectedLayer.type === 'text' ? 0.5 : 0.1),
+          startY: selectedLayer.y ?? (selectedLayer.type === 'text' ? 0.8 : 0.1),
+          mode: 'move-layer',
+          targetId: selectedLayer.id,
+          moved: false,
         };
       } else {
-        // Auto-select nearest visible text or shape layer if user clicks while Move is active
-        const movable = activeDoc.layers.find((l) => l.visible && (l.type === 'text' || l.type === 'shape'));
+        const movable = activeDoc.layers.find((l) => l.visible && !l.locked && isOverlayMovableLayer(l));
         if (movable) {
+          selectLayer(movable.id);
           setIsDraggingCanvas(true);
           dragOrigin.current = {
             x: nx,
             y: ny,
-            startX: movable.x ?? 0.5,
-            startY: movable.y ?? 0.5,
+            startX: movable.x ?? (movable.type === 'text' ? 0.5 : 0.1),
+            startY: movable.y ?? (movable.type === 'text' ? 0.8 : 0.1),
+            mode: 'move-layer',
+            targetId: movable.id,
+            moved: false,
           };
         }
       }
@@ -424,19 +530,54 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (isDraggingCanvas && dragOrigin.current) {
-      if (activeTool === 'hand') {
+      const origin = dragOrigin.current;
+      if (origin.mode === 'pan') {
         setPan({
-          x: dragOrigin.current.startX + (e.clientX - dragOrigin.current.x),
-          y: dragOrigin.current.startY + (e.clientY - dragOrigin.current.y),
+          x: origin.startX + (e.clientX - origin.x),
+          y: origin.startY + (e.clientY - origin.y),
         });
-      } else if (activeTool === 'move' && activeDoc) {
+      } else if (origin.mode === 'move-layer' && activeDoc && origin.targetId) {
         const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
-        const dx = nx - dragOrigin.current.x;
-        const dy = ny - dragOrigin.current.y;
-        updateLayerProps(activeDoc.selectedLayerId, {
-          x: Math.max(0.05, Math.min(0.95, dragOrigin.current.startX + dx)),
-          y: Math.max(0.05, Math.min(0.95, dragOrigin.current.startY + dy)),
+        const dx = nx - origin.x;
+        const dy = ny - origin.y;
+        origin.moved = true;
+        updateLayerProps(origin.targetId, {
+          x: Math.max(0.02, Math.min(0.95, origin.startX + dx)),
+          y: Math.max(0.02, Math.min(0.95, origin.startY + dy)),
         });
+      } else if (origin.mode === 'resize-layer' && activeDoc && origin.targetId) {
+        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+        const dx = nx - origin.x;
+        const dy = ny - origin.y;
+        origin.moved = true;
+        const target = activeDoc.layers.find((l) => l.id === origin.targetId);
+        if (target?.type === 'text') {
+          const nextSize = Math.round(Math.max(14, Math.min(220, (origin.startFontSize ?? 48) + dy * 280)));
+          updateLayerProps(origin.targetId, { fontSize: nextSize });
+        } else if (target) {
+          updateLayerProps(origin.targetId, {
+            width: Math.max(0.06, Math.min(1, (origin.startW ?? 0.3) + dx)),
+            height: Math.max(0.06, Math.min(1, (origin.startH ?? 0.3) + dy)),
+          });
+        }
+      } else if (origin.mode === 'drag-mask' && activeDoc && origin.targetId) {
+        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+        const dx = nx - origin.x;
+        const dy = ny - origin.y;
+        origin.moved = true;
+        const masks = activeDoc.manualAdjustments.localMasks ?? [];
+        updateManualAdjustment(
+          'localMasks',
+          masks.map((m) =>
+            m.id === origin.targetId
+              ? {
+                  ...m,
+                  x: Math.max(0.02, Math.min(0.98, origin.startX + dx)),
+                  y: Math.max(0.02, Math.min(0.98, origin.startY + dy)),
+                }
+              : m
+          )
+        );
       }
       return;
     }
@@ -488,7 +629,13 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       const ctx = overlay.getContext('2d');
       if (ctx) {
         ctx.clearRect(0, 0, overlay.width, overlay.height);
-        ctx.strokeStyle = activeTool === 'eraser' ? '#ef4444' : brushColor;
+        ctx.strokeStyle = isPaintingMask
+          ? maskPaintMode === 'reveal'
+            ? '#22c55e'
+            : '#ef4444'
+          : activeTool === 'eraser'
+            ? '#ef4444'
+            : brushColor;
         ctx.lineWidth = Math.max(2, brushSize * (overlay.width / Math.max(1, renderSize.w)));
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -503,8 +650,25 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   };
 
   const handlePointerUp = () => {
+    const finishedOrigin = dragOrigin.current;
+    dragOrigin.current = null;
     setIsDraggingSplit(false);
     setIsDraggingCanvas(false);
+    if (finishedOrigin?.moved) {
+      if (finishedOrigin.mode === 'drag-mask') {
+        setIsPreviewDragging(false);
+        commitAdjustmentHistory('Move Local Mask');
+      } else if (
+        (finishedOrigin.mode === 'move-layer' || finishedOrigin.mode === 'resize-layer') &&
+        finishedOrigin.targetId
+      ) {
+        updateLayerProps(
+          finishedOrigin.targetId,
+          {},
+          true
+        );
+      }
+    }
     if (!isDrawing) return;
     setIsDrawing(false);
 
@@ -678,6 +842,109 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               />
             )}
 
+            {/* Interactive Layer Bounding Box & Resize Handle (Move Tool) */}
+            {activeTool === 'move' &&
+              (() => {
+                const sel = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+                if (!sel || sel.locked || !sel.visible || !isOverlayMovableLayer(sel)) return null;
+                const box =
+                  sel.type === 'text'
+                    ? {
+                        left: Math.max(0.02, (sel.x ?? 0.5) - 0.18),
+                        top: Math.max(0.02, (sel.y ?? 0.8) - 0.08),
+                        width: 0.36,
+                        height: 0.14,
+                      }
+                    : {
+                        left: sel.x ?? 0.1,
+                        top: sel.y ?? 0.1,
+                        width: sel.width ?? 0.8,
+                        height: sel.height ?? 0.8,
+                      };
+                return (
+                  <div
+                    className="absolute border-2 border-dashed border-amber-400 pointer-events-none z-20"
+                    style={{
+                      left: `${box.left * 100}%`,
+                      top: `${box.top * 100}%`,
+                      width: `${box.width * 100}%`,
+                      height: `${box.height * 100}%`,
+                    }}
+                  >
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                        setIsDraggingCanvas(true);
+                        dragOrigin.current = {
+                          x: nx,
+                          y: ny,
+                          startX: sel.x ?? 0.1,
+                          startY: sel.y ?? 0.1,
+                          startW: sel.width ?? box.width,
+                          startH: sel.height ?? box.height,
+                          startFontSize: sel.fontSize ?? 48,
+                          mode: 'resize-layer',
+                          targetId: sel.id,
+                          moved: false,
+                        };
+                      }}
+                      title="Drag corner to resize layer"
+                      className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-amber-500 border border-zinc-950 pointer-events-auto cursor-nwse-resize shadow"
+                    />
+                  </div>
+                );
+              })()}
+
+            {/* Draggable Local Adjustment Mask Handle */}
+            {(() => {
+              const masks = activeDoc.manualAdjustments.localMasks ?? [];
+              const activeMask =
+                masks.find((m) => m.id === activeLocalMaskId) ?? (activeLocalMaskId ? masks[0] : null);
+              if (!activeMask || !activeMask.enabled) return null;
+              return (
+                <div
+                  className="absolute pointer-events-none z-20"
+                  style={{
+                    left: `${activeMask.x * 100}%`,
+                    top: `${activeMask.y * 100}%`,
+                  }}
+                >
+                  {activeMask.kind === 'radial' && (
+                    <div
+                      className="border border-dashed border-amber-400/80 rounded-full -translate-x-1/2 -translate-y-1/2"
+                      style={{
+                        width: `${Math.max(40, activeMask.radiusX * renderSize.w * 2)}px`,
+                        height: `${Math.max(40, activeMask.radiusY * renderSize.h * 2)}px`,
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                      setIsPreviewDragging(true);
+                      setIsDraggingCanvas(true);
+                      dragOrigin.current = {
+                        x: nx,
+                        y: ny,
+                        startX: activeMask.x,
+                        startY: activeMask.y,
+                        mode: 'drag-mask',
+                        targetId: activeMask.id,
+                        moved: false,
+                      };
+                    }}
+                    title={`Drag to move ${activeMask.name}`}
+                    className="absolute top-0 left-0 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-amber-500/90 border-2 border-zinc-950 shadow-md pointer-events-auto cursor-move flex items-center justify-center"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-zinc-950" />
+                  </button>
+                </div>
+              );
+            })()}
+
             {/* Split-Screen Draggable Divider */}
             {comparisonMode === 'split' && !isHoldingOriginal && (
               <div
@@ -697,61 +964,211 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         </div>
       )}
 
-      {/* Floating Crop Confirmation & Auto-Crop Suggestion Bar */}
-      {(activeTool === 'crop' || activeTool === 'perspective-crop') && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92%] flex flex-col items-center gap-1.5">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
-            <span className="text-zinc-300 whitespace-nowrap">
-              {autoCropSubject ? `Composition: ${autoCropSubject}` : 'Crop Tool'}
-            </span>
-            <button
-              onClick={() => runAutoCropAnalysis()}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 font-medium whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Suggest Crops
-            </button>
-            {draftCrop && (
-              <button
-                onClick={() => {
-                  applyCropRect(draftCrop);
-                  setDraftCrop(null);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
-              >
-                <Check className="w-3.5 h-3.5" /> Apply Crop
-              </button>
-            )}
-            {activeDoc.crop && (
-              <button
-                onClick={() => {
-                  applyCropRect(null);
-                  setDraftCrop(null);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 hover:bg-zinc-700 whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Reset
-              </button>
-            )}
-          </div>
-
-          {autoCropSuggestions.length > 0 && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700/90 shadow-xl overflow-x-auto max-w-full">
-              {autoCropSuggestions.slice(0, 4).map((sug) => (
-                <button
-                  key={sug.id}
-                  onClick={() => applyAutoCropSuggestion(sug)}
-                  title={sug.reason}
-                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] text-zinc-200 transition-colors whitespace-nowrap flex items-center gap-1.5"
-                >
-                  <span className="font-semibold">{sug.aspectRatio}</span>
-                  <span className="opacity-75">{sug.platformHint}</span>
-                  <span className="font-mono-nums text-[10px] opacity-70">{sug.confidence}%</span>
-                </button>
-              ))}
-            </div>
-          )}
+      {/* Active Layer Mask Painting Indicator Bar */}
+      {isPaintingMask && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-amber-500/60 text-xs text-zinc-100 shadow-xl">
+          <Paintbrush className="w-3.5 h-3.5 text-amber-400" />
+          <span className="font-medium whitespace-nowrap">Painting Mask:</span>
+          <button
+            type="button"
+            onClick={() => setMaskPaintMode('reveal')}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+              maskPaintMode === 'reveal' ? 'bg-white text-zinc-950 font-semibold' : 'bg-zinc-800 text-zinc-300'
+            }`}
+          >
+            Reveal
+          </button>
+          <button
+            type="button"
+            onClick={() => setMaskPaintMode('hide')}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+              maskPaintMode === 'hide' ? 'bg-zinc-950 border border-zinc-600 text-white font-semibold' : 'bg-zinc-800 text-zinc-300'
+            }`}
+          >
+            Hide
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsPaintingMask(false)}
+            className="px-2 py-0.5 rounded bg-amber-500 text-zinc-950 font-semibold hover:bg-amber-400"
+          >
+            Done
+          </button>
         </div>
       )}
+
+      {/* Floating Crop, Transform, Straighten & Perspective Keystone Bar */}
+      {(activeTool === 'crop' || activeTool === 'perspective-crop') && (() => {
+        const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc.transform ?? {}) };
+        const hasTransformChanges =
+          tr.rotation90 !== 0 ||
+          tr.flipH ||
+          tr.flipV ||
+          Math.abs(tr.straighten) > 0.1 ||
+          Math.abs(tr.perspectiveV) > 0.1 ||
+          Math.abs(tr.perspectiveH) > 0.1;
+        return (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[95%] flex flex-col items-center gap-1.5">
+            <div className="flex items-center flex-wrap gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
+              <span className="text-zinc-300 whitespace-nowrap mr-1">
+                {autoCropSubject ? `Subject: ${autoCropSubject}` : 'Crop & Transform'}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTransform(
+                    { rotation90: (((tr.rotation90 + 270) % 360) as 0 | 90 | 180 | 270) },
+                    'Rotate -90°'
+                  )
+                }
+                title="Rotate 90° Counter-Clockwise"
+                className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTransform(
+                    { rotation90: (((tr.rotation90 + 90) % 360) as 0 | 90 | 180 | 270) },
+                    'Rotate +90°'
+                  )
+                }
+                title="Rotate 90° Clockwise"
+                className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTransform({ flipH: !tr.flipH }, 'Flip Horizontal')}
+                title="Flip Horizontal"
+                className={`p-1.5 rounded ${
+                  tr.flipH ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                }`}
+              >
+                <FlipHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTransform({ flipV: !tr.flipV }, 'Flip Vertical')}
+                title="Flip Vertical"
+                className={`p-1.5 rounded ${
+                  tr.flipV ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'
+                }`}
+              >
+                <FlipVertical className="w-3.5 h-3.5" />
+              </button>
+
+              <label className="flex items-center gap-1.5 text-[11px] bg-zinc-800/80 px-2 py-1 rounded">
+                <span className="text-zinc-400">Straighten</span>
+                <input
+                  type="range"
+                  aria-label="Straighten"
+                  min={-45}
+                  max={45}
+                  value={tr.straighten}
+                  onPointerDown={() => setIsPreviewDragging(true)}
+                  onChange={(e) => updateTransform({ straighten: Number(e.target.value) })}
+                  onPointerUp={() => {
+                    setIsPreviewDragging(false);
+                    updateTransform({}, 'Adjust Horizon Straighten');
+                  }}
+                  className="w-20 studio-slider"
+                />
+                <span className="font-mono-nums w-8 text-right">{tr.straighten}°</span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[11px] bg-zinc-800/80 px-2 py-1 rounded">
+                <span className="text-zinc-400">Tilt V</span>
+                <input
+                  type="range"
+                  aria-label="Vertical Keystone"
+                  min={-30}
+                  max={30}
+                  value={tr.perspectiveV}
+                  onPointerDown={() => setIsPreviewDragging(true)}
+                  onChange={(e) => updateTransform({ perspectiveV: Number(e.target.value) })}
+                  onPointerUp={() => {
+                    setIsPreviewDragging(false);
+                    updateTransform({}, 'Adjust Vertical Keystone');
+                  }}
+                  className="w-16 studio-slider"
+                />
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[11px] bg-zinc-800/80 px-2 py-1 rounded">
+                <span className="text-zinc-400">Tilt H</span>
+                <input
+                  type="range"
+                  aria-label="Horizontal Keystone"
+                  min={-30}
+                  max={30}
+                  value={tr.perspectiveH}
+                  onPointerDown={() => setIsPreviewDragging(true)}
+                  onChange={(e) => updateTransform({ perspectiveH: Number(e.target.value) })}
+                  onPointerUp={() => {
+                    setIsPreviewDragging(false);
+                    updateTransform({}, 'Adjust Horizontal Keystone');
+                  }}
+                  className="w-16 studio-slider"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => runAutoCropAnalysis()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 font-medium whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Suggest Crops
+              </button>
+              {draftCrop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyCropRect(draftCrop);
+                    setDraftCrop(null);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
+                >
+                  <Check className="w-3.5 h-3.5" /> Apply Crop
+                </button>
+              )}
+              {(activeDoc.crop || hasTransformChanges) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyCropRect(null);
+                    updateTransform({ ...DEFAULT_TRANSFORM }, 'Reset Crop & Transform');
+                    setDraftCrop(null);
+                  }}
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 text-zinc-200 hover:bg-zinc-700 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Reset
+                </button>
+              )}
+            </div>
+
+            {autoCropSuggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700/90 shadow-xl overflow-x-auto max-w-full">
+                {autoCropSuggestions.slice(0, 4).map((sug) => (
+                  <button
+                    key={sug.id}
+                    type="button"
+                    onClick={() => applyAutoCropSuggestion(sug)}
+                    title={sug.reason}
+                    className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] text-zinc-200 transition-colors whitespace-nowrap flex items-center gap-1.5"
+                  >
+                    <span className="font-semibold">{sug.aspectRatio}</span>
+                    <span className="opacity-75">{sug.platformHint}</span>
+                    <span className="font-mono-nums text-[10px] opacity-70">{sug.confidence}%</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Contextual Selection Action Bar */}
       {selection && !isDrawing && (

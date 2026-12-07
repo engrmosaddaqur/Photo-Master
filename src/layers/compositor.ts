@@ -1,5 +1,6 @@
-import { applyPixelPipeline, combineParameters } from '../preset-engine/engine';
-import { CropRect, LayerItem, PresetDefinition, PresetParameters } from '../types/editor';
+import { combineParameters, DEFAULT_TRANSFORM } from '../preset-engine/engine';
+import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
+import { CropRect, LayerItem, PresetDefinition, PresetParameters, TransformParams } from '../types/editor';
 import { loadImageElement } from '../services/samplePhotos';
 
 export interface RenderOptions {
@@ -11,6 +12,7 @@ export interface RenderOptions {
   manualAdjustments: Partial<PresetParameters>;
   layers: LayerItem[];
   crop: CropRect | null;
+  transform?: TransformParams;
   maxPreviewDim?: number;
   applyEdits?: boolean; // false = render original before comparison
 }
@@ -64,6 +66,7 @@ export async function renderDocumentToCanvas(
     manualAdjustments,
     layers,
     crop,
+    transform,
     maxPreviewDim = 1400,
     applyEdits = true,
   } = options;
@@ -84,7 +87,7 @@ export async function renderDocumentToCanvas(
   if (!applyEdits) {
     workCtx.clearRect(0, 0, renderW, renderH);
     workCtx.drawImage(baseImg, 0, 0, renderW, renderH);
-    blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH);
+    blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
     return;
   }
 
@@ -123,9 +126,19 @@ export async function renderDocumentToCanvas(
 
     if (layer.type === 'image') {
       const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
-      lCtx.drawImage(img, 0, 0, renderW, renderH);
+      if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
+        lCtx.drawImage(
+          img,
+          layer.x * renderW,
+          layer.y * renderH,
+          layer.width * renderW,
+          layer.height * renderH
+        );
+      } else {
+        lCtx.drawImage(img, 0, 0, renderW, renderH);
+      }
       const imgData = lCtx.getImageData(0, 0, renderW, renderH);
-      const processed = applyPixelPipeline(imgData.data, renderW, renderH, effectiveParams);
+      const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, effectiveParams);
       lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
     } else if (layer.type === 'paint' && layer.rasterDataUrl) {
       const paintImg = await loadImageElement(layer.rasterDataUrl);
@@ -187,7 +200,7 @@ export async function renderDocumentToCanvas(
     workCtx.restore();
   }
 
-  blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH);
+  blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
 }
 
 /**
@@ -275,9 +288,19 @@ export async function renderLayerOrGroupToCanvas(
 
     if (layer.type === 'image') {
       const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
-      lCtx.drawImage(img, 0, 0, renderW, renderH);
+      if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
+        lCtx.drawImage(
+          img,
+          layer.x * renderW,
+          layer.y * renderH,
+          layer.width * renderW,
+          layer.height * renderH
+        );
+      } else {
+        lCtx.drawImage(img, 0, 0, renderW, renderH);
+      }
       const imgData = lCtx.getImageData(0, 0, renderW, renderH);
-      const processed = applyPixelPipeline(imgData.data, renderW, renderH, effectiveParams);
+      const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, effectiveParams);
       lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
     } else if (layer.type === 'paint' && layer.rasterDataUrl) {
       const paintImg = await loadImageElement(layer.rasterDataUrl);
@@ -344,30 +367,125 @@ export async function renderLayerOrGroupToCanvas(
   return { renderedLayerCount };
 }
 
+function applyTransformToCanvas(
+  src: HTMLCanvasElement,
+  transform?: TransformParams
+): HTMLCanvasElement {
+  const t = { ...DEFAULT_TRANSFORM, ...(transform ?? {}) };
+  const hasRot = t.rotation90 !== 0;
+  const hasStraighten = Math.abs(t.straighten) > 0.05;
+  const hasFlip = t.flipH || t.flipV;
+  const hasPersp = Math.abs(t.perspectiveV) > 0.1 || Math.abs(t.perspectiveH) > 0.1;
+
+  if (!hasRot && !hasStraighten && !hasFlip && !hasPersp) {
+    return src;
+  }
+
+  let current = src;
+
+  // 1. Apply Rotation90, FlipH/V, and Straighten with auto-cover scale
+  if (hasRot || hasStraighten || hasFlip) {
+    const swap = t.rotation90 === 90 || t.rotation90 === 270;
+    const outW = swap ? current.height : current.width;
+    const outH = swap ? current.width : current.height;
+    const tc = document.createElement('canvas');
+    tc.width = outW;
+    tc.height = outH;
+    const ctx = tc.getContext('2d');
+    if (ctx) {
+      const rad = (t.straighten * Math.PI) / 180;
+      const absCos = Math.abs(Math.cos(rad));
+      const absSin = Math.abs(Math.sin(rad));
+      const coverScale = hasStraighten
+        ? Math.max(absCos + absSin * (outH / Math.max(1, outW)), absCos + absSin * (outW / Math.max(1, outH)))
+        : 1;
+
+      ctx.save();
+      ctx.translate(outW / 2, outH / 2);
+      ctx.rotate(((t.rotation90 + t.straighten) * Math.PI) / 180);
+      ctx.scale((t.flipH ? -1 : 1) * coverScale, (t.flipV ? -1 : 1) * coverScale);
+      ctx.drawImage(current, -current.width / 2, -current.height / 2);
+      ctx.restore();
+      current = tc;
+    }
+  }
+
+  // 2. Vertical & Horizontal Keystone Perspective Correction
+  if (hasPersp) {
+    const pw = current.width;
+    const ph = current.height;
+    const pc = document.createElement('canvas');
+    pc.width = pw;
+    pc.height = ph;
+    const pCtx = pc.getContext('2d');
+    if (pCtx) {
+      const vSkew = t.perspectiveV / 100; // -0.3 .. +0.3
+      const hSkew = t.perspectiveH / 100;
+      if (Math.abs(vSkew) > 0.002) {
+        const strips = Math.min(ph, 120);
+        const stripH = ph / strips;
+        for (let i = 0; i < strips; i++) {
+          const yNorm = i / Math.max(1, strips - 1); // 0 top .. 1 bottom
+          const widthScale = vSkew >= 0 ? 1 + vSkew * (1 - yNorm) : 1 + Math.abs(vSkew) * yNorm;
+          const dw = pw * widthScale;
+          const dx = (pw - dw) / 2;
+          pCtx.drawImage(current, 0, i * stripH, pw, Math.ceil(stripH), dx, i * stripH, dw, Math.ceil(stripH));
+        }
+        current = pc;
+      }
+      if (Math.abs(hSkew) > 0.002) {
+        const hCanvas = document.createElement('canvas');
+        hCanvas.width = pw;
+        hCanvas.height = ph;
+        const hCtx = hCanvas.getContext('2d');
+        if (hCtx) {
+          const strips = Math.min(pw, 120);
+          const stripW = pw / strips;
+          for (let i = 0; i < strips; i++) {
+            const xNorm = i / Math.max(1, strips - 1);
+            const heightScale = hSkew >= 0 ? 1 + hSkew * (1 - xNorm) : 1 + Math.abs(hSkew) * xNorm;
+            const dh = ph * heightScale;
+            const dy = (ph - dh) / 2;
+            hCtx.drawImage(current, i * stripW, 0, Math.ceil(stripW), ph, i * stripW, dy, Math.ceil(stripW), dh);
+          }
+          current = hCanvas;
+        }
+      }
+    }
+  }
+
+  return current;
+}
+
 function blitWithCrop(
   src: HTMLCanvasElement,
   dest: HTMLCanvasElement,
   crop: CropRect | null,
-  renderW: number,
-  renderH: number
+  _renderW: number,
+  _renderH: number,
+  transform?: TransformParams
 ) {
+  const transformed = applyTransformToCanvas(src, transform);
+  const w = transformed.width;
+  const h = transformed.height;
   const ctx = dest.getContext('2d');
   if (!ctx) return;
 
   if (!crop) {
-    dest.width = renderW;
-    dest.height = renderH;
-    ctx.clearRect(0, 0, renderW, renderH);
-    ctx.drawImage(src, 0, 0);
+    dest.width = w;
+    dest.height = h;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(transformed, 0, 0);
     return;
   }
 
-  const sx = Math.max(0, Math.round(crop.x * renderW));
-  const sy = Math.max(0, Math.round(crop.y * renderH));
-  const sw = Math.max(1, Math.round(crop.width * renderW));
-  const sh = Math.max(1, Math.round(crop.height * renderH));
+  const sx = Math.max(0, Math.round(crop.x * w));
+  const sy = Math.max(0, Math.round(crop.y * h));
+  const sw = Math.max(1, Math.round(crop.width * w));
+  const sh = Math.max(1, Math.round(crop.height * h));
   dest.width = sw;
   dest.height = sh;
   ctx.clearRect(0, 0, sw, sh);
-  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+  ctx.drawImage(transformed, sx, sy, sw, sh, 0, 0, sw, sh);
 }
+

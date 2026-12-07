@@ -1,4 +1,4 @@
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'system';
 
 export type WorkspacePlatformMode = 'auto' | 'desktop' | 'android';
 
@@ -93,6 +93,69 @@ export interface CreativeEffectParams {
   highPass: number; // 0-100
 }
 
+export interface LensCorrectionParams {
+  enabled: boolean;
+  distortion: number; // -50 (barrel fix) to +50 (pincushion fix)
+  chromaticAberration: number; // 0 to 100
+  vignetteCorrection: number; // 0 to 100
+  profileLabel?: string;
+}
+
+export type HslChannelKey = 'reds' | 'oranges' | 'yellows' | 'greens' | 'blues' | 'purples';
+
+export interface HslChannelAdjustment {
+  hue: number; // -45 to 45
+  saturation: number; // -80 to 80
+  luminance: number; // -60 to 60
+}
+
+export type HslMixerParams = Record<HslChannelKey, HslChannelAdjustment>;
+
+export interface ToneCurvePoint {
+  x: number; // 0..1
+  y: number; // 0..1
+}
+
+export interface ToneCurveParams {
+  rgb: ToneCurvePoint[];
+  r: ToneCurvePoint[];
+  g: ToneCurvePoint[];
+  b: ToneCurvePoint[];
+}
+
+export interface LocalAdjustmentMask {
+  id: string;
+  name: string;
+  kind: 'radial' | 'linear';
+  enabled: boolean;
+  x: number; // center (radial) or start (linear), 0..1
+  y: number;
+  radiusX: number; // radial rx (or linear endX offset)
+  radiusY: number; // radial ry (or linear endY offset)
+  feather: number; // 0..100
+  invert?: boolean;
+  exposure: number; // -40 to 40
+  temperature: number; // -40 to 40
+  contrast: number; // -40 to 40
+  clarity: number; // -40 to 40
+  saturation: number; // -60 to 60
+}
+
+export interface Lut3dData {
+  size: number;
+  data: number[]; // flattened RGB triplets 0..1 (length = size^3 * 3)
+  name?: string;
+}
+
+export interface TransformParams {
+  rotation90: 0 | 90 | 180 | 270;
+  straighten: number; // -45 to 45 deg
+  flipH: boolean;
+  flipV: boolean;
+  perspectiveV: number; // -30 to 30
+  perspectiveH: number; // -30 to 30
+}
+
 export interface PresetParameters {
   exposure: number; // -50 to 50
   brightness: number; // -50 to 50
@@ -108,7 +171,7 @@ export interface PresetParameters {
   hue: number; // -180 to 180
   clarity: number; // -30 to 50
   sharpen: number; // 0 to 60
-  denoise: number; // 0 to 60
+  denoise: number; // 0 to 100
   grain: number; // 0 to 40
   vignette: number; // 0 to 60
   fade: number; // 0 to 45
@@ -117,6 +180,11 @@ export interface PresetParameters {
   curveHighlights: number; // -30 to 30
   splitToning: SplitToningParams;
   creative: CreativeEffectParams;
+  lensCorrection: LensCorrectionParams;
+  hsl: HslMixerParams;
+  toneCurve: ToneCurveParams;
+  localMasks: LocalAdjustmentMask[];
+  lut3d: Lut3dData | null;
 }
 
 export interface PresetDefinition {
@@ -189,6 +257,7 @@ export interface HistoryEntry {
   manualAdjustments: Partial<PresetParameters>;
   layers: LayerItem[];
   crop: CropRect | null;
+  transform?: TransformParams;
 }
 
 export interface ExifMetadata {
@@ -215,6 +284,7 @@ export interface PhotoDocument {
   layers: LayerItem[];
   selectedLayerId: string;
   crop: CropRect | null;
+  transform?: TransformParams;
   history: HistoryEntry[];
   historyIndex: number;
   createdAt: number;

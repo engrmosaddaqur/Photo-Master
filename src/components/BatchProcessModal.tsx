@@ -4,6 +4,7 @@ import {
   Check,
   CheckSquare,
   Download,
+  FileText,
   FolderOpen,
   Images,
   Layers,
@@ -21,7 +22,9 @@ import { SAMPLE_PHOTOS, fileToDataUrl } from '../services/samplePhotos';
 import {
   BatchOperationMode,
   BatchProcessedResult,
+  BatchRenameConfig,
   BatchSourceItem,
+  formatBatchFilename,
   runBatchQueue,
 } from '../services/batchProcessor';
 import { ExportFormat, triggerBlobDownload } from '../export/exporter';
@@ -64,6 +67,13 @@ export const BatchProcessModal: React.FC = () => {
     shutterSpeed: SAMPLE_PHOTOS[0].exif?.shutterSpeed || '',
     iso: SAMPLE_PHOTOS[0].exif?.iso || '',
   }));
+  const [renameConfig, setRenameConfig] = useState<BatchRenameConfig>({
+    enabled: false,
+    pattern: 'IMG_DATE_INDEX',
+    customPrefix: '',
+    startIndex: 1,
+    zeroPad: 3,
+  });
 
   const [isRunning, setIsRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; current: string }>({
@@ -210,6 +220,7 @@ export const BatchProcessModal: React.FC = () => {
           exportQuality,
           syncExif,
           exifMetadata: syncExif ? exifDraft : undefined,
+          renameConfig,
         },
         allPresets,
         onProgress: (done, total, current) => {
@@ -219,7 +230,9 @@ export const BatchProcessModal: React.FC = () => {
       });
       setResults(out);
       showToast(
-        `Batch processed ${out.length} photo${out.length > 1 ? 's' : ''}${syncExif ? ' with EXIF sync' : ''}`
+        `Batch processed ${out.length} photo${out.length > 1 ? 's' : ''}${
+          syncExif ? ' with EXIF sync' : ''
+        }`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Batch processing failed');
@@ -682,6 +695,137 @@ export const BatchProcessModal: React.FC = () => {
                         className="w-full px-1.5 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-mono-nums"
                       />
                     </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Batch File Renaming */}
+            <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={renameConfig.enabled}
+                  onChange={(e) =>
+                    setRenameConfig((prev) => ({ ...prev, enabled: e.target.checked }))
+                  }
+                  className="accent-amber-500 rounded"
+                />
+                <FileText className="w-3.5 h-3.5 text-amber-500" />
+                <span>Batch Rename Output Files</span>
+              </label>
+
+              {renameConfig.enabled && (
+                <div className="space-y-2 pt-1.5 border-t border-zinc-200/80 dark:border-zinc-700/60">
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      'IMG_DATE_INDEX',
+                      '{PREFIX}_{DATE}_{INDEX}',
+                      '{PREFIX}_{NAME}_{INDEX}',
+                      '{NAME}_{PRESET}_{INDEX}',
+                    ].map((pat) => (
+                      <button
+                        key={pat}
+                        type="button"
+                        onClick={() => setRenameConfig((prev) => ({ ...prev, pattern: pat }))}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono-nums border transition-colors ${
+                          renameConfig.pattern === pat
+                            ? 'border-amber-500 bg-amber-500/15 text-amber-500 font-semibold'
+                            : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {pat}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-zinc-500 mb-0.5">
+                        Naming Pattern
+                      </label>
+                      <input
+                        type="text"
+                        value={renameConfig.pattern}
+                        onChange={(e) =>
+                          setRenameConfig((prev) => ({ ...prev, pattern: e.target.value }))
+                        }
+                        placeholder="IMG_DATE_INDEX"
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-mono-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-zinc-500 mb-0.5">
+                        Custom Prefix
+                      </label>
+                      <input
+                        type="text"
+                        value={renameConfig.customPrefix}
+                        onChange={(e) =>
+                          setRenameConfig((prev) => ({ ...prev, customPrefix: e.target.value }))
+                        }
+                        placeholder="e.g. STUDIO or TRIP"
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-zinc-500 mb-0.5">Start Index</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={9999}
+                        value={renameConfig.startIndex}
+                        onChange={(e) =>
+                          setRenameConfig((prev) => ({
+                            ...prev,
+                            startIndex: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-mono-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-zinc-500 mb-0.5">Index Digits</label>
+                      <select
+                        value={renameConfig.zeroPad}
+                        onChange={(e) =>
+                          setRenameConfig((prev) => ({
+                            ...prev,
+                            zeroPad: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[11px] font-mono-nums"
+                      >
+                        <option value={2}>2 digits (01)</option>
+                        <option value={3}>3 digits (001)</option>
+                        <option value={4}>4 digits (0001)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="text-[10px] text-zinc-500 truncate">
+                    Preview:{' '}
+                    <span className="font-mono-nums text-amber-500">
+                      {(galleryPool.filter((g) => selectedIds.includes(g.id)).slice(0, 2).length > 0
+                        ? galleryPool.filter((g) => selectedIds.includes(g.id)).slice(0, 2)
+                        : galleryPool.slice(0, 2)
+                      )
+                        .map(
+                          (sampleItem, idx) =>
+                            formatBatchFilename({
+                              originalName: sampleItem.name,
+                              queueIndex: idx,
+                              exportFormat,
+                              renameConfig,
+                              presetName: mode === 'auto-enhance' ? null : chosenPreset?.name ?? null,
+                              exifDate: syncExif ? exifDraft.captureDate : sampleItem.exif?.captureDate,
+                            }).filename
+                        )
+                        .join(', ')}
+                    </span>
                   </div>
                 </div>
               )}

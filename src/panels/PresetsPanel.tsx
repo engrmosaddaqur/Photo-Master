@@ -40,6 +40,8 @@ export const PresetsPanel: React.FC = () => {
     renameCustomPreset,
     deleteCustomPreset,
     importPresetsJson,
+    importCubeLut,
+    exportCurrentCubeLut,
     restoreBuiltinPresets,
     recommendations,
     recommendationSummary,
@@ -60,6 +62,7 @@ export const PresetsPanel: React.FC = () => {
   const [customCollection, setCustomCollection] = useState('Personal');
   const [useCloudRecommend, setUseCloudRecommend] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const lutInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredPresets = useMemo(() => {
     let list = allPresets;
@@ -130,6 +133,19 @@ export const PresetsPanel: React.FC = () => {
       importPresetsJson(text);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid preset file');
+    }
+    e.target.value = '';
+  };
+
+  const handleImportCubeFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      importCubeLut(text, file.name);
+      setFilterMode('mine');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid .cube LUT file');
     }
     e.target.value = '';
   };
@@ -535,33 +551,66 @@ export const PresetsPanel: React.FC = () => {
         )}
       </div>
 
-      {/* Footer Preset Library Management */}
-      <div className="px-3 py-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-        <div className="flex items-center gap-2">
+      {/* Footer Preset & 3D LUT Library Management */}
+      <div className="px-3 py-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5 text-[11px] text-zinc-500">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
+            >
+              <Upload className="w-3 h-3" /> Import
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPresets}
+              className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
+            >
+              <Download className="w-3 h-3" /> Export
+            </button>
+          </div>
           <button
-            onClick={() => importInputRef.current?.click()}
-            className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
+            type="button"
+            onClick={restoreBuiltinPresets}
+            className="hover:text-amber-500"
           >
-            <Upload className="w-3 h-3" /> Import
-          </button>
-          <button
-            onClick={handleExportPresets}
-            className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
-          >
-            <Download className="w-3 h-3" /> Export
+            Restore Library
           </button>
         </div>
-        <button
-          onClick={restoreBuiltinPresets}
-          className="hover:text-amber-500"
-        >
-          Restore Library
-        </button>
+
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70">
+          <button
+            type="button"
+            onClick={() => lutInputRef.current?.click()}
+            className="hover:text-amber-500 flex items-center gap-1 font-medium"
+            title="Import an Adobe/DaVinci .cube 3D LUT as an interactive preset"
+          >
+            <Upload className="w-3 h-3" /> Import .cube LUT
+          </button>
+          <button
+            type="button"
+            onClick={exportCurrentCubeLut}
+            disabled={!activeDoc}
+            className="hover:text-amber-500 flex items-center gap-1 font-medium disabled:opacity-45"
+            title="Export the current color grade as a universal 17x17x17 .cube 3D LUT"
+          >
+            <Download className="w-3 h-3" /> Export .cube LUT
+          </button>
+        </div>
+
         <input
           ref={importInputRef}
           type="file"
           accept=".pmpreset,.json"
           onChange={handleImportFile}
+          className="hidden"
+        />
+        <input
+          ref={lutInputRef}
+          type="file"
+          accept=".cube"
+          onChange={handleImportCubeFile}
           className="hidden"
         />
       </div>

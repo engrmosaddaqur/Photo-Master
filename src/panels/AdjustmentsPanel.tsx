@@ -1,8 +1,46 @@
-import React from 'react';
-import { RotateCcw } from 'lucide-react';
-import { useEditor } from '../state/EditorContext';
-import { DEFAULT_PARAMETERS } from '../preset-engine/engine';
-import { PresetParameters } from '../types/editor';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Aperture,
+  Camera,
+  Circle,
+  Eye,
+  EyeOff,
+  Loader2,
+  Minus,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { AiDenoiseResult, useEditor } from '../state/EditorContext';
+import {
+  DEFAULT_HSL_MIXER,
+  DEFAULT_PARAMETERS,
+  DEFAULT_TONE_CURVE,
+} from '../preset-engine/engine';
+import {
+  HslChannelAdjustment,
+  HslChannelKey,
+  HslMixerParams,
+  LensCorrectionParams,
+  LocalAdjustmentMask,
+  PresetParameters,
+  ToneCurveParams,
+} from '../types/editor';
+import { loadImageElement } from '../services/samplePhotos';
+import { analyzeLowLightNoiseProfile, LowLightNoiseProfile } from '../services/lensCorrection';
+import { ToneCurveEditor } from '../components/ToneCurveEditor';
+
+const HSL_CHANNELS: Array<{ key: HslChannelKey; label: string; dotClass: string }> = [
+  { key: 'reds', label: 'Red', dotClass: 'bg-red-500' },
+  { key: 'oranges', label: 'Orange', dotClass: 'bg-orange-500' },
+  { key: 'yellows', label: 'Yellow', dotClass: 'bg-yellow-400' },
+  { key: 'greens', label: 'Green', dotClass: 'bg-emerald-500' },
+  { key: 'blues', label: 'Blue', dotClass: 'bg-sky-500' },
+  { key: 'purples', label: 'Purple', dotClass: 'bg-purple-500' },
+];
 
 const SLIDER_GROUPS: Array<{
   title: string;
@@ -35,7 +73,6 @@ const SLIDER_GROUPS: Array<{
     items: [
       { key: 'clarity', label: 'Clarity', min: -30, max: 50 },
       { key: 'sharpen', label: 'Sharpen', min: 0, max: 60 },
-      { key: 'denoise', label: 'Noise Reduction', min: 0, max: 60 },
       { key: 'grain', label: 'Film Grain', min: 0, max: 40 },
       { key: 'vignette', label: 'Vignette', min: 0, max: 60 },
       { key: 'fade', label: 'Matte Fade', min: 0, max: 45 },
@@ -53,56 +90,599 @@ const SLIDER_GROUPS: Array<{
 
 export const AdjustmentsPanel: React.FC = () => {
   const {
+    activeDoc,
     manualAdjustments,
     updateManualAdjustment,
-    updateManualAdjustmentsBatch,
     commitAdjustmentHistory,
+    setIsPreviewDragging,
+    activeLocalMaskId,
+    setActiveLocalMaskId,
+    resetAllEdits,
+    analyzeAiDenoise,
+    applyAutoLensCorrection,
+    isProcessingAi,
+    aiError,
+    clearAiError,
   } = useEditor();
 
+  const [aiDenoiseInfo, setAiDenoiseInfo] = useState<AiDenoiseResult | null>(null);
+  const [localNoiseProfile, setLocalNoiseProfile] = useState<LowLightNoiseProfile | null>(null);
+  const [lensSummary, setLensSummary] = useState<string | null>(null);
+  const [selectedHslChannel, setSelectedHslChannel] = useState<HslChannelKey>('reds');
+
+  const denoiseValue = manualAdjustments.denoise ?? 0;
   const creative = { ...DEFAULT_PARAMETERS.creative, ...(manualAdjustments.creative ?? {}) };
+  const lens: LensCorrectionParams = {
+    ...DEFAULT_PARAMETERS.lensCorrection,
+    ...(manualAdjustments.lensCorrection ?? {}),
+  };
+  const hsl: HslMixerParams = {
+    ...DEFAULT_HSL_MIXER,
+    ...(manualAdjustments.hsl ?? {}),
+  };
+  const toneCurve: ToneCurveParams = {
+    ...DEFAULT_TONE_CURVE,
+    ...(manualAdjustments.toneCurve ?? {}),
+  };
+  const localMasks: LocalAdjustmentMask[] = manualAdjustments.localMasks ?? [];
+  const activeMask = localMasks.find((m) => m.id === activeLocalMaskId) ?? localMasks[0] ?? null;
+
+  useEffect(() => {
+    const endDrag = () => setIsPreviewDragging(false);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    return () => {
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+    };
+  }, [setIsPreviewDragging]);
+
+  // Clear stale AI diagnostics & compute lightweight local noise profile when switching photos
+  useEffect(() => {
+    setAiDenoiseInfo(null);
+    setLensSummary(null);
+    if (!activeDoc?.originalDataUrl) {
+      setLocalNoiseProfile(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        if (cancelled) return;
+        const c = document.createElement('canvas');
+        const sw = 120;
+        const sh = Math.max(60, Math.round((img.height / img.width) * sw));
+        c.width = sw;
+        c.height = sh;
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, sw, sh);
+        const imgData = ctx.getImageData(0, 0, sw, sh);
+        const profile = analyzeLowLightNoiseProfile(imgData.data, sw, sh, activeDoc.exif?.iso);
+        if (!cancelled) setLocalNoiseProfile(profile);
+      } catch {
+        // Ignore preview sampling error
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc?.id, activeDoc?.originalDataUrl, activeDoc?.exif?.iso]);
 
   const updateCreative = (patch: Partial<PresetParameters['creative']>) => {
     updateManualAdjustment('creative', { ...creative, ...patch });
   };
+
+  const updateLensCorrection = (patch: Partial<LensCorrectionParams>, autoEnable = true) => {
+    updateManualAdjustment('lensCorrection', {
+      ...lens,
+      enabled: patch.enabled !== undefined ? patch.enabled : autoEnable ? true : lens.enabled,
+      ...patch,
+    });
+  };
+
+  const handleRunAiDenoise = async () => {
+    clearAiError();
+    const res = await analyzeAiDenoise();
+    if (res) setAiDenoiseInfo(res);
+  };
+
+  const handleAutoLensFix = () => {
+    const res = applyAutoLensCorrection();
+    if (res) setLensSummary(res.summary);
+  };
+
+  const updateHslChannel = (channel: HslChannelKey, patch: Partial<HslChannelAdjustment>) => {
+    updateManualAdjustment('hsl', {
+      ...hsl,
+      [channel]: { ...hsl[channel], ...patch },
+    });
+  };
+
+  const handleAddLocalMask = (kind: 'radial' | 'linear') => {
+    const id = `mask-${Date.now().toString(36)}`;
+    const nextMask: LocalAdjustmentMask = {
+      id,
+      name: `${kind === 'radial' ? 'Radial' : 'Linear'} Mask ${localMasks.length + 1}`,
+      kind,
+      enabled: true,
+      x: 0.5,
+      y: kind === 'radial' ? 0.5 : 0.25,
+      radiusX: kind === 'radial' ? 0.34 : 0,
+      radiusY: kind === 'radial' ? 0.34 : 0.45,
+      feather: 55,
+      invert: false,
+      exposure: 12,
+      temperature: 0,
+      contrast: 8,
+      clarity: 0,
+      saturation: 10,
+    };
+    updateManualAdjustment('localMasks', [...localMasks, nextMask]);
+    setActiveLocalMaskId(id);
+    commitAdjustmentHistory(`Add ${kind === 'radial' ? 'Radial' : 'Linear'} Mask`);
+  };
+
+  const updateLocalMask = (id: string, patch: Partial<LocalAdjustmentMask>) => {
+    updateManualAdjustment(
+      'localMasks',
+      localMasks.map((m) => (m.id === id ? { ...m, ...patch } : m))
+    );
+  };
+
+  const removeLocalMask = (id: string) => {
+    const next = localMasks.filter((m) => m.id !== id);
+    updateManualAdjustment('localMasks', next);
+    if (activeLocalMaskId === id) {
+      setActiveLocalMaskId(next[0]?.id ?? null);
+    }
+    commitAdjustmentHistory('Remove Local Mask');
+  };
+
+  const exifBits = [
+    activeDoc?.exif?.cameraMakeModel,
+    activeDoc?.exif?.lens,
+    activeDoc?.exif?.focalLength,
+    activeDoc?.exif?.aperture,
+  ].filter(Boolean);
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-5 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-zinc-900 dark:text-zinc-100">Manual Adjustments</span>
         <button
-          onClick={() =>
-            updateManualAdjustmentsBatch(
-              {
-                exposure: 0,
-                brightness: 0,
-                contrast: 0,
-                highlights: 0,
-                shadows: 0,
-                whites: 0,
-                blacks: 0,
-                temperature: 0,
-                tint: 0,
-                vibrance: 0,
-                saturation: 0,
-                hue: 0,
-                clarity: 0,
-                sharpen: 0,
-                denoise: 0,
-                grain: 0,
-                vignette: 0,
-                fade: 0,
-                curveShadows: 0,
-                curveMidtones: 0,
-                curveHighlights: 0,
-                creative: DEFAULT_PARAMETERS.creative,
-              },
-              'Reset Manual Adjustments'
-            )
-          }
+          onClick={resetAllEdits}
+          title="Revert all adjustments to the original image state without clearing history"
           className="text-[11px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
         >
           <RotateCcw className="w-3 h-3" /> Reset All
         </button>
+      </div>
+
+      {/* AI-Powered Edge-Preserving Denoise Module */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
+            <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>AI Denoise</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleRunAiDenoise}
+            disabled={!activeDoc || isProcessingAi}
+            className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            title="Analyze low-light sensor noise and edge detail using Gemini AI"
+          >
+            {isProcessingAi ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Sparkles className="w-3 h-3" />
+            )}
+            AI Auto-Tune
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px]">
+            <span className="text-zinc-700 dark:text-zinc-300">Denoise Strength</span>
+            <span className="font-mono-nums text-zinc-600 dark:text-zinc-400">
+              {denoiseValue}% {denoiseValue > 0 ? '· Edge-Aware' : '· Off'}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="AI Denoise"
+            min={0}
+            max={100}
+            value={denoiseValue}
+            onPointerDown={() => setIsPreviewDragging(true)}
+            onChange={(e) => updateManualAdjustment('denoise', Number(e.target.value))}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust AI Denoise');
+            }}
+            className="w-full studio-slider"
+          />
+          <div className="flex items-center justify-between text-[10px] text-zinc-500">
+            <span>
+              {localNoiseProfile
+                ? `${localNoiseProfile.lightingLabel}${localNoiseProfile.isoNumber ? ` · ISO ${localNoiseProfile.isoNumber}` : ''}`
+                : 'Chroma + luminance bilateral filter'}
+            </span>
+            {localNoiseProfile && (
+              <button
+                type="button"
+                onClick={() => {
+                  updateManualAdjustment('denoise', localNoiseProfile.suggestedDenoise);
+                  commitAdjustmentHistory(`Denoise Sensor Match (${localNoiseProfile.suggestedDenoise}%)`);
+                }}
+                className="text-amber-600 dark:text-amber-400 hover:underline font-medium"
+                title="Apply measured shadow-noise match locally"
+              >
+                Suggested: {localNoiseProfile.suggestedDenoise}%
+              </button>
+            )}
+          </div>
+        </div>
+
+        {aiDenoiseInfo && (
+          <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] space-y-1 text-zinc-700 dark:text-zinc-300">
+            <div className="flex items-center justify-between font-medium text-amber-700 dark:text-amber-300">
+              <span>{aiDenoiseInfo.noiseSeverity}</span>
+              <span className="font-mono-nums">{aiDenoiseInfo.lightingCondition}</span>
+            </div>
+            <p className="text-[10px] leading-snug text-zinc-600 dark:text-zinc-400">
+              {aiDenoiseInfo.explanation}
+            </p>
+            <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+              Edges protected: {aiDenoiseInfo.edgeDetailPriority}
+            </div>
+          </div>
+        )}
+
+        {aiError && (
+          <div className="rounded border border-red-500/30 bg-red-500/10 p-2 text-[10px] text-red-600 dark:text-red-400 flex items-start gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>{aiError}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Optical Lens Correction Module (EXIF-driven + Manual) */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <label className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={lens.enabled}
+              onChange={(e) => {
+                updateLensCorrection({ enabled: e.target.checked }, false);
+                commitAdjustmentHistory(e.target.checked ? 'Enable Lens Correction' : 'Disable Lens Correction');
+              }}
+              className="accent-amber-500"
+            />
+            <Aperture className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Lens Correction</span>
+          </label>
+          <button
+            type="button"
+            onClick={handleAutoLensFix}
+            disabled={!activeDoc}
+            className="px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 dark:hover:bg-amber-500 disabled:opacity-50 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            title="Automatically calibrate distortion, chromatic aberration, and vignette recovery from EXIF camera data"
+          >
+            <Camera className="w-3 h-3" /> Auto-Fix EXIF
+          </button>
+        </div>
+
+        <div className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug">
+          {exifBits.length > 0 ? (
+            <span>EXIF: {exifBits.join(' · ')}</span>
+          ) : (
+            <span>No lens EXIF metadata — adjust optical sliders manually or click Auto-Fix</span>
+          )}
+        </div>
+
+        {lensSummary && (
+          <div className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1 leading-snug">
+            {lensSummary}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Geometric Distortion</span>
+              <span className="font-mono-nums text-zinc-500">
+                {lens.distortion > 0 ? `+${lens.distortion} Barrel` : lens.distortion < 0 ? `${lens.distortion} Pincushion` : '0'}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Lens Distortion"
+              min={-50}
+              max={50}
+              value={lens.distortion}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateLensCorrection({ distortion: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Lens Distortion');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Chromatic Aberration</span>
+              <span className="font-mono-nums text-zinc-500">{lens.chromaticAberration}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Chromatic Aberration"
+              min={0}
+              max={100}
+              value={lens.chromaticAberration}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateLensCorrection({ chromaticAberration: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Chromatic Aberration');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Vignette Recovery</span>
+              <span className="font-mono-nums text-zinc-500">+{lens.vignetteCorrection}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Lens Vignette Recovery"
+              min={0}
+              max={100}
+              value={lens.vignetteCorrection}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateLensCorrection({ vignetteCorrection: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Lens Vignette Recovery');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Parametric RGB Tone Curve */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2">
+        <div className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <span>Tone Curve</span>
+        </div>
+        <ToneCurveEditor
+          value={toneCurve}
+          onChange={(next) => updateManualAdjustment('toneCurve', next)}
+          onDragStart={() => setIsPreviewDragging(true)}
+          onCommit={(label) => {
+            setIsPreviewDragging(false);
+            commitAdjustmentHistory(label);
+          }}
+        />
+      </div>
+
+      {/* 6-Band HSL Selective Color Mixer */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">HSL Color Mixer</span>
+          <button
+            type="button"
+            onClick={() => {
+              updateHslChannel(selectedHslChannel, { hue: 0, saturation: 0, luminance: 0 });
+              commitAdjustmentHistory(`Reset ${selectedHslChannel} HSL`);
+            }}
+            className="text-[10px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+          >
+            <RotateCcw className="w-2.5 h-2.5" /> Reset Band
+          </button>
+        </div>
+
+        <div className="grid grid-cols-6 gap-1">
+          {HSL_CHANNELS.map((c) => {
+            const active = selectedHslChannel === c.key;
+            return (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => setSelectedHslChannel(c.key)}
+                title={c.label}
+                className={`py-1 px-1 rounded border text-[10px] flex flex-col items-center gap-1 transition-colors ${
+                  active
+                    ? 'border-amber-500 bg-amber-500/15 text-zinc-900 dark:text-zinc-100 font-semibold'
+                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:border-zinc-400'
+                }`}
+              >
+                <span className={`w-2.5 h-2.5 rounded-full ${c.dotClass}`} />
+                <span className="truncate w-full text-center">{c.label.slice(0, 3)}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-2">
+          {(
+            [
+              { prop: 'hue', label: 'Hue', min: -45, max: 45 },
+              { prop: 'saturation', label: 'Saturation', min: -80, max: 80 },
+              { prop: 'luminance', label: 'Luminance', min: -60, max: 60 },
+            ] as const
+          ).map((item) => {
+            const val = hsl[selectedHslChannel][item.prop];
+            return (
+              <div key={item.prop} className="space-y-1">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-zinc-700 dark:text-zinc-300">
+                    {HSL_CHANNELS.find((c) => c.key === selectedHslChannel)?.label} {item.label}
+                  </span>
+                  <span className="font-mono-nums text-zinc-500">{val > 0 ? `+${val}` : val}</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label={`HSL ${selectedHslChannel} ${item.label}`}
+                  min={item.min}
+                  max={item.max}
+                  value={val}
+                  onPointerDown={() => setIsPreviewDragging(true)}
+                  onChange={(e) =>
+                    updateHslChannel(selectedHslChannel, { [item.prop]: Number(e.target.value) })
+                  }
+                  onPointerUp={() => {
+                    setIsPreviewDragging(false);
+                    commitAdjustmentHistory(`Adjust HSL ${selectedHslChannel} ${item.label}`);
+                  }}
+                  className="w-full studio-slider"
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Local Adjustment Masks (Radial & Linear Gradients) */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">Local Masks</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleAddLocalMask('radial')}
+              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center gap-0.5 transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <Circle className="w-2.5 h-2.5" /> Radial
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAddLocalMask('linear')}
+              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center gap-0.5 transition-colors"
+            >
+              <Plus className="w-3 h-3" />
+              <Minus className="w-2.5 h-2.5" /> Linear
+            </button>
+          </div>
+        </div>
+
+        {localMasks.length === 0 ? (
+          <div className="text-[10px] text-zinc-500 leading-snug">
+            Add a Radial or Linear gradient mask to localize Exposure, Warmth, Contrast, and Saturation.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="space-y-1">
+              {localMasks.map((mask) => {
+                const isSelected = activeMask?.id === mask.id;
+                return (
+                  <div
+                    key={mask.id}
+                    onClick={() => setActiveLocalMaskId(mask.id)}
+                    className={`flex items-center justify-between px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                      isSelected
+                        ? 'border-amber-500 bg-amber-500/10'
+                        : 'border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateLocalMask(mask.id, { enabled: !mask.enabled });
+                          commitAdjustmentHistory(`${mask.enabled ? 'Disable' : 'Enable'} ${mask.name}`);
+                        }}
+                        className="text-zinc-500 hover:text-amber-500"
+                        title={mask.enabled ? 'Hide mask' : 'Show mask'}
+                      >
+                        {mask.enabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 opacity-50" />}
+                      </button>
+                      <span className="truncate font-medium">{mask.name}</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateLocalMask(mask.id, { invert: !mask.invert });
+                          commitAdjustmentHistory(`Invert ${mask.name}`);
+                        }}
+                        className={`px-1.5 py-0.5 rounded text-[9px] ${
+                          mask.invert ? 'bg-amber-500 text-zinc-950 font-semibold' : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500'
+                        }`}
+                      >
+                        Invert
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeLocalMask(mask.id)}
+                        className="text-zinc-400 hover:text-rose-400 p-0.5"
+                        title="Delete mask"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {activeMask && (
+              <div className="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+                <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                  Drag ring handle directly on the canvas to reposition {activeMask.name}
+                </div>
+                {(
+                  [
+                    { prop: 'exposure', label: 'Mask Exposure', min: -40, max: 40 },
+                    { prop: 'temperature', label: 'Mask Warmth', min: -40, max: 40 },
+                    { prop: 'contrast', label: 'Mask Contrast', min: -40, max: 40 },
+                    { prop: 'saturation', label: 'Mask Saturation', min: -60, max: 60 },
+                    { prop: 'feather', label: 'Feather Softness', min: 5, max: 100 },
+                  ] as const
+                ).map((item) => {
+                  const val = activeMask[item.prop];
+                  return (
+                    <div key={item.prop} className="space-y-0.5">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-zinc-700 dark:text-zinc-300">{item.label}</span>
+                        <span className="font-mono-nums text-zinc-500">
+                          {item.prop !== 'feather' && val > 0 ? `+${val}` : val}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={item.label}
+                        min={item.min}
+                        max={item.max}
+                        value={val}
+                        onPointerDown={() => setIsPreviewDragging(true)}
+                        onChange={(e) =>
+                          updateLocalMask(activeMask.id, { [item.prop]: Number(e.target.value) })
+                        }
+                        onPointerUp={() => {
+                          setIsPreviewDragging(false);
+                          commitAdjustmentHistory(`Adjust ${item.label}`);
+                        }}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {SLIDER_GROUPS.map((group) => (
@@ -118,11 +698,16 @@ export const AdjustmentsPanel: React.FC = () => {
                 </div>
                 <input
                   type="range"
+                  aria-label={item.label}
                   min={item.min}
                   max={item.max}
                   value={val}
+                  onPointerDown={() => setIsPreviewDragging(true)}
                   onChange={(e) => updateManualAdjustment(item.key, Number(e.target.value) as never)}
-                  onPointerUp={() => commitAdjustmentHistory(`Adjust ${item.label}`)}
+                  onPointerUp={() => {
+                    setIsPreviewDragging(false);
+                    commitAdjustmentHistory(`Adjust ${item.label}`);
+                  }}
                   className="w-full studio-slider"
                 />
               </div>

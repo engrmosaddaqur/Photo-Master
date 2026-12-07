@@ -215,6 +215,7 @@ export async function exportDocumentBlob(
     manualAdjustments: doc.manualAdjustments,
     layers: doc.layers,
     crop: doc.crop,
+    transform: doc.transform,
     maxPreviewDim: 4096,
     applyEdits: true,
   });

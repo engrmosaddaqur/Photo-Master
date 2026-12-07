@@ -26,6 +26,14 @@ export interface BatchSourceItem {
 
 export type BatchOperationMode = 'preset' | 'auto-enhance' | 'both';
 
+export interface BatchRenameConfig {
+  enabled: boolean;
+  pattern: string; // e.g. 'IMG_DATE_INDEX', '{PREFIX}_{DATE}_{INDEX}', '{PREFIX}_{NAME}_{INDEX}'
+  customPrefix: string;
+  startIndex: number;
+  zeroPad: number;
+}
+
 export interface BatchProcessConfig {
   mode: BatchOperationMode;
   presetId: string | null;
@@ -35,6 +43,7 @@ export interface BatchProcessConfig {
   exportQuality: number;
   syncExif?: boolean;
   exifMetadata?: ExifMetadata;
+  renameConfig?: BatchRenameConfig;
 }
 
 export interface BatchProcessedResult {
@@ -55,6 +64,96 @@ export interface BatchProcessedResult {
 
 function makeBatchId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function sanitizeFilenameSegment(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Formats a batch output filename using pattern tokens (e.g. IMG_DATE_INDEX, {PREFIX}_{NAME}_{INDEX}).
+ */
+export function formatBatchFilename(params: {
+  originalName: string;
+  queueIndex: number; // 0-based
+  exportFormat: ExportFormat;
+  renameConfig: BatchRenameConfig;
+  presetName?: string | null;
+  exifDate?: string;
+  now?: Date;
+}): { stem: string; filename: string } {
+  const {
+    originalName,
+    queueIndex,
+    exportFormat,
+    renameConfig,
+    presetName,
+    exifDate,
+    now = new Date(),
+  } = params;
+
+  const ext = exportFormat === 'jpeg' ? 'jpg' : exportFormat;
+  const origStem = sanitizeFilenameSegment(originalName.replace(/\.[^.]+$/, '')) || 'photo';
+
+  if (!renameConfig.enabled) {
+    return {
+      stem: origStem,
+      filename: `${origStem}-photomaster.${ext}`,
+    };
+  }
+
+  // Extract YYYYMMDD & HHMMSS from EXIF captureDate if available, otherwise fallback to now
+  let dateToken = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  let timeToken = `${String(now.getHours()).padStart(2, '0')}${String(
+    now.getMinutes()
+  ).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+
+  if (exifDate) {
+    const digits = exifDate.replace(/\D/g, '');
+    if (digits.length >= 8) dateToken = digits.slice(0, 8);
+    if (digits.length >= 12) timeToken = digits.slice(8, 14).padEnd(6, '0');
+  }
+
+  const start = Number.isFinite(renameConfig.startIndex) ? Math.max(0, Math.floor(renameConfig.startIndex)) : 1;
+  const pad = Number.isFinite(renameConfig.zeroPad) ? Math.max(1, Math.min(6, Math.floor(renameConfig.zeroPad))) : 3;
+  const indexToken = String(start + queueIndex).padStart(pad, '0');
+  const prefixToken = sanitizeFilenameSegment(renameConfig.customPrefix || '');
+  const presetToken = sanitizeFilenameSegment((presetName || 'original').toLowerCase()) || 'original';
+
+  const rawPattern = (renameConfig.pattern || 'IMG_DATE_INDEX').trim() || 'IMG_DATE_INDEX';
+  const hasExplicitPrefixToken = /\{PREFIX\}|(?<![A-Za-z0-9])PREFIX(?![A-Za-z0-9])/i.test(rawPattern);
+
+  let stem = rawPattern
+    .replace(/\{PREFIX\}|(?<![A-Za-z0-9])PREFIX(?![A-Za-z0-9])/g, prefixToken)
+    .replace(/\{DATE\}|(?<![A-Za-z0-9])DATE(?![A-Za-z0-9])/g, dateToken)
+    .replace(/\{TIME\}|(?<![A-Za-z0-9])TIME(?![A-Za-z0-9])/g, timeToken)
+    .replace(/\{INDEX\}|(?<![A-Za-z0-9])INDEX(?![A-Za-z0-9])/g, indexToken)
+    .replace(/\{(?:NAME|ORIG)\}|(?<![A-Za-z0-9])(?:NAME|ORIG)(?![A-Za-z0-9])/g, origStem)
+    .replace(/\{PRESET\}|(?<![A-Za-z0-9])PRESET(?![A-Za-z0-9])/g, presetToken);
+
+  if (prefixToken && !hasExplicitPrefixToken) {
+    stem = `${prefixToken}_${stem}`;
+  }
+
+  stem = stem
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/[_-]{2,}/g, (m) => m[0])
+    .replace(/^[_-]+|[_-]+$/g, '');
+
+  if (!stem) stem = `IMG_${dateToken}_${indexToken}`;
+
+  return {
+    stem,
+    filename: `${stem}.${ext}`,
+  };
 }
 
 /**
@@ -198,8 +297,21 @@ export async function runBatchQueue(params: {
           }
         : item.exif ?? item.existingDoc?.exif;
 
+    const renamed = config.renameConfig?.enabled
+      ? formatBatchFilename({
+          originalName: item.name,
+          queueIndex: i,
+          exportFormat: config.exportFormat,
+          renameConfig: config.renameConfig,
+          presetName: preset?.name ?? null,
+          exifDate: resolvedExif?.captureDate,
+        })
+      : null;
+
+    const outputDisplayName = renamed ? renamed.filename : item.name;
+
     const doc = buildBatchDocument({
-      name: item.name,
+      name: outputDisplayName,
       originalDataUrl: dataUrl,
       width,
       height,
@@ -245,16 +357,17 @@ export async function runBatchQueue(params: {
     if (enhanceParams) summaryParts.push(`AI ${config.autoEnhanceMode}`);
     if (preset) summaryParts.push(`${preset.name} (${config.presetIntensity}%)`);
     if (config.syncExif && resolvedExif) summaryParts.push('EXIF Synced');
+    if (renamed) summaryParts.push(`Renamed`);
 
     results.push({
       id: makeBatchId('batch-res'),
       sourceId: item.id,
-      name: item.name,
+      name: outputDisplayName,
       originalDataUrl: dataUrl,
       previewDataUrl,
       document: doc,
       blob: finalBlob,
-      filename: exported.filename,
+      filename: renamed ? renamed.filename : exported.filename,
       width: exported.width,
       height: exported.height,
       appliedSummary: summaryParts.join(' + ') || 'Original',
