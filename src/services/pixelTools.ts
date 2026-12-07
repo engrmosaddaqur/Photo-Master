@@ -328,3 +328,87 @@ export async function upscaleImageOffline(sourceDataUrl: string): Promise<{ data
     height: dstH,
   };
 }
+
+/**
+ * Computes a contiguous tolerance-based flood-fill mask and normalized bounding box
+ * Used by both Magic Wand selection and Paint Bucket fill tools.
+ */
+export function computeFloodFillRegion(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  startX: number,
+  startY: number,
+  tolerance = 32
+): {
+  mask: Uint8Array;
+  pixelCount: number;
+  bounds: { x: number; y: number; width: number; height: number };
+} {
+  const sx = Math.max(0, Math.min(width - 1, Math.floor(startX)));
+  const sy = Math.max(0, Math.min(height - 1, Math.floor(startY)));
+  const startIdx = (sy * width + sx) * 4;
+  const sr = pixels[startIdx];
+  const sg = pixels[startIdx + 1];
+  const sb = pixels[startIdx + 2];
+
+  const mask = new Uint8Array(width * height);
+  const queue = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+
+  const startPos = sy * width + sx;
+  mask[startPos] = 1;
+  queue[tail++] = startPos;
+
+  let minX = sx;
+  let maxX = sx;
+  let minY = sy;
+  let maxY = sy;
+  let pixelCount = 0;
+
+  const maxDistSq = tolerance * tolerance * 3;
+
+  while (head < tail) {
+    const pos = queue[head++];
+    pixelCount++;
+    const x = pos % width;
+    const y = (pos - x) / width;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+
+    const neighbors = [
+      x > 0 ? pos - 1 : -1,
+      x < width - 1 ? pos + 1 : -1,
+      y > 0 ? pos - width : -1,
+      y < height - 1 ? pos + width : -1,
+    ];
+
+    for (let k = 0; k < 4; k++) {
+      const nPos = neighbors[k];
+      if (nPos < 0 || mask[nPos]) continue;
+      const ni = nPos * 4;
+      const dr = pixels[ni] - sr;
+      const dg = pixels[ni + 1] - sg;
+      const db = pixels[ni + 2] - sb;
+      if (dr * dr + dg * dg + db * db <= maxDistSq) {
+        mask[nPos] = 1;
+        queue[tail++] = nPos;
+      }
+    }
+  }
+
+  return {
+    mask,
+    pixelCount,
+    bounds: {
+      x: minX / width,
+      y: minY / height,
+      width: Math.max(0.02, (maxX - minX + 1) / width),
+      height: Math.max(0.02, (maxY - minY + 1) / height),
+    },
+  };
+}
+

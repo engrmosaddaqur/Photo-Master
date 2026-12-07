@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Brush,
   Crop,
@@ -37,13 +37,14 @@ import { useEditor } from '../state/EditorContext';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { CanvasStage } from './CanvasStage';
+import { RgbHistogram } from './RgbHistogram';
 import { PresetsPanel } from '../panels/PresetsPanel';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
+import { HistoryPanel } from '../panels/HistoryPanel';
 import {
   ColorPanel,
-  HistoryPanel,
   NavigatorPanel,
   PropertiesPanel,
 } from '../panels/PropertiesHistoryColorPanels';
@@ -104,11 +105,16 @@ export const DesktopWorkspace: React.FC = () => {
     resetAllEdits,
     recommendPresetsForPhoto,
     runAutoEnhance,
+    runAutoCropAnalysis,
+    isAnalyzingCrop,
     updateManualAdjustment,
     addLayer,
+    updateLayerProps,
     duplicateLayer,
     deleteLayer,
     groupSelectedLayer,
+    autoBlendLayers,
+    flattenAndExportLayer,
     activeTool,
     setActiveTool,
     brushSize,
@@ -117,12 +123,19 @@ export const DesktopWorkspace: React.FC = () => {
     setBrushOpacity,
     brushColor,
     setBrushColor,
+    shapeKindChoice,
+    setShapeKindChoice,
+    toolTolerance,
+    setToolTolerance,
+    cropAspectRatio,
+    setCropAspectRatio,
     zoom,
     setZoom,
     setPan,
     comparisonMode,
     setComparisonMode,
     setSelection,
+    applyCropRect,
     undo,
     redo,
     canUndo,
@@ -139,8 +152,10 @@ export const DesktopWorkspace: React.FC = () => {
     showLeftToolbar,
     setShowLeftToolbar,
     setExportModalOpen,
+    openBatchModal,
     setWorkflowModalType,
     setAboutModalOpen,
+    setShortcutsModalOpen,
     applyTemplateToDocument,
     showToast,
   } = useEditor();
@@ -149,35 +164,7 @@ export const DesktopWorkspace: React.FC = () => {
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Desktop keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') {
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        saveCurrentProject();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        setExportModalOpen(true);
-      } else if (e.key === '\\') {
-        setComparisonMode(comparisonMode === 'split' ? 'none' : 'split');
-      } else {
-        const match = TOOLS.find((t) => t.shortcut.toLowerCase() === e.key.toLowerCase());
-        if (match) setActiveTool(match.id);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [comparisonMode, redo, saveCurrentProject, setActiveTool, setComparisonMode, setExportModalOpen, undo]);
+  const selectedLayer = activeDoc?.layers.find((l) => l.id === activeDoc.selectedLayerId) ?? null;
 
   const toggleFullscreenWindow = () => {
     if (!document.fullscreenElement) {
@@ -194,6 +181,7 @@ export const DesktopWorkspace: React.FC = () => {
     if (menu === 'File') {
       items.push(
         { label: 'Import Image or .pmaster...', action: () => { fileInputRef.current?.click(); close(); } },
+        { label: 'Batch Process Photos...', action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally (Ctrl+S)', action: () => { saveCurrentProject(); close(); } },
         { label: 'Export Photograph (Ctrl+E)', action: () => { setExportModalOpen(true); close(); } },
@@ -210,6 +198,7 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Image') {
       items.push(
+        { label: 'Auto-Crop Composition Suggestions', action: () => { runAutoCropAnalysis(); close(); } },
         { label: 'Auto Enhance (Natural)', action: () => { runAutoEnhance('natural'); close(); } },
         { label: 'Auto Enhance (Balanced)', action: () => { runAutoEnhance('balanced'); close(); } },
         { label: 'Auto Enhance (Vibrant)', action: () => { runAutoEnhance('vibrant'); close(); } },
@@ -221,12 +210,14 @@ export const DesktopWorkspace: React.FC = () => {
     } else if (menu === 'Presets') {
       items.push(
         { label: 'Recommend a Preset for My Photo', action: () => { setRightPanelTab('presets'); recommendPresetsForPhoto(false); close(); } },
+        { label: 'Batch Apply Preset to Gallery...', action: () => { openBatchModal(); close(); } },
         { label: 'Open Presets Panel', action: () => { setRightPanelTab('presets'); close(); } },
         { label: 'Clear Active Preset', action: () => { applyPreset(null, 100); close(); } }
       );
     } else if (menu === 'AI Studio') {
       items.push(
         { label: 'Open AI Studio Panel', action: () => { setRightPanelTab('ai-assistant'); close(); } },
+        { label: 'Batch AI Enhance Gallery...', action: () => { openBatchModal(); close(); } },
         { label: 'Recommend 5 Presets (Gemini Vision)', action: () => { setRightPanelTab('presets'); recommendPresetsForPhoto(true); close(); } }
       );
     } else if (menu === 'Layer') {
@@ -237,6 +228,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'New Adjustment Layer', action: () => { addLayer('adjustment', { name: 'Exposure Lift', adjustmentParams: { exposure: 10 } }); close(); } },
         { label: 'Duplicate Active Layer', action: () => { if (activeDoc) duplicateLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Group Active Layer', action: () => { groupSelectedLayer(); close(); } },
+        { label: 'Auto-Blend Stacked Layers', action: () => { autoBlendLayers(); setRightPanelTab('layers'); close(); } },
+        { label: 'Flatten and Export Layer (PNG)', action: () => { if (activeDoc) flattenAndExportLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Delete Active Layer', action: () => { if (activeDoc) deleteLayer(activeDoc.selectedLayerId); close(); } }
       );
     } else if (menu === 'Select') {
@@ -279,6 +272,7 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Help') {
       items.push(
+        { label: 'Keyboard Shortcuts (?)', action: () => { setShortcutsModalOpen(true); close(); } },
         { label: 'Switch to Android Touch Preview', action: () => { setPlatformMode('android'); close(); } },
         { label: 'About PHOTO MASTER 1.0', action: () => { setAboutModalOpen(true); close(); } }
       );
@@ -423,7 +417,6 @@ export const DesktopWorkspace: React.FC = () => {
             activeTool === 'healing' ||
             activeTool === 'retouch' ||
             activeTool === 'clone-stamp' ||
-            activeTool === 'paint-bucket' ||
             activeTool === 'gradient') && (
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -450,13 +443,184 @@ export const DesktopWorkspace: React.FC = () => {
                 />
                 <span className="font-mono-nums w-7">{brushOpacity}%</span>
               </label>
+              {activeTool !== 'eraser' && activeTool !== 'clone-stamp' && (
+                <input
+                  type="color"
+                  value={brushColor}
+                  onChange={(e) => setBrushColor(e.target.value)}
+                  title="Stroke Color"
+                  className="w-5 h-5 rounded cursor-pointer bg-transparent"
+                />
+              )}
+              {activeTool === 'clone-stamp' && (
+                <span className="text-[11px] text-zinc-500 whitespace-nowrap">
+                  Alt+Click photo to sample
+                </span>
+              )}
+            </div>
+          )}
+
+          {(activeTool === 'magic-wand' || activeTool === 'paint-bucket') && (
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                Tolerance
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={toolTolerance}
+                  onChange={(e) => setToolTolerance(Number(e.target.value))}
+                  className="w-20 studio-slider"
+                />
+                <span className="font-mono-nums w-6">{toolTolerance}</span>
+              </label>
+              {activeTool === 'paint-bucket' && (
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                  Fill
+                  <input
+                    type="color"
+                    value={brushColor}
+                    onChange={(e) => setBrushColor(e.target.value)}
+                    title="Fill Color"
+                    className="w-5 h-5 rounded cursor-pointer bg-transparent"
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {(activeTool === 'crop' || activeTool === 'perspective-crop') && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-zinc-500 whitespace-nowrap">Ratio</span>
+              {(['free', '1:1', '4:5', '16:9', '3:4'] as const).map((ratio) => (
+                <button
+                  key={ratio}
+                  onClick={() => setCropAspectRatio(ratio)}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono-nums transition-colors ${
+                    cropAspectRatio === ratio
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {ratio === 'free' ? 'Free' : ratio}
+                </button>
+              ))}
+              <button
+                onClick={() => runAutoCropAnalysis()}
+                disabled={isAnalyzingCrop || !activeDoc}
+                title="Analyze composition and suggest optimal aspect ratios"
+                className="ml-1 px-2 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
+              >
+                <Sparkles className="w-3 h-3" />
+                {isAnalyzingCrop ? 'Analyzing...' : 'Auto-Crop'}
+              </button>
+              {activeDoc?.crop && (
+                <button
+                  onClick={() => {
+                    applyCropRect(null);
+                    showToast('Crop cleared');
+                  }}
+                  className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-rose-500"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+
+          {activeTool === 'shape' && (
+            <div className="flex items-center gap-2">
+              {(['rounded', 'rectangle', 'circle', 'line'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  onClick={() => setShapeKindChoice(kind)}
+                  className={`px-2 py-0.5 rounded text-[11px] capitalize transition-colors ${
+                    shapeKindChoice === kind
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {kind}
+                </button>
+              ))}
               <input
                 type="color"
                 value={brushColor}
                 onChange={(e) => setBrushColor(e.target.value)}
+                title="Shape Fill Color"
                 className="w-5 h-5 rounded cursor-pointer bg-transparent"
               />
             </div>
+          )}
+
+          {activeTool === 'text' && (
+            <div className="flex items-center gap-2">
+              {selectedLayer?.type === 'text' ? (
+                <>
+                  <input
+                    type="text"
+                    value={selectedLayer.textContent ?? ''}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { textContent: e.target.value }, false)}
+                    placeholder="Edit text..."
+                    className="w-36 px-2 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                  />
+                  <input
+                    type="number"
+                    min={12}
+                    max={240}
+                    value={selectedLayer.fontSize ?? 48}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { fontSize: Number(e.target.value) || 48 }, false)}
+                    className="w-14 px-1.5 py-0.5 rounded text-[11px] font-mono-nums bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                  />
+                  <input
+                    type="color"
+                    value={selectedLayer.textColor ?? '#ffffff'}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { textColor: e.target.value }, false)}
+                    title="Text Color"
+                    className="w-5 h-5 rounded cursor-pointer bg-transparent"
+                  />
+                </>
+              ) : (
+                <span className="text-[11px] text-zinc-500 whitespace-nowrap">
+                  Click anywhere on canvas to place text
+                </span>
+              )}
+            </div>
+          )}
+
+          {(activeTool === 'zoom' || activeTool === 'hand') && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setZoom(Math.max(0.25, Number((zoom - 0.25).toFixed(2))))}
+                className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] font-mono-nums hover:bg-zinc-200 dark:hover:bg-zinc-700"
+              >
+                -
+              </button>
+              <button
+                onClick={() => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] font-mono-nums hover:bg-zinc-200 dark:hover:bg-zinc-700"
+              >
+                100%
+              </button>
+              <button
+                onClick={() => setZoom(Math.min(4, Number((zoom + 0.25).toFixed(2))))}
+                className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] font-mono-nums hover:bg-zinc-200 dark:hover:bg-zinc-700"
+              >
+                +
+              </button>
+            </div>
+          )}
+
+          {(activeTool === 'move' || activeTool === 'marquee' || activeTool === 'lasso' || activeTool === 'pen') && (
+            <span className="text-[11px] text-zinc-500 truncate max-w-[200px]">
+              {activeTool === 'move' && 'Drag text or shape layers'}
+              {activeTool === 'marquee' && 'Drag to select area'}
+              {activeTool === 'lasso' && 'Draw freehand selection'}
+              {activeTool === 'pen' && 'Drag vector path stroke'}
+            </span>
           )}
 
           {/* Preset Intensity Bar always accessible */}
@@ -703,6 +867,9 @@ export const DesktopWorkspace: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {/* Real-time RGB Histogram */}
+          <RgbHistogram />
 
           <div className="flex-1 min-h-0 overflow-hidden">
             {rightPanelTab === 'presets' && <PresetsPanel />}

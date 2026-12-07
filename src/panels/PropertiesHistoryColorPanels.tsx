@@ -1,5 +1,5 @@
 import React from 'react';
-import { History, Pipette } from 'lucide-react';
+import { Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 
 export const PropertiesPanel: React.FC = () => {
@@ -33,6 +33,64 @@ export const PropertiesPanel: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {activeDoc.exif && (
+        <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100 mb-2">EXIF Metadata</div>
+          <div className="space-y-1 text-zinc-500">
+            {activeDoc.exif.captureDate && (
+              <div className="flex justify-between gap-2">
+                <span>Captured</span>
+                <span className="font-mono-nums text-zinc-800 dark:text-zinc-200 truncate">
+                  {activeDoc.exif.captureDate}
+                </span>
+              </div>
+            )}
+            {activeDoc.exif.location && (
+              <div className="flex justify-between gap-2">
+                <span>Location</span>
+                <span className="text-zinc-800 dark:text-zinc-200 truncate max-w-[155px]">
+                  {activeDoc.exif.location}
+                </span>
+              </div>
+            )}
+            {activeDoc.exif.cameraMakeModel && (
+              <div className="flex justify-between gap-2">
+                <span>Camera</span>
+                <span className="text-zinc-800 dark:text-zinc-200 truncate max-w-[155px]">
+                  {activeDoc.exif.cameraMakeModel}
+                </span>
+              </div>
+            )}
+            {activeDoc.exif.lens && (
+              <div className="flex justify-between gap-2">
+                <span>Lens</span>
+                <span className="text-zinc-800 dark:text-zinc-200 truncate max-w-[155px]">
+                  {activeDoc.exif.lens}
+                </span>
+              </div>
+            )}
+            {(activeDoc.exif.focalLength ||
+              activeDoc.exif.aperture ||
+              activeDoc.exif.shutterSpeed ||
+              activeDoc.exif.iso) && (
+              <div className="flex justify-between gap-2">
+                <span>Exposure</span>
+                <span className="font-mono-nums text-zinc-800 dark:text-zinc-200 truncate">
+                  {[
+                    activeDoc.exif.focalLength,
+                    activeDoc.exif.aperture,
+                    activeDoc.exif.shutterSpeed,
+                    activeDoc.exif.iso,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {selectedLayer && (
         <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
@@ -121,41 +179,6 @@ export const PropertiesPanel: React.FC = () => {
           )}
         </div>
       )}
-    </div>
-  );
-};
-
-export const HistoryPanel: React.FC = () => {
-  const { activeDoc, jumpToHistory } = useEditor();
-  if (!activeDoc) return null;
-
-  return (
-    <div className="p-3 space-y-2 text-xs overflow-y-auto h-full">
-      <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5 mb-2">
-        <History className="w-3.5 h-3.5 text-amber-500" /> Editing History
-      </div>
-      <div className="space-y-1">
-        {activeDoc.history.map((entry, idx) => {
-          const isCurrent = idx === activeDoc.historyIndex;
-          const isFuture = idx > activeDoc.historyIndex;
-          return (
-            <button
-              key={entry.id}
-              onClick={() => jumpToHistory(idx)}
-              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between transition-colors ${
-                isCurrent
-                  ? 'bg-amber-500/15 text-amber-500 font-medium border border-amber-500/40'
-                  : isFuture
-                    ? 'text-zinc-400 opacity-50 hover:opacity-80'
-                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-              }`}
-            >
-              <span className="truncate">{entry.label}</span>
-              <span className="font-mono-nums text-[10px] text-zinc-500">#{idx + 1}</span>
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 };

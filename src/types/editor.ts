@@ -191,6 +191,18 @@ export interface HistoryEntry {
   crop: CropRect | null;
 }
 
+export interface ExifMetadata {
+  captureDate?: string;
+  location?: string;
+  cameraMakeModel?: string;
+  lens?: string;
+  focalLength?: string;
+  aperture?: string;
+  shutterSpeed?: string;
+  iso?: string;
+  syncedAt?: string;
+}
+
 export interface PhotoDocument {
   id: string;
   name: string;
@@ -209,6 +221,7 @@ export interface PhotoDocument {
   updatedAt: number;
   isFavorite?: boolean;
   isDraft?: boolean;
+  exif?: ExifMetadata;
 }
 
 export interface PresetRecommendation {
@@ -216,6 +229,35 @@ export interface PresetRecommendation {
   reason: string;
   suggestedIntensity: number;
   score: number;
+}
+
+export interface ImageMetadata {
+  fileName: string;
+  width: number;
+  height: number;
+  aspectRatio: number;
+  orientation: 'portrait' | 'landscape' | 'square';
+  megapixels: number;
+}
+
+export interface RecommendationSummary {
+  subject: string;
+  summary: string;
+  brightnessLabel?: string;
+  contrastLabel?: string;
+  orientation?: string;
+  source?: 'ai-vision' | 'offline-analyzer';
+}
+
+export interface AutoCropSuggestion {
+  id: string;
+  aspectRatio: '4:5' | '16:9' | '1:1' | '3:4' | '3:2';
+  label: string;
+  platformHint: string;
+  reason: string;
+  confidence: number; // 0-100
+  crop: CropRect;
+  subjectCenter: { x: number; y: number };
 }
 
 export interface ImageMetrics {

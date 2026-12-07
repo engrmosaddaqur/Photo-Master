@@ -4,7 +4,7 @@ import {
   PresetExportPackage,
   ProjectFilePmaster,
 } from '../types/editor';
-import { renderDocumentToCanvas } from '../layers/compositor';
+import { renderDocumentToCanvas, renderLayerOrGroupToCanvas } from '../layers/compositor';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf';
 
@@ -284,6 +284,67 @@ export async function exportDocumentBlob(
   };
 }
 
+export function sanitizeLayerExportFilename(docName: string, layerName: string): string {
+  const docBase = docName
+    .replace(/\.[^.]+$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'photo';
+  const layerSlug = layerName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'layer';
+  return `${docBase}-${layerSlug}.png`;
+}
+
+/**
+ * Flattens an individual layer or layer group and exports it as a transparent PNG Blob.
+ */
+export async function exportLayerAsTransparentPng(
+  doc: PhotoDocument,
+  targetLayerId: string,
+  activePreset: PresetDefinition | null
+): Promise<{ blob: Blob; filename: string; width: number; height: number; renderedLayerCount: number }> {
+  const targetLayer = doc.layers.find((l) => l.id === targetLayerId);
+  if (!targetLayer) {
+    throw new Error('Selected layer not found.');
+  }
+  if (targetLayer.type === 'adjustment') {
+    throw new Error('Adjustment layers contain no pixels; group it with a layer to flatten and export.');
+  }
+
+  const outCanvas = document.createElement('canvas');
+  const { renderedLayerCount } = await renderLayerOrGroupToCanvas(outCanvas, {
+    originalDataUrl: doc.originalDataUrl,
+    width: doc.width,
+    height: doc.height,
+    activePreset,
+    presetIntensity: doc.presetIntensity,
+    manualAdjustments: doc.manualAdjustments,
+    layers: doc.layers,
+    crop: doc.crop,
+    maxPreviewDim: 4096,
+    applyEdits: true,
+    targetLayerId,
+  });
+
+  if (renderedLayerCount === 0) {
+    throw new Error('No visible pixel layers inside this group to export.');
+  }
+
+  const blob: Blob = await new Promise((resolve, reject) =>
+    outCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png')
+  );
+
+  return {
+    blob,
+    filename: sanitizeLayerExportFilename(doc.name, targetLayer.name),
+    width: outCanvas.width,
+    height: outCanvas.height,
+    renderedLayerCount,
+  };
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -324,6 +385,7 @@ export function serializePmasterProject(
       updatedAt: Date.now(),
       isFavorite: doc.isFavorite,
       isDraft: doc.isDraft,
+      exif: doc.exif,
       history: doc.history.slice(-15),
     },
     customPresets,

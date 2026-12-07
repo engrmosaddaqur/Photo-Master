@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { CropRect } from '../types/editor';
-import { Check, RotateCcw, SplitSquareHorizontal } from 'lucide-react';
+import { Check, Crop, Eraser, PaintBucket, RotateCcw, Sparkles, SplitSquareHorizontal, X } from 'lucide-react';
+import { computeFloodFillRegion } from '../services/pixelTools';
 
 export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const {
@@ -12,6 +13,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     brushSize,
     brushColor,
     brushOpacity,
+    shapeKindChoice,
+    toolTolerance,
+    cropAspectRatio,
     zoom,
     setZoom,
     pan,
@@ -22,10 +26,15 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     selection,
     setSelection,
     applyCropRect,
+    autoCropSuggestions,
+    autoCropSubject,
+    runAutoCropAnalysis,
+    applyAutoCropSuggestion,
     addLayer,
     updateLayerProps,
     setSampledColor,
     importImageFiles,
+    performObjectRemoval,
     showToast,
   } = useEditor();
 
@@ -111,7 +120,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     return { nx, ny };
   };
 
-  const commitPaintStroke = (points: Array<{ x: number; y: number }>, mode: 'brush' | 'pencil' | 'eraser' | 'healing' | 'clone-stamp' | 'retouch' | 'gradient' | 'pen') => {
+  const commitPaintStroke = (
+    points: Array<{ x: number; y: number }>,
+    mode: 'brush' | 'pencil' | 'eraser' | 'healing' | 'clone-stamp' | 'retouch' | 'gradient' | 'pen'
+  ) => {
     if (!activeDoc || points.length === 0) return;
     const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
     if (selectedLayer?.locked) {
@@ -127,7 +139,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     const ctx = c.getContext('2d');
     if (!ctx) return;
 
-    const finalize = () => {
+    const finalize = (targetLayerIsImageErase = false) => {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -145,17 +157,43 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         grad.addColorStop(1, 'transparent');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
-      } else if (mode === 'healing' || mode === 'retouch') {
-        ctx.strokeStyle = mode === 'retouch' ? 'rgba(255,245,235,0.28)' : 'rgba(210,200,190,0.38)';
-        ctx.lineWidth = brushSize * 1.15;
-        ctx.shadowColor = ctx.strokeStyle;
-        ctx.shadowBlur = 8;
+      } else if (mode === 'clone-stamp' && afterCanvasRef.current) {
+        const srcNorm = cloneSource ?? {
+          x: Math.max(0.05, points[0].x - 0.12),
+          y: Math.max(0.05, points[0].y - 0.08),
+        };
+        const dxNorm = srcNorm.x - points[0].x;
+        const dyNorm = srcNorm.y - points[0].y;
+        const r = Math.max(4, Math.round(brushSize / 2));
+        for (let i = 0; i < points.length; i++) {
+          const sx = Math.max(r, Math.min(w - r, Math.round((points[i].x + dxNorm) * w)));
+          const sy = Math.max(r, Math.min(h - r, Math.round((points[i].y + dyNorm) * h)));
+          const tx = Math.round(points[i].x * w);
+          const ty = Math.round(points[i].y * h);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(tx, ty, r, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(afterCanvasRef.current, sx - r, sy - r, r * 2, r * 2, tx - r, ty - r, r * 2, r * 2);
+          ctx.restore();
+        }
+      } else if ((mode === 'healing' || mode === 'retouch') && afterCanvasRef.current) {
+        const aCtx = afterCanvasRef.current.getContext('2d');
+        const sx = Math.max(0, Math.min(w - 1, Math.round(points[0].x * w)));
+        const sy = Math.max(0, Math.min(h - 1, Math.round(points[0].y * h)));
+        const pix = aCtx ? aCtx.getImageData(sx, sy, 1, 1).data : [215, 200, 190];
+        const alpha = mode === 'retouch' ? 0.25 : 0.55;
+        const tone = `rgba(${pix[0]}, ${pix[1]}, ${pix[2]}, ${alpha})`;
+        ctx.strokeStyle = tone;
+        ctx.lineWidth = brushSize * 1.1;
+        ctx.shadowColor = tone;
+        ctx.shadowBlur = 10;
       } else {
         ctx.strokeStyle = brushColor;
         ctx.lineWidth = mode === 'pencil' ? Math.max(1, Math.round(brushSize * 0.25)) : mode === 'pen' ? 3 : brushSize;
       }
 
-      if (mode !== 'gradient') {
+      if (mode !== 'gradient' && mode !== 'clone-stamp') {
         ctx.beginPath();
         ctx.moveTo(points[0].x * w, points[0].y * h);
         for (let i = 1; i < points.length; i++) {
@@ -166,25 +204,41 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       ctx.restore();
 
       const dataUrl = c.toDataURL('image/png');
-      if (selectedLayer && selectedLayer.type === 'paint') {
+      if (targetLayerIsImageErase && selectedLayer) {
+        updateLayerProps(selectedLayer.id, { rasterDataUrl: dataUrl }, true);
+      } else if (selectedLayer && selectedLayer.type === 'paint') {
         updateLayerProps(selectedLayer.id, { rasterDataUrl: dataUrl }, true);
       } else {
         addLayer('paint', {
-          name: mode === 'gradient' ? 'Gradient Fill' : mode === 'pen' ? 'Vector Pen Stroke' : `Brush (${mode})`,
+          name:
+            mode === 'gradient'
+              ? 'Gradient Fill'
+              : mode === 'pen'
+                ? 'Vector Pen Stroke'
+                : mode === 'clone-stamp'
+                  ? 'Clone Stamp Layer'
+                  : `Brush (${mode})`,
           rasterDataUrl: dataUrl,
         });
       }
     };
 
-    if (selectedLayer?.type === 'paint' && selectedLayer.rasterDataUrl) {
+    if (mode === 'eraser' && selectedLayer?.type === 'image') {
+      const srcImg = new Image();
+      srcImg.onload = () => {
+        ctx.drawImage(srcImg, 0, 0, w, h);
+        finalize(true);
+      };
+      srcImg.src = selectedLayer.rasterDataUrl ?? activeDoc.originalDataUrl;
+    } else if (selectedLayer?.type === 'paint' && selectedLayer.rasterDataUrl) {
       const img = new Image();
       img.onload = () => {
         ctx.drawImage(img, 0, 0, w, h);
-        finalize();
+        finalize(false);
       };
       img.src = selectedLayer.rasterDataUrl;
     } else {
-      finalize();
+      finalize(false);
     }
   };
 
@@ -204,7 +258,6 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
 
-    // Sample color for Clone Stamp (Alt+Click) or general color inspection
     if (activeTool === 'clone-stamp' && e.altKey && afterCanvasRef.current) {
       setCloneSource({ x: nx, y: ny });
       showToast('Clone Stamp source point set');
@@ -232,6 +285,18 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           startX: selectedLayer.x ?? 0.5,
           startY: selectedLayer.y ?? 0.5,
         };
+      } else {
+        // Auto-select nearest visible text or shape layer if user clicks while Move is active
+        const movable = activeDoc.layers.find((l) => l.visible && (l.type === 'text' || l.type === 'shape'));
+        if (movable) {
+          setIsDraggingCanvas(true);
+          dragOrigin.current = {
+            x: nx,
+            y: ny,
+            startX: movable.x ?? 0.5,
+            startY: movable.y ?? 0.5,
+          };
+        }
       }
       return;
     }
@@ -245,54 +310,79 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         x: nx,
         y: ny,
       });
-      showToast('Added text layer — edit in Properties');
+      showToast('Added text layer — edit text in Top Bar or Properties');
       return;
     }
 
     if (activeTool === 'shape') {
       addLayer('shape', {
-        name: 'Graphic Shape',
-        shapeKind: 'rounded',
+        name: `Shape (${shapeKindChoice})`,
+        shapeKind: shapeKindChoice,
         fillColor: brushColor,
         strokeColor: '#ffffff',
         strokeWidth: 2,
         x: Math.max(0, nx - 0.12),
         y: Math.max(0, ny - 0.08),
         width: 0.24,
-        height: 0.16,
+        height: shapeKindChoice === 'circle' ? 0.24 : 0.16,
       });
-      showToast('Added shape layer');
+      showToast(`Added ${shapeKindChoice} shape layer`);
       return;
     }
 
-    if (activeTool === 'paint-bucket') {
+    if (activeTool === 'paint-bucket' && afterCanvasRef.current) {
+      const aCtx = afterCanvasRef.current.getContext('2d');
+      if (!aCtx) return;
+      const w = afterCanvasRef.current.width;
+      const h = afterCanvasRef.current.height;
+      const imgData = aCtx.getImageData(0, 0, w, h);
+      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance);
+
       const c = document.createElement('canvas');
-      c.width = renderSize.w;
-      c.height = renderSize.h;
+      c.width = w;
+      c.height = h;
       const ctx = c.getContext('2d');
       if (ctx) {
-        ctx.fillStyle = brushColor;
-        ctx.globalAlpha = brushOpacity / 100;
-        ctx.fillRect(0, 0, c.width, c.height);
+        const out = ctx.createImageData(w, h);
+        const cleanHex = brushColor.replace('#', '');
+        const num = parseInt(cleanHex, 16) || 0;
+        const fr = (num >> 16) & 255;
+        const fg = (num >> 8) & 255;
+        const fb = num & 255;
+        const fa = Math.round((brushOpacity / 100) * 255);
+        for (let p = 0; p < region.mask.length; p++) {
+          if (region.mask[p]) {
+            const idx = p * 4;
+            out.data[idx] = fr;
+            out.data[idx + 1] = fg;
+            out.data[idx + 2] = fb;
+            out.data[idx + 3] = fa;
+          }
+        }
+        ctx.putImageData(out, 0, 0);
         addLayer('paint', {
-          name: 'Color Fill Layer',
+          name: 'Flood Fill Layer',
           rasterDataUrl: c.toDataURL('image/png'),
-          opacity: 45,
-          blendMode: 'overlay',
+          opacity: 75,
+          blendMode: 'source-over',
         });
+        showToast(`Filled ${region.pixelCount.toLocaleString()} connected pixels`);
       }
       return;
     }
 
-    if (activeTool === 'magic-wand') {
+    if (activeTool === 'magic-wand' && afterCanvasRef.current) {
+      const aCtx = afterCanvasRef.current.getContext('2d');
+      if (!aCtx) return;
+      const w = afterCanvasRef.current.width;
+      const h = afterCanvasRef.current.height;
+      const imgData = aCtx.getImageData(0, 0, w, h);
+      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance);
       setSelection({
-        x: Math.max(0, nx - 0.12),
-        y: Math.max(0, ny - 0.12),
-        width: 0.24,
-        height: 0.24,
+        ...region.bounds,
         shape: 'wand',
       });
-      showToast('Magic Wand region selected — ready for AI Object Removal or Fill');
+      showToast(`Magic Wand selected ${region.pixelCount.toLocaleString()} px`);
       return;
     }
 
@@ -369,11 +459,24 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'crop' || activeTool === 'perspective-crop') {
+      let cw = Math.max(0.08, Math.abs(nx - start.x));
+      let ch = Math.max(0.08, Math.abs(ny - start.y));
+      if (cropAspectRatio !== 'free' && renderSize.w > 0 && renderSize.h > 0) {
+        const ratioMap: Record<string, number> = {
+          '1:1': 1,
+          '4:5': 4 / 5,
+          '16:9': 16 / 9,
+          '3:4': 3 / 4,
+        };
+        const targetAspect = ratioMap[cropAspectRatio] ?? 1;
+        const imgAspect = renderSize.w / renderSize.h;
+        ch = Math.max(0.08, Math.min(1 - Math.min(start.y, ny), (cw * imgAspect) / targetAspect));
+      }
       setDraftCrop({
         x: Math.min(start.x, nx),
         y: Math.min(start.y, ny),
-        width: Math.max(0.08, Math.abs(nx - start.x)),
-        height: Math.max(0.08, Math.abs(ny - start.y)),
+        width: cw,
+        height: ch,
       });
       return;
     }
@@ -594,32 +697,118 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         </div>
       )}
 
-      {/* Floating Crop Confirmation Bar */}
-      {(activeTool === 'crop' || activeTool === 'perspective-crop') && (draftCrop || activeDoc.crop) && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
-          <span>Crop Selection</span>
-          {draftCrop && (
+      {/* Floating Crop Confirmation & Auto-Crop Suggestion Bar */}
+      {(activeTool === 'crop' || activeTool === 'perspective-crop') && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92%] flex flex-col items-center gap-1.5">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
+            <span className="text-zinc-300 whitespace-nowrap">
+              {autoCropSubject ? `Composition: ${autoCropSubject}` : 'Crop Tool'}
+            </span>
             <button
-              onClick={() => {
-                applyCropRect(draftCrop);
-                setDraftCrop(null);
-              }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
+              onClick={() => runAutoCropAnalysis()}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 font-medium whitespace-nowrap"
             >
-              <Check className="w-3.5 h-3.5" /> Apply Crop
+              <Sparkles className="w-3.5 h-3.5" /> Suggest Crops
             </button>
+            {draftCrop && (
+              <button
+                onClick={() => {
+                  applyCropRect(draftCrop);
+                  setDraftCrop(null);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
+              >
+                <Check className="w-3.5 h-3.5" /> Apply Crop
+              </button>
+            )}
+            {activeDoc.crop && (
+              <button
+                onClick={() => {
+                  applyCropRect(null);
+                  setDraftCrop(null);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 hover:bg-zinc-700 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Reset
+              </button>
+            )}
+          </div>
+
+          {autoCropSuggestions.length > 0 && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700/90 shadow-xl overflow-x-auto max-w-full">
+              {autoCropSuggestions.slice(0, 4).map((sug) => (
+                <button
+                  key={sug.id}
+                  onClick={() => applyAutoCropSuggestion(sug)}
+                  title={sug.reason}
+                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] text-zinc-200 transition-colors whitespace-nowrap flex items-center gap-1.5"
+                >
+                  <span className="font-semibold">{sug.aspectRatio}</span>
+                  <span className="opacity-75">{sug.platformHint}</span>
+                  <span className="font-mono-nums text-[10px] opacity-70">{sug.confidence}%</span>
+                </button>
+              ))}
+            </div>
           )}
-          {activeDoc.crop && (
-            <button
-              onClick={() => {
-                applyCropRect(null);
-                setDraftCrop(null);
-              }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 hover:bg-zinc-700 whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" /> Reset Crop
-            </button>
-          )}
+        </div>
+      )}
+
+      {/* Contextual Selection Action Bar */}
+      {selection && !isDrawing && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
+          <button
+            onClick={() => performObjectRemoval()}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
+          >
+            <Eraser className="w-3.5 h-3.5" /> AI Remove Object
+          </button>
+          <button
+            onClick={() => {
+              const c = document.createElement('canvas');
+              c.width = renderSize.w;
+              c.height = renderSize.h;
+              const ctx = c.getContext('2d');
+              if (ctx) {
+                ctx.fillStyle = brushColor;
+                ctx.globalAlpha = brushOpacity / 100;
+                ctx.fillRect(
+                  selection.x * c.width,
+                  selection.y * c.height,
+                  selection.width * c.width,
+                  selection.height * c.height
+                );
+                addLayer('paint', {
+                  name: 'Selection Fill',
+                  rasterDataUrl: c.toDataURL('image/png'),
+                });
+              }
+              setSelection(null);
+            }}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 whitespace-nowrap"
+          >
+            <PaintBucket className="w-3.5 h-3.5" /> Fill
+          </button>
+          <button
+            onClick={() => {
+              applyCropRect({
+                x: selection.x,
+                y: selection.y,
+                width: selection.width,
+                height: selection.height,
+              });
+              setSelection(null);
+            }}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 whitespace-nowrap"
+          >
+            <Crop className="w-3.5 h-3.5" /> Crop
+          </button>
+          <button
+            onClick={() => setSelection(null)}
+            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100"
+            title="Deselect (Esc)"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

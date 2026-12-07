@@ -1,9 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PRESETS } from '../presets/library';
-import { analyzeImageMetrics, computeAutoEnhance, recommendPresetsOffline } from '../preset-engine/analyzer';
+import { analyzeImageMetrics, computeAutoCropSuggestions, computeAutoEnhance, extractImageMetadata, recommendPresetsOffline } from '../preset-engine/analyzer';
 import { combineParameters, DEFAULT_PARAMETERS, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
 import {
   AndroidTabId,
+  AutoCropSuggestion,
   AutoEnhanceMode,
   BlendMode,
   ComparisonMode,
@@ -15,6 +16,7 @@ import {
   PresetDefinition,
   PresetParameters,
   PresetRecommendation,
+  RecommendationSummary,
   RightPanelTab,
   SelectionRect,
   TemplateDefinition,
@@ -39,7 +41,15 @@ import {
   replaceSkyOffline,
   upscaleImageOffline,
 } from '../services/pixelTools';
-import { parsePmasterProject, parsePresetPackage, serializePmasterProject } from '../export/exporter';
+import {
+  exportLayerAsTransparentPng,
+  parsePmasterProject,
+  parsePresetPackage,
+  serializePmasterProject,
+  triggerBlobDownload,
+} from '../export/exporter';
+import { computeAutoBlendForDocument } from '../layers/autoBlend';
+import { BatchSourceItem } from '../services/batchProcessor';
 
 interface EditorContextValue {
   theme: ThemeMode;
@@ -89,12 +99,18 @@ interface EditorContextValue {
   importPresetsJson: (rawJson: string) => number;
   restoreBuiltinPresets: () => void;
 
-  // Signature Feature & Auto Enhance
+  // Signature Feature, Auto Enhance & Auto-Crop
   recommendations: PresetRecommendation[];
-  recommendationSummary: { subject: string; summary: string } | null;
+  recommendationSummary: RecommendationSummary | null;
   isRecommending: boolean;
   recommendPresetsForPhoto: (useCloudAi?: boolean) => Promise<void>;
+  recommendPreset: (useCloudAi?: boolean) => Promise<void>;
   runAutoEnhance: (mode: AutoEnhanceMode, useCloudAi?: boolean) => Promise<void>;
+  autoCropSuggestions: AutoCropSuggestion[];
+  autoCropSubject: string | null;
+  isAnalyzingCrop: boolean;
+  runAutoCropAnalysis: () => Promise<AutoCropSuggestion[]>;
+  applyAutoCropSuggestion: (suggestion: AutoCropSuggestion) => void;
 
   // Manual Adjustments & Filters
   manualAdjustments: Partial<PresetParameters>;
@@ -114,6 +130,9 @@ interface EditorContextValue {
   updateLayerProps: (layerId: string, patch: Partial<LayerItem>, pushHist?: boolean) => void;
   groupSelectedLayer: () => void;
   toggleLayerMask: (layerId: string) => void;
+  autoBlendLayers: (targetLayerId?: string) => Promise<void>;
+  flattenAndExportLayer: (layerId: string) => Promise<void>;
+  importImageAsLayer: (file: File) => Promise<void>;
 
   // Tools, Canvas, Selection, Crop, History
   activeTool: ToolId;
@@ -124,6 +143,12 @@ interface EditorContextValue {
   setBrushColor: (c: string) => void;
   brushOpacity: number;
   setBrushOpacity: (o: number) => void;
+  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'line';
+  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'line') => void;
+  toolTolerance: number;
+  setToolTolerance: (t: number) => void;
+  cropAspectRatio: 'free' | '1:1' | '4:5' | '16:9' | '3:4';
+  setCropAspectRatio: (r: 'free' | '1:1' | '4:5' | '16:9' | '3:4') => void;
   zoom: number;
   setZoom: (z: number) => void;
   pan: { x: number; y: number };
@@ -140,6 +165,8 @@ interface EditorContextValue {
   canUndo: boolean;
   canRedo: boolean;
   jumpToHistory: (index: number) => void;
+  createHistorySnapshot: (label?: string) => void;
+  truncateFutureHistory: () => void;
   sampledColor: string;
   setSampledColor: (hex: string) => void;
 
@@ -171,10 +198,18 @@ interface EditorContextValue {
   setShowLeftToolbar: (v: boolean) => void;
   exportModalOpen: boolean;
   setExportModalOpen: (v: boolean) => void;
+  batchModalOpen: boolean;
+  setBatchModalOpen: (v: boolean) => void;
+  batchPreselectedIds: string[];
+  batchExtraItems: BatchSourceItem[];
+  openBatchModal: (preselectedIds?: string[], extraItems?: BatchSourceItem[]) => void;
+  openBatchProcessedDocuments: (docs: PhotoDocument[]) => Promise<void>;
   workflowModalType: 'portrait' | 'landscape' | 'product' | 'social' | null;
   setWorkflowModalType: (w: 'portrait' | 'landscape' | 'product' | 'social' | null) => void;
   aboutModalOpen: boolean;
   setAboutModalOpen: (v: boolean) => void;
+  shortcutsModalOpen: boolean;
+  setShortcutsModalOpen: (v: boolean) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -257,13 +292,19 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [presetThumbnails, setPresetThumbnails] = useState<Record<string, string>>({});
 
   const [recommendations, setRecommendations] = useState<PresetRecommendation[]>([]);
-  const [recommendationSummary, setRecommendationSummary] = useState<{ subject: string; summary: string } | null>(null);
+  const [recommendationSummary, setRecommendationSummary] = useState<RecommendationSummary | null>(null);
   const [isRecommending, setIsRecommending] = useState<boolean>(false);
+  const [autoCropSuggestions, setAutoCropSuggestions] = useState<AutoCropSuggestion[]>([]);
+  const [autoCropSubject, setAutoCropSubject] = useState<string | null>(null);
+  const [isAnalyzingCrop, setIsAnalyzingCrop] = useState<boolean>(false);
 
   const [activeTool, setActiveTool] = useState<ToolId>('move');
   const [brushSize, setBrushSize] = useState<number>(24);
   const [brushColor, setBrushColor] = useState<string>('#f59e0b');
   const [brushOpacity, setBrushOpacity] = useState<number>(85);
+  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'line'>('rounded');
+  const [toolTolerance, setToolTolerance] = useState<number>(32);
+  const [cropAspectRatio, setCropAspectRatio] = useState<'free' | '1:1' | '4:5' | '16:9' | '3:4'>('free');
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>('none');
@@ -290,8 +331,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [batchModalOpen, setBatchModalOpen] = useState<boolean>(false);
+  const [batchPreselectedIds, setBatchPreselectedIds] = useState<string[]>([]);
+  const [batchExtraItems, setBatchExtraItems] = useState<BatchSourceItem[]>([]);
   const [workflowModalType, setWorkflowModalType] = useState<'portrait' | 'landscape' | 'product' | 'social' | null>(null);
   const [aboutModalOpen, setAboutModalOpen] = useState<boolean>(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -457,11 +502,17 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const openSamplePhoto = useCallback(async (url: string, name: string) => {
     const loaded = await urlToDataUrl(url, 1800);
+    const sampleMeta = SAMPLE_PHOTOS.find((s) => s.url === url || s.name === name);
     const doc = createDocumentFromData(name, loaded.dataUrl, loaded.width, loaded.height);
+    if (sampleMeta?.exif) {
+      doc.exif = { ...sampleMeta.exif };
+    }
     setDocuments((prev) => [...prev, doc]);
     setActiveDocId(doc.id);
     setRecommendations([]);
     setRecommendationSummary(null);
+    setAutoCropSuggestions([]);
+    setAutoCropSubject(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
     showToast(`Opened ${name}`);
@@ -708,13 +759,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [showToast]);
 
   // Signature Feature: Recommend a Preset for My Photo
+  // Analyzes image metadata (dimensions, orientation, filename cues) + brightness/contrast telemetry
+  // to suggest the top 5 most appropriate presets (offline analyzer + optional Gemini Vision).
   const recommendPresetsForPhoto = useCallback(
     async (useCloudAi = false) => {
       if (!activeDoc) return;
       setIsRecommending(true);
       setAiError(null);
       try {
-        // Compute offline pixel metrics first (always fast & reliable)
         const img = await loadImageElement(activeDoc.originalDataUrl);
         const c = document.createElement('canvas');
         const sw = 240;
@@ -725,18 +777,24 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!ctx) throw new Error('Canvas unavailable');
         ctx.drawImage(img, 0, 0, sw, sh);
         const imgData = ctx.getImageData(0, 0, sw, sh);
+
+        const metadata = extractImageMetadata(activeDoc.name, activeDoc.width, activeDoc.height);
         const metrics = analyzeImageMetrics(imgData.data, sw, sh);
-        const offlineResult = recommendPresetsOffline(metrics, BUILTIN_PRESETS);
+        const offlineResult = recommendPresetsOffline(metrics, allPresets, metadata);
 
         setRecommendations(offlineResult.recommendations);
         setRecommendationSummary({
           subject: offlineResult.detectedSubject,
           summary: offlineResult.sceneSummary,
+          brightnessLabel: offlineResult.brightnessLabel,
+          contrastLabel: offlineResult.contrastLabel,
+          orientation: `${metadata.width}×${metadata.height} · ${metadata.orientation}`,
+          source: 'offline-analyzer',
         });
 
         if (useCloudAi) {
           const previewDataUrl = c.toDataURL('image/jpeg', 0.85);
-          const catalogSubset = BUILTIN_PRESETS.slice(0, 60).map((p) => ({
+          const catalogSubset = allPresets.slice(0, 60).map((p) => ({
             id: p.id,
             name: p.name,
             category: p.category,
@@ -745,7 +803,17 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const resp = await fetch('/api/ai/recommend-presets', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ imageDataUrl: previewDataUrl, catalog: catalogSubset }),
+            body: JSON.stringify({
+              imageDataUrl: previewDataUrl,
+              catalog: catalogSubset,
+              metadata,
+              toneMetrics: {
+                avgLuminance: metrics.avgLuminance,
+                contrastSpread: metrics.contrastSpread,
+                warmthBalance: metrics.warmthBalance,
+                avgSaturation: metrics.avgSaturation,
+              },
+            }),
           });
           if (!resp.ok) {
             const errJson = await resp.json().catch(() => ({}));
@@ -754,7 +822,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const cloudData = await resp.json();
           if (Array.isArray(cloudData.recommendations) && cloudData.recommendations.length > 0) {
             const validRecs: PresetRecommendation[] = cloudData.recommendations
-              .filter((r: { presetId: string }) => BUILTIN_PRESETS.some((p) => p.id === r.presetId))
+              .filter((r: { presetId: string }) => allPresets.some((p) => p.id === r.presetId))
               .slice(0, 5)
               .map((r: { presetId: string; reason: string; suggestedIntensity: number }, idx: number) => ({
                 presetId: r.presetId,
@@ -767,6 +835,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               setRecommendationSummary({
                 subject: cloudData.detectedSubject || offlineResult.detectedSubject,
                 summary: cloudData.sceneSummary || offlineResult.sceneSummary,
+                brightnessLabel: offlineResult.brightnessLabel,
+                contrastLabel: offlineResult.contrastLabel,
+                orientation: `${metadata.width}×${metadata.height} · ${metadata.orientation}`,
+                source: 'ai-vision',
               });
             }
           }
@@ -777,7 +849,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIsRecommending(false);
       }
     },
-    [activeDoc]
+    [activeDoc, allPresets]
   );
 
   const runAutoEnhance = useCallback(
@@ -1066,11 +1138,155 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc]
   );
 
+  const autoBlendLayers = useCallback(
+    async (targetLayerId?: string) => {
+      if (!activeDoc) return;
+      try {
+        const result = await computeAutoBlendForDocument({
+          originalDataUrl: activeDoc.originalDataUrl,
+          layers: activeDoc.layers,
+          activePresetParameters: activePreset?.parameters,
+          presetIntensity: activeDoc.presetIntensity,
+          manualAdjustments: activeDoc.manualAdjustments,
+        });
+        mutateActiveDoc((doc) => {
+          const nextLayers = targetLayerId
+            ? doc.layers.map((l) => {
+                if (l.id !== targetLayerId) return l;
+                const matched = result.layers.find((r) => r.id === l.id);
+                return matched ?? l;
+              })
+            : result.layers;
+          return { ...doc, layers: nextLayers };
+        }, targetLayerId ? 'Auto-Blend Layer' : 'Auto-Blend Stack');
+
+        if (targetLayerId) {
+          const picked = result.suggestions.find((s) => s.layerId === targetLayerId);
+          showToast(
+            picked
+              ? `Auto-Blend: ${picked.blendMode} · ${picked.opacity}% (${picked.reason})`
+              : 'Auto-Blend applied to layer'
+          );
+        } else {
+          const blendedCount = result.layers.filter((l) => l.blendMode !== 'source-over' || l.opacity < 100).length;
+          showToast(
+            blendedCount > 0
+              ? `Auto-Blended ${result.layers.length} layers seamlessly`
+              : 'Auto-Blend analyzed stack — base layer calibrated'
+          );
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Auto-Blend failed');
+      }
+    },
+    [activeDoc, activePreset?.parameters, mutateActiveDoc, showToast]
+  );
+
+  const flattenAndExportLayer = useCallback(
+    async (layerId: string) => {
+      if (!activeDoc) return;
+      try {
+        const res = await exportLayerAsTransparentPng(activeDoc, layerId, activePreset);
+        triggerBlobDownload(res.blob, res.filename);
+        showToast(`Exported ${res.filename} (${res.width}×${res.height} PNG)`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Layer export failed');
+      }
+    },
+    [activeDoc, activePreset, showToast]
+  );
+
+  const importImageAsLayer = useCallback(
+    async (file: File) => {
+      if (!activeDoc) return;
+      try {
+        const loaded = await fileToDataUrl(file, 2400);
+        const layerId = makeId('layer');
+        const cleanName = loaded.name.replace(/\.[^.]+$/, '') || 'Stacked Image';
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: cleanName,
+                type: 'image',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: loaded.dataUrl,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          `Add Layer: ${cleanName}`
+        );
+        showToast(`Added "${cleanName}" as stacked layer`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not import image layer');
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   const applyCropRect = useCallback(
     (crop: CropRect | null) => {
       mutateActiveDoc((doc) => ({ ...doc, crop }), crop ? 'Crop Image' : 'Reset Crop');
     },
     [mutateActiveDoc]
+  );
+
+  const runAutoCropAnalysis = useCallback(async (): Promise<AutoCropSuggestion[]> => {
+    if (!activeDoc) return [];
+    setIsAnalyzingCrop(true);
+    try {
+      const img = await loadImageElement(activeDoc.originalDataUrl);
+      const c = document.createElement('canvas');
+      const sw = 200;
+      const sh = Math.max(100, Math.round((img.height / img.width) * sw));
+      c.width = sw;
+      c.height = sh;
+      const ctx = c.getContext('2d');
+      if (!ctx) return [];
+      ctx.drawImage(img, 0, 0, sw, sh);
+      const imgData = ctx.getImageData(0, 0, sw, sh);
+      const analysis = computeAutoCropSuggestions(
+        imgData.data,
+        sw,
+        sh,
+        activeDoc.width,
+        activeDoc.height
+      );
+      setAutoCropSuggestions(analysis.suggestions);
+      setAutoCropSubject(analysis.subjectType);
+      setActiveTool('crop');
+      return analysis.suggestions;
+    } finally {
+      setIsAnalyzingCrop(false);
+    }
+  }, [activeDoc]);
+
+  const applyAutoCropSuggestion = useCallback(
+    (suggestion: AutoCropSuggestion) => {
+      if (
+        suggestion.aspectRatio === '1:1' ||
+        suggestion.aspectRatio === '4:5' ||
+        suggestion.aspectRatio === '16:9' ||
+        suggestion.aspectRatio === '3:4'
+      ) {
+        setCropAspectRatio(suggestion.aspectRatio);
+      } else {
+        setCropAspectRatio('free');
+      }
+      mutateActiveDoc(
+        (doc) => ({ ...doc, crop: suggestion.crop }),
+        `Auto-Crop: ${suggestion.label}`
+      );
+      showToast(`Applied Auto-Crop (${suggestion.label})`);
+    },
+    [mutateActiveDoc, showToast]
   );
 
   // Undo / Redo
@@ -1135,6 +1351,28 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [activeDocId]
   );
+
+  const createHistorySnapshot = useCallback(
+    (label?: string) => {
+      const cleanLabel = label?.trim() || `Snapshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      mutateActiveDoc((doc) => ({ ...doc }), cleanLabel);
+      showToast(`Saved "${cleanLabel}" to History`);
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const truncateFutureHistory = useCallback(() => {
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== activeDocId) return doc;
+        return {
+          ...doc,
+          history: doc.history.slice(0, doc.historyIndex + 1),
+        };
+      })
+    );
+    showToast('Cleared redo branch');
+  }, [activeDocId, showToast]);
 
   // AI Studio Pixel Operations
   const performBackgroundRemoval = useCallback(async () => {
@@ -1619,6 +1857,35 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [savedLayouts]
   );
 
+  const openBatchModal = useCallback(
+    (preselectedIds: string[] = [], extraItems: BatchSourceItem[] = []) => {
+      setBatchPreselectedIds(preselectedIds);
+      if (extraItems.length > 0) {
+        setBatchExtraItems((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          return [...extraItems.filter((x) => !existingIds.has(x.id)), ...prev];
+        });
+      }
+      setBatchModalOpen(true);
+    },
+    []
+  );
+
+  const openBatchProcessedDocuments = useCallback(
+    async (docs: PhotoDocument[]) => {
+      if (docs.length === 0) return;
+      for (const d of docs) {
+        await saveProjectToDb(d);
+      }
+      setSavedProjects((prev) => [...docs, ...prev].slice(0, 24));
+      setDocuments((prev) => [...prev, ...docs]);
+      setActiveDocId(docs[0].id);
+      setBatchModalOpen(false);
+      showToast(`Opened ${docs.length} batch-processed photo${docs.length > 1 ? 's' : ''} in studio`);
+    },
+    [showToast]
+  );
+
   const value: EditorContextValue = {
     theme,
     toggleTheme,
@@ -1666,7 +1933,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     recommendationSummary,
     isRecommending,
     recommendPresetsForPhoto,
+    recommendPreset: recommendPresetsForPhoto,
     runAutoEnhance,
+    autoCropSuggestions,
+    autoCropSubject,
+    isAnalyzingCrop,
+    runAutoCropAnalysis,
+    applyAutoCropSuggestion,
     manualAdjustments: activeDoc?.manualAdjustments ?? {},
     updateManualAdjustment,
     updateManualAdjustmentsBatch,
@@ -1682,6 +1955,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLayerProps,
     groupSelectedLayer,
     toggleLayerMask,
+    autoBlendLayers,
+    flattenAndExportLayer,
+    importImageAsLayer,
     activeTool,
     setActiveTool,
     brushSize,
@@ -1690,6 +1966,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushColor,
     brushOpacity,
     setBrushOpacity,
+    shapeKindChoice,
+    setShapeKindChoice,
+    toolTolerance,
+    setToolTolerance,
+    cropAspectRatio,
+    setCropAspectRatio,
     zoom,
     setZoom,
     pan,
@@ -1706,6 +1988,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     canUndo,
     canRedo,
     jumpToHistory,
+    createHistorySnapshot,
+    truncateFutureHistory,
     sampledColor,
     setSampledColor,
     isProcessingAi,
@@ -1733,10 +2017,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowLeftToolbar,
     exportModalOpen,
     setExportModalOpen,
+    batchModalOpen,
+    setBatchModalOpen,
+    batchPreselectedIds,
+    batchExtraItems,
+    openBatchModal,
+    openBatchProcessedDocuments,
     workflowModalType,
     setWorkflowModalType,
     aboutModalOpen,
     setAboutModalOpen,
+    shortcutsModalOpen,
+    setShortcutsModalOpen,
     toastMessage,
     showToast,
   };

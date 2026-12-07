@@ -1,10 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  CheckSquare,
+  Crop,
   Download,
   FolderKanban,
+  History as HistoryIcon,
   Home,
   Image as ImageIcon,
+  Images,
   Layers,
   LayoutTemplate,
   Monitor,
@@ -29,6 +34,7 @@ import { CanvasStage } from './CanvasStage';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
+import { HistoryPanel } from '../panels/HistoryPanel';
 import { AndroidTabId, PresetCategory } from '../types/editor';
 
 export const AndroidWorkspace: React.FC = () => {
@@ -58,6 +64,8 @@ export const AndroidWorkspace: React.FC = () => {
     recommendPresetsForPhoto,
     isRecommending,
     runAutoEnhance,
+    runAutoCropAnalysis,
+    applyAutoCropSuggestion,
     comparisonMode,
     setComparisonMode,
     undo,
@@ -66,19 +74,27 @@ export const AndroidWorkspace: React.FC = () => {
     canRedo,
     saveCurrentProject,
     setExportModalOpen,
+    openBatchModal,
     applyTemplateToDocument,
     setWorkflowModalType,
     setAboutModalOpen,
   } = useEditor();
 
-  const [mobileCat, setMobileCat] = useState<PresetCategory>('All');
-  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'ai'>('none');
+  const [mobileCat, setMobileCat] = useState<'Favorites' | PresetCategory>('All');
+  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'history' | 'ai'>('none');
+  const [gallerySelectMode, setGallerySelectMode] = useState(false);
+  const [gallerySelectedIds, setGallerySelectedIds] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const carouselPresets = useMemo(() => {
+    if (mobileCat === 'Favorites') {
+      return favoritePresetIds
+        .map((id) => allPresets.find((p) => p.id === id))
+        .filter((p): p is (typeof allPresets)[number] => Boolean(p));
+    }
     if (mobileCat === 'All') return allPresets.slice(0, 36);
     return allPresets.filter((p) => p.category === mobileCat);
-  }, [allPresets, mobileCat]);
+  }, [allPresets, favoritePresetIds, mobileCat]);
 
   const openEditorForSample = async (url: string, name: string) => {
     await openSamplePhoto(url, name);
@@ -156,6 +172,15 @@ export const AndroidWorkspace: React.FC = () => {
               <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Auto Enhance
             </button>
             <button
+              onClick={async () => {
+                const sugs = await runAutoCropAnalysis();
+                if (sugs[0]) applyAutoCropSuggestion(sugs[0]);
+              }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Crop className="w-3.5 h-3.5 text-amber-500" /> Auto-Crop
+            </button>
+            <button
               onClick={() => setComparisonMode(comparisonMode === 'split' ? 'none' : 'split')}
               className={`min-h-[40px] px-3 rounded-xl text-xs font-medium flex items-center gap-1.5 shrink-0 ${
                 comparisonMode === 'split'
@@ -212,7 +237,7 @@ export const AndroidWorkspace: React.FC = () => {
 
           {/* Preset Categories */}
           <div className="flex items-center gap-1.5 overflow-x-auto">
-            {(['All', ...PRESET_CATEGORIES.slice(0, 10)] as PresetCategory[]).map((cat) => (
+            {(['Favorites', 'All', ...PRESET_CATEGORIES.slice(0, 10)] as Array<'Favorites' | PresetCategory>).map((cat) => (
               <button
                 key={cat}
                 onClick={() => setMobileCat(cat)}
@@ -222,7 +247,7 @@ export const AndroidWorkspace: React.FC = () => {
                     : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
                 }`}
               >
-                {cat}
+                {cat === 'Favorites' ? `Favorites (${favoritePresetIds.length})` : cat}
               </button>
             ))}
           </div>
@@ -273,10 +298,10 @@ export const AndroidWorkspace: React.FC = () => {
           </div>
 
           {/* Adaptive Tool Drawer Triggers */}
-          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
             <button
               onClick={() => setDrawerTool(drawerTool === 'adjust' ? 'none' : 'adjust')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'adjust' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
@@ -284,19 +309,27 @@ export const AndroidWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => setDrawerTool(drawerTool === 'layers' ? 'none' : 'layers')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'layers' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
               <Layers className="w-3.5 h-3.5" /> Layers
             </button>
             <button
+              onClick={() => setDrawerTool(drawerTool === 'history' ? 'none' : 'history')}
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
+                drawerTool === 'history' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <HistoryIcon className="w-3.5 h-3.5" /> History
+            </button>
+            <button
               onClick={() => setDrawerTool(drawerTool === 'ai' ? 'none' : 'ai')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'ai' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5" /> AI Studio
+              <Sparkles className="w-3.5 h-3.5" /> AI
             </button>
           </div>
         </div>
@@ -316,6 +349,7 @@ export const AndroidWorkspace: React.FC = () => {
             <div className="flex-1 overflow-hidden">
               {drawerTool === 'adjust' && <AdjustmentsPanel />}
               {drawerTool === 'layers' && <LayersPanel />}
+              {drawerTool === 'history' && <HistoryPanel />}
               {drawerTool === 'ai' && <AiAssistantPanel />}
             </div>
           </div>
@@ -509,7 +543,7 @@ export const AndroidWorkspace: React.FC = () => {
               </button>
             </div>
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {(['All', ...PRESET_CATEGORIES] as PresetCategory[]).map((cat) => (
+              {(['Favorites', 'All', ...PRESET_CATEGORIES] as Array<'Favorites' | PresetCategory>).map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setMobileCat(cat)}
@@ -519,14 +553,17 @@ export const AndroidWorkspace: React.FC = () => {
                       : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800'
                   }`}
                 >
-                  {cat}
+                  {cat === 'Favorites' ? `Favorites (${favoritePresetIds.length})` : cat}
                 </button>
               ))}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {allPresets
-                .filter((p) => mobileCat === 'All' || p.category === mobileCat)
-                .map((preset) => (
+              {(mobileCat === 'Favorites'
+                ? favoritePresetIds
+                    .map((id) => allPresets.find((p) => p.id === id))
+                    .filter((p): p is (typeof allPresets)[number] => Boolean(p))
+                : allPresets.filter((p) => mobileCat === 'All' || p.category === mobileCat)
+              ).map((preset) => (
                   <div
                     key={preset.id}
                     onClick={() => {
@@ -675,29 +712,150 @@ export const AndroidWorkspace: React.FC = () => {
         {/* 6. GALLERY */}
         {androidTab === 'gallery' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h1 className="text-lg font-display font-semibold">Photo Gallery</h1>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[40px] px-4 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold"
-              >
-                Pick From Device
-              </button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {SAMPLE_PHOTOS.map((item) => (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h1 className="text-lg font-display font-semibold">Photo Gallery</h1>
+                <p className="text-xs text-zinc-500">
+                  Tap any photo to edit, or select multiple photos to batch-apply a preset or AI enhancement
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
                 <button
-                  key={item.id}
-                  onClick={() => openEditorForSample(item.url, item.name)}
-                  className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-left"
+                  onClick={() => {
+                    if (gallerySelectMode) {
+                      setGallerySelectMode(false);
+                      setGallerySelectedIds([]);
+                    } else {
+                      setGallerySelectMode(true);
+                    }
+                  }}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                    gallerySelectMode
+                      ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-transparent'
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200'
+                  }`}
                 >
-                  <img src={item.url} alt={item.name} className="w-full h-40 object-cover" />
-                  <div className="p-2.5">
-                    <div className="text-xs font-semibold truncate">{item.name}</div>
-                    <div className="text-[11px] text-zinc-500">{item.width}×{item.height}</div>
-                  </div>
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  {gallerySelectMode ? 'Done Selecting' : 'Batch Select'}
                 </button>
-              ))}
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[40px] px-4 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold"
+                >
+                  Pick From Device
+                </button>
+              </div>
+            </div>
+
+            {gallerySelectMode && (
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-xs font-medium">
+                  {gallerySelectedIds.length} photo{gallerySelectedIds.length === 1 ? '' : 's'} selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      setGallerySelectedIds([
+                        ...savedProjects.map((p) => `proj-${p.id}`),
+                        ...SAMPLE_PHOTOS.map((s) => s.id),
+                      ])
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-medium"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    onClick={() => openBatchModal(gallerySelectedIds)}
+                    disabled={gallerySelectedIds.length === 0}
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Images className="w-3.5 h-3.5" /> Batch Process ({gallerySelectedIds.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {savedProjects.map((proj) => {
+                const selId = `proj-${proj.id}`;
+                const checked = gallerySelectedIds.includes(selId);
+                return (
+                  <button
+                    key={selId}
+                    onClick={() => {
+                      if (gallerySelectMode) {
+                        setGallerySelectedIds((prev) =>
+                          prev.includes(selId) ? prev.filter((x) => x !== selId) : [...prev, selId]
+                        );
+                      } else {
+                        openProjectRecord(proj);
+                        setAndroidEditorOpen(true);
+                      }
+                    }}
+                    className={`rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border text-left relative transition-colors ${
+                      checked ? 'border-amber-500 ring-1 ring-amber-500/40' : 'border-zinc-200 dark:border-zinc-800'
+                    }`}
+                  >
+                    <div className="relative">
+                      <img src={proj.originalDataUrl} alt={proj.name} className="w-full h-40 object-cover" />
+                      {gallerySelectMode && (
+                        <span
+                          className={`absolute top-2.5 right-2.5 w-6 h-6 rounded-lg flex items-center justify-center border ${
+                            checked
+                              ? 'bg-amber-500 border-amber-500 text-zinc-950'
+                              : 'bg-black/50 border-white/60 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-xs font-semibold truncate">{proj.name}</div>
+                      <div className="text-[11px] text-zinc-500">{proj.width}×{proj.height} · Saved</div>
+                    </div>
+                  </button>
+                );
+              })}
+              {SAMPLE_PHOTOS.map((item) => {
+                const checked = gallerySelectedIds.includes(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      if (gallerySelectMode) {
+                        setGallerySelectedIds((prev) =>
+                          prev.includes(item.id) ? prev.filter((x) => x !== item.id) : [...prev, item.id]
+                        );
+                      } else {
+                        openEditorForSample(item.url, item.name);
+                      }
+                    }}
+                    className={`rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border text-left relative transition-colors ${
+                      checked ? 'border-amber-500 ring-1 ring-amber-500/40' : 'border-zinc-200 dark:border-zinc-800'
+                    }`}
+                  >
+                    <div className="relative">
+                      <img src={item.url} alt={item.name} className="w-full h-40 object-cover" />
+                      {gallerySelectMode && (
+                        <span
+                          className={`absolute top-2.5 right-2.5 w-6 h-6 rounded-lg flex items-center justify-center border ${
+                            checked
+                              ? 'bg-amber-500 border-amber-500 text-zinc-950'
+                              : 'bg-black/50 border-white/60 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-xs font-semibold truncate">{item.name}</div>
+                      <div className="text-[11px] text-zinc-500">{item.width}×{item.height}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

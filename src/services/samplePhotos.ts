@@ -1,3 +1,5 @@
+import { ExifMetadata } from '../types/editor';
+
 export interface SamplePhotoAsset {
   id: string;
   name: string;
@@ -6,6 +8,7 @@ export interface SamplePhotoAsset {
   width: number;
   height: number;
   recommendedWorkflow: 'portrait' | 'landscape' | 'product' | 'social';
+  exif?: ExifMetadata;
 }
 
 export const BRAND_EMBLEM_URL = '/src/assets/images/photo_master_emblem_1796617115499.jpg';
@@ -19,6 +22,16 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     width: 960,
     height: 1280,
     recommendedWorkflow: 'portrait',
+    exif: {
+      captureDate: '2026-11-18 10:24',
+      location: 'Oslo Daylight Studio',
+      cameraMakeModel: 'Sony A7R V',
+      lens: 'FE 85mm f/1.4 GM',
+      focalLength: '85mm',
+      aperture: 'f/1.8',
+      shutterSpeed: '1/320s',
+      iso: 'ISO 160',
+    },
   },
   {
     id: 'sample-landscape',
@@ -28,6 +41,16 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     width: 1408,
     height: 792,
     recommendedWorkflow: 'landscape',
+    exif: {
+      captureDate: '2026-10-29 17:42',
+      location: 'Zermatt Alpine Basin, Switzerland',
+      cameraMakeModel: 'Canon EOS R5',
+      lens: 'RF 24-70mm f/2.8L',
+      focalLength: '28mm',
+      aperture: 'f/8.0',
+      shutterSpeed: '1/125s',
+      iso: 'ISO 100',
+    },
   },
   {
     id: 'sample-product',
@@ -37,6 +60,16 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     width: 1024,
     height: 1024,
     recommendedWorkflow: 'product',
+    exif: {
+      captureDate: '2026-12-01 14:15',
+      location: 'Geneva Product Stage',
+      cameraMakeModel: 'Fujifilm GFX 100S',
+      lens: 'GF 120mm f/4 Macro',
+      focalLength: '120mm',
+      aperture: 'f/5.6',
+      shutterSpeed: '1/160s',
+      iso: 'ISO 100',
+    },
   },
   {
     id: 'sample-food',
@@ -46,6 +79,16 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     width: 1280,
     height: 960,
     recommendedWorkflow: 'social',
+    exif: {
+      captureDate: '2026-11-24 08:50',
+      location: 'Milan Roastery Cafe',
+      cameraMakeModel: 'Leica Q3',
+      lens: 'Summilux 28mm f/1.7',
+      focalLength: '28mm',
+      aperture: 'f/2.2',
+      shutterSpeed: '1/200s',
+      iso: 'ISO 200',
+    },
   },
   {
     id: 'sample-street',
@@ -55,6 +98,16 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     width: 1408,
     height: 792,
     recommendedWorkflow: 'landscape',
+    exif: {
+      captureDate: '2026-11-12 20:18',
+      location: 'Shinjuku, Tokyo',
+      cameraMakeModel: 'Nikon Z8',
+      lens: 'NIKKOR Z 35mm f/1.8 S',
+      focalLength: '35mm',
+      aperture: 'f/2.0',
+      shutterSpeed: '1/100s',
+      iso: 'ISO 800',
+    },
   },
 ];
 

@@ -107,9 +107,11 @@ async function startServer() {
     }
 
     try {
-      const { imageDataUrl, catalog } = req.body as {
+      const { imageDataUrl, catalog, metadata, toneMetrics } = req.body as {
         imageDataUrl?: string;
         catalog?: Array<{ id: string; name: string; category: string; description: string }>;
+        metadata?: { fileName?: string; width?: number; height?: number; orientation?: string; megapixels?: number };
+        toneMetrics?: { avgLuminance?: number; contrastSpread?: number; warmthBalance?: number; avgSaturation?: number };
       };
       if (!imageDataUrl || !Array.isArray(catalog) || catalog.length === 0) {
         return res.status(400).json({ code: 'BAD_REQUEST', message: 'Missing imageDataUrl or catalog.' });
@@ -123,6 +125,13 @@ async function startServer() {
         .map((p) => `${p.id} | ${p.name} (${p.category}): ${p.description}`)
         .join('\n');
 
+      const metaContext = metadata
+        ? `Image metadata: file="${metadata.fileName ?? 'photo'}", dimensions=${metadata.width ?? 0}x${metadata.height ?? 0} (${metadata.orientation ?? 'unknown'}, ${metadata.megapixels ?? 0}MP). `
+        : '';
+      const toneContext = toneMetrics
+        ? `Measured brightness=${Math.round(toneMetrics.avgLuminance ?? 128)}/255, contrastSpread=${Math.round(toneMetrics.contrastSpread ?? 45)}, warmth=${Math.round(toneMetrics.warmthBalance ?? 0)}. `
+        : '';
+
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
         contents: {
@@ -131,6 +140,8 @@ async function startServer() {
             {
               text:
                 'Analyze this photograph (subject, lighting, color temperature, dynamic range, mood). ' +
+                metaContext +
+                toneContext +
                 'Select the 5 most suitable presets strictly from the catalog below. ' +
                 'For each pick, explain concisely why it suits this specific photo and suggest an ideal intensity (40-100).\n\n' +
                 catalogText,

@@ -3,6 +3,8 @@ import {
   BookmarkPlus,
   Copy,
   Download,
+  Images,
+  Pin,
   RotateCcw,
   Search,
   Sparkles,
@@ -45,10 +47,12 @@ export const PresetsPanel: React.FC = () => {
     recommendPresetsForPhoto,
     runAutoEnhance,
     isProcessingAi,
+    openBatchModal,
     showToast,
   } = useEditor();
 
   const [filterMode, setFilterMode] = useState<'library' | 'favorites' | 'recent' | 'mine'>('library');
+  const [favoriteCategoryFilter, setFavoriteCategoryFilter] = useState<'All' | 'Cinematic' | 'Portrait' | 'Other'>('All');
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customDesc, setCustomDesc] = useState('');
@@ -60,7 +64,16 @@ export const PresetsPanel: React.FC = () => {
   const filteredPresets = useMemo(() => {
     let list = allPresets;
     if (filterMode === 'favorites') {
-      list = allPresets.filter((p) => favoritePresetIds.includes(p.id));
+      list = favoritePresetIds
+        .map((id) => allPresets.find((p) => p.id === id))
+        .filter((p): p is PresetDefinition => Boolean(p));
+      if (favoriteCategoryFilter === 'Cinematic') {
+        list = list.filter((p) => p.category === 'Cinematic');
+      } else if (favoriteCategoryFilter === 'Portrait') {
+        list = list.filter((p) => p.category === 'Portrait');
+      } else if (favoriteCategoryFilter === 'Other') {
+        list = list.filter((p) => p.category !== 'Cinematic' && p.category !== 'Portrait');
+      }
     } else if (filterMode === 'recent') {
       list = recentPresetIds
         .map((id) => allPresets.find((p) => p.id === id))
@@ -85,6 +98,7 @@ export const PresetsPanel: React.FC = () => {
   }, [
     allPresets,
     customPresets,
+    favoriteCategoryFilter,
     favoritePresetIds,
     filterMode,
     presetSearch,
@@ -147,10 +161,23 @@ export const PresetsPanel: React.FC = () => {
 
         {recommendations.length > 0 && recommendationSummary && (
           <div className="space-y-1.5 pt-1">
-            <div className="text-[11px] text-zinc-500">
-              <span className="font-semibold text-amber-500">{recommendationSummary.subject}</span>
-              {' · '}
-              <span>{recommendationSummary.summary}</span>
+            <div className="text-[11px] text-zinc-500 space-y-0.5">
+              <div>
+                <span className="font-semibold text-amber-500">{recommendationSummary.subject}</span>
+                {' · '}
+                <span>{recommendationSummary.summary}</span>
+              </div>
+              {(recommendationSummary.brightnessLabel || recommendationSummary.orientation) && (
+                <div className="text-[10px] text-zinc-400 font-mono-nums">
+                  {[
+                    recommendationSummary.orientation,
+                    recommendationSummary.brightnessLabel,
+                    recommendationSummary.contrastLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              )}
             </div>
             <div className="space-y-1">
               {recommendations.map((rec) => {
@@ -212,13 +239,32 @@ export const PresetsPanel: React.FC = () => {
       {/* Active Preset Intensity & Actions */}
       {activeDoc && (
         <div className="px-3 py-2.5 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
               {activePreset ? activePreset.name : 'No Preset Active'}
             </span>
-            <span className="font-mono-nums text-amber-500 font-semibold">
-              {activeDoc.presetIntensity}%
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {activePreset && (
+                <button
+                  onClick={() => {
+                    const wasPinned = favoritePresetIds.includes(activePreset.id);
+                    toggleFavoritePreset(activePreset.id);
+                    showToast(wasPinned ? `Unpinned "${activePreset.name}"` : `Pinned "${activePreset.name}" to Favorites`);
+                  }}
+                  title={favoritePresetIds.includes(activePreset.id) ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                  className={`p-1 rounded transition-colors ${
+                    favoritePresetIds.includes(activePreset.id)
+                      ? 'text-amber-500 bg-amber-500/10'
+                      : 'text-zinc-400 hover:text-amber-500'
+                  }`}
+                >
+                  <Star className="w-3.5 h-3.5" fill={favoritePresetIds.includes(activePreset.id) ? 'currentColor' : 'none'} />
+                </button>
+              )}
+              <span className="font-mono-nums text-amber-500 font-semibold">
+                {activeDoc.presetIntensity}%
+              </span>
+            </div>
           </div>
           <input
             type="range"
@@ -229,27 +275,34 @@ export const PresetsPanel: React.FC = () => {
             disabled={!activePreset}
             className="w-full studio-slider disabled:opacity-40"
           />
-          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+          <div className="flex items-center justify-between gap-1.5 pt-0.5 flex-wrap">
             <button
               onClick={resetAllEdits}
-              className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+              className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
             >
               <RotateCcw className="w-3 h-3" /> Reset
             </button>
             <button
               onClick={() => setShowSaveForm((v) => !v)}
-              className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+              className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
             >
               <BookmarkPlus className="w-3 h-3" /> Save Preset
             </button>
             {activePreset && (
               <button
                 onClick={() => duplicatePreset(activePreset.id)}
-                className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+                className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
               >
-                <Copy className="w-3 h-3" /> Duplicate
+                <Copy className="w-3 h-3" /> Copy
               </button>
             )}
+            <button
+              onClick={() => openBatchModal()}
+              title="Apply preset or AI auto-enhance to multiple Gallery photos"
+              className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1"
+            >
+              <Images className="w-3 h-3" /> Batch
+            </button>
           </div>
 
           {showSaveForm && (
@@ -315,14 +368,14 @@ export const PresetsPanel: React.FC = () => {
         <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800">
           {([
             ['library', 'Library'],
-            ['favorites', 'Saved'],
+            ['favorites', `Favorites (${favoritePresetIds.length})`],
             ['recent', 'Recent'],
             ['mine', 'Custom'],
           ] as const).map(([key, label]) => (
             <button
               key={key}
               onClick={() => setFilterMode(key)}
-              className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+              className={`py-1 px-1 rounded-md text-[11px] font-medium transition-colors truncate ${
                 filterMode === key
                   ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm'
                   : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
@@ -350,13 +403,51 @@ export const PresetsPanel: React.FC = () => {
             })}
           </select>
         )}
+
+        {filterMode === 'favorites' && (
+          <div className="flex items-center justify-between gap-1">
+            {(['All', 'Cinematic', 'Portrait', 'Other'] as const).map((sub) => (
+              <button
+                key={sub}
+                onClick={() => setFavoriteCategoryFilter(sub)}
+                className={`flex-1 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  favoriteCategoryFilter === sub
+                    ? 'bg-amber-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                {sub}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Preset Grid */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {filteredPresets.length === 0 ? (
-          <div className="text-center py-8 text-zinc-500">
-            No presets match your filter.
+          <div className="text-center py-6 px-3 space-y-3 text-zinc-500">
+            <div>
+              {filterMode === 'favorites'
+                ? 'No pinned favorites in this group yet. Pin your go-to Cinematic or Portrait looks for instant access.'
+                : 'No presets match your filter.'}
+            </div>
+            {filterMode === 'favorites' && (
+              <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                {['cinema-teal-orange', 'cinema-hollywood', 'portrait-natural', 'portrait-soft-glow']
+                  .map((id) => allPresets.find((p) => p.id === id))
+                  .filter((p): p is PresetDefinition => Boolean(p))
+                  .map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => toggleFavoritePreset(p.id)}
+                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-medium flex items-center gap-1 transition-colors"
+                    >
+                      <Pin className="w-3 h-3" /> Pin {p.name}
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
@@ -394,13 +485,15 @@ export const PresetsPanel: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        const wasFav = isFav;
                         toggleFavoritePreset(preset.id);
+                        showToast(wasFav ? `Unpinned "${preset.name}"` : `Pinned "${preset.name}" to Favorites`);
                       }}
-                      title="Favorite preset"
-                      className={`absolute top-1.5 right-1.5 p-1 rounded-md backdrop-blur-sm transition-colors ${
+                      title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
+                      className={`absolute top-1.5 right-1.5 p-1 rounded-md backdrop-blur-sm transition-all ${
                         isFav
-                          ? 'bg-zinc-950/70 text-amber-400'
-                          : 'bg-zinc-950/45 text-zinc-200 opacity-0 group-hover:opacity-100'
+                          ? 'bg-zinc-950/75 text-amber-400 opacity-100'
+                          : 'bg-zinc-950/45 text-zinc-200 opacity-70 sm:opacity-0 group-hover:opacity-100'
                       }`}
                     >
                       <Star className="w-3 h-3" fill={isFav ? 'currentColor' : 'none'} />
