@@ -1,0 +1,748 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Download,
+  FolderKanban,
+  Home,
+  Image as ImageIcon,
+  Layers,
+  LayoutTemplate,
+  Monitor,
+  Moon,
+  Plus,
+  Redo2,
+  Save,
+  Sliders,
+  Sparkles,
+  SplitSquareHorizontal,
+  Star,
+  Sun,
+  Trash2,
+  Undo2,
+  Wand2,
+} from 'lucide-react';
+import { useEditor } from '../state/EditorContext';
+import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
+import { PRESET_CATEGORIES } from '../presets/library';
+import { DESIGN_TEMPLATES } from '../templates/catalog';
+import { CanvasStage } from './CanvasStage';
+import { AiAssistantPanel } from '../panels/AiAssistantPanel';
+import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
+import { LayersPanel } from '../panels/LayersPanel';
+import { AndroidTabId, PresetCategory } from '../types/editor';
+
+export const AndroidWorkspace: React.FC = () => {
+  const {
+    theme,
+    toggleTheme,
+    setPlatformMode,
+    androidTab,
+    setAndroidTab,
+    androidEditorOpen,
+    setAndroidEditorOpen,
+    activeDoc,
+    savedProjects,
+    openSamplePhoto,
+    openProjectRecord,
+    deleteSavedProject,
+    toggleProjectFavorite,
+    importImageFiles,
+    allPresets,
+    favoritePresetIds,
+    presetThumbnails,
+    activePreset,
+    applyPreset,
+    setPresetIntensity,
+    toggleFavoritePreset,
+    recommendations,
+    recommendPresetsForPhoto,
+    isRecommending,
+    runAutoEnhance,
+    comparisonMode,
+    setComparisonMode,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    saveCurrentProject,
+    setExportModalOpen,
+    applyTemplateToDocument,
+    setWorkflowModalType,
+    setAboutModalOpen,
+  } = useEditor();
+
+  const [mobileCat, setMobileCat] = useState<PresetCategory>('All');
+  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'ai'>('none');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const carouselPresets = useMemo(() => {
+    if (mobileCat === 'All') return allPresets.slice(0, 36);
+    return allPresets.filter((p) => p.category === mobileCat);
+  }, [allPresets, mobileCat]);
+
+  const openEditorForSample = async (url: string, name: string) => {
+    await openSamplePhoto(url, name);
+    setAndroidEditorOpen(true);
+  };
+
+  // PHOTO EDITOR VIEW (When a photo is opened on Android/Mobile)
+  if (androidEditorOpen && activeDoc) {
+    return (
+      <div className="min-h-screen flex flex-col bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+        {/* Compact Mobile Top Bar (52px) */}
+        <header className="h-13 px-3 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md sticky top-0 z-30">
+          <button
+            onClick={() => setAndroidEditorOpen(false)}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            aria-label="Back"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+
+          <div className="text-center min-w-0 px-2">
+            <div className="text-sm font-display font-semibold truncate">{activeDoc.name}</div>
+            <div className="text-[11px] text-zinc-500 truncate">
+              {activePreset ? `${activePreset.name} · ${activeDoc.presetIntensity}%` : 'Original'}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              onClick={undo}
+              disabled={!canUndo}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
+              aria-label="Undo"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={redo}
+              disabled={!canRedo}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
+              aria-label="Redo"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setExportModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" /> Export
+            </button>
+          </div>
+        </header>
+
+        {/* Large Photo Preview */}
+        <div className="flex-1 flex flex-col min-h-[42vh] relative">
+          <CanvasStage compact />
+        </div>
+
+        {/* Bottom Thumb-Zone Controls */}
+        <div className="bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 p-3 space-y-3 pb-5">
+          {/* Quick Action Strip: Auto Enhance, Recommend 5, Compare, Save */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            <button
+              onClick={() => recommendPresetsForPhoto(false)}
+              disabled={isRecommending}
+              className="min-h-[40px] px-3 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {isRecommending ? 'Analyzing...' : 'Recommend 5'}
+            </button>
+            <button
+              onClick={() => runAutoEnhance('balanced')}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Auto Enhance
+            </button>
+            <button
+              onClick={() => setComparisonMode(comparisonMode === 'split' ? 'none' : 'split')}
+              className={`min-h-[40px] px-3 rounded-xl text-xs font-medium flex items-center gap-1.5 shrink-0 ${
+                comparisonMode === 'split'
+                  ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40'
+                  : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <SplitSquareHorizontal className="w-3.5 h-3.5" /> Compare
+            </button>
+            <button
+              onClick={saveCurrentProject}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" /> Save
+            </button>
+          </div>
+
+          {/* Recommendations Row if active */}
+          {recommendations.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto py-1">
+              {recommendations.map((rec) => {
+                const p = allPresets.find((x) => x.id === rec.presetId);
+                if (!p) return null;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => applyPreset(p.id, rec.suggestedIntensity)}
+                    className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-left shrink-0"
+                  >
+                    <div className="text-[11px] font-semibold text-amber-500">{p.name}</div>
+                    <div className="text-[10px] text-zinc-500">{rec.suggestedIntensity}% match</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Intensity Slider */}
+          <div className="flex items-center gap-3 px-1">
+            <span className="text-xs text-zinc-500 shrink-0">Intensity</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={activeDoc.presetIntensity}
+              onChange={(e) => setPresetIntensity(Number(e.target.value))}
+              disabled={!activePreset}
+              className="flex-1 studio-slider disabled:opacity-40"
+            />
+            <span className="font-mono-nums text-xs font-semibold text-amber-500 w-9 text-right">
+              {activeDoc.presetIntensity}%
+            </span>
+          </div>
+
+          {/* Preset Categories */}
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {(['All', ...PRESET_CATEGORIES.slice(0, 10)] as PresetCategory[]).map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setMobileCat(cat)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  mobileCat === cat
+                    ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Horizontal Preset Thumbnail Carousel */}
+          <div className="flex items-center gap-2.5 overflow-x-auto py-1">
+            <button
+              onClick={() => applyPreset(null, 100)}
+              className={`w-16 shrink-0 rounded-xl p-1.5 border text-center ${
+                !activePreset
+                  ? 'border-amber-500 bg-amber-500/10'
+                  : 'border-zinc-200 dark:border-zinc-800'
+              }`}
+            >
+              <img
+                src={activeDoc.originalDataUrl}
+                alt="Original"
+                className="w-full h-12 rounded-lg object-cover mb-1"
+              />
+              <div className="text-[10px] font-medium truncate">Original</div>
+            </button>
+
+            {carouselPresets.map((preset) => {
+              const isSel = activeDoc.activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  onClick={() => applyPreset(preset.id, 100)}
+                  className={`w-20 shrink-0 rounded-xl p-1.5 border text-left transition-colors ${
+                    isSel
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-zinc-200 dark:border-zinc-800'
+                  }`}
+                >
+                  {presetThumbnails[preset.id] ? (
+                    <img
+                      src={presetThumbnails[preset.id]}
+                      alt={preset.name}
+                      className="w-full h-12 rounded-lg object-cover mb-1"
+                    />
+                  ) : (
+                    <div className="w-full h-12 rounded-lg bg-zinc-200 dark:bg-zinc-800 mb-1" />
+                  )}
+                  <div className="text-[10px] font-medium truncate">{preset.name}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Adaptive Tool Drawer Triggers */}
+          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+            <button
+              onClick={() => setDrawerTool(drawerTool === 'adjust' ? 'none' : 'adjust')}
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                drawerTool === 'adjust' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" /> Adjust
+            </button>
+            <button
+              onClick={() => setDrawerTool(drawerTool === 'layers' ? 'none' : 'layers')}
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                drawerTool === 'layers' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" /> Layers
+            </button>
+            <button
+              onClick={() => setDrawerTool(drawerTool === 'ai' ? 'none' : 'ai')}
+              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 ${
+                drawerTool === 'ai' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" /> AI Studio
+            </button>
+          </div>
+        </div>
+
+        {/* Adaptive Bottom Sheet Drawer */}
+        {drawerTool !== 'none' && (
+          <div className="fixed inset-x-0 bottom-0 z-40 h-[55vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800">
+              <span className="text-xs font-semibold capitalize">{drawerTool} Tools</span>
+              <button
+                onClick={() => setDrawerTool('none')}
+                className="px-3 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs font-medium"
+              >
+                Done
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden">
+              {drawerTool === 'adjust' && <AdjustmentsPanel />}
+              {drawerTool === 'layers' && <LayersPanel />}
+              {drawerTool === 'ai' && <AiAssistantPanel />}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ANDROID HOME SCREEN (6 Primary Sections)
+  return (
+    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 pb-20">
+      {/* Sticky Mobile Top App Bar (54px) */}
+      <header className="h-14 px-4 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md sticky top-0 z-30">
+        <button
+          onClick={() => setAboutModalOpen(true)}
+          className="flex items-center gap-2.5 min-h-[44px]"
+        >
+          <img src={BRAND_EMBLEM_URL} alt="PHOTO MASTER" className="w-8 h-8 rounded-xl object-cover" />
+          <span className="font-display font-bold text-base tracking-tight">PHOTO MASTER</span>
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setPlatformMode('desktop')}
+            title="Switch to Desktop Studio"
+            className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 text-xs font-medium"
+          >
+            <Monitor className="w-4 h-4" />
+            <span className="hidden sm:inline">Desktop</span>
+          </button>
+          <button
+            onClick={toggleTheme}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-4 h-4" /> Edit Photo
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Container (Expands cleanly on tablet/desktop!) */}
+      <main className="flex-1 w-full max-w-6xl mx-auto p-4 space-y-6">
+        {/* 1. HOME */}
+        {androidTab === 'home' && (
+          <div className="space-y-6">
+            {/* Hero Quick-Start Card */}
+            <div className="rounded-3xl p-5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 grid md:grid-cols-2 gap-4 items-center">
+              <div className="space-y-3">
+                <h1 className="text-2xl font-display font-bold tracking-tight">
+                  One Photo. One Preset. Professional Results.
+                </h1>
+                <p className="text-sm text-zinc-500">
+                  Import a photo, preview {allPresets.length} offline presets, or let PHOTO MASTER recommend the top 5 looks for your shot.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[44px] px-5 rounded-xl bg-amber-500 text-zinc-950 text-sm font-semibold"
+                  >
+                    Start Editing
+                  </button>
+                  {activeDoc && (
+                    <button
+                      onClick={() => setAndroidEditorOpen(true)}
+                      className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-sm font-medium"
+                    >
+                      Resume Active Photo
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setWorkflowModalType('portrait')}
+                  className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 text-left hover:border-amber-500 border border-transparent"
+                >
+                  <div className="text-xs font-semibold">Portrait Workflow</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">Skin-safe presets & enhance</div>
+                </button>
+                <button
+                  onClick={() => setWorkflowModalType('landscape')}
+                  className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 text-left hover:border-amber-500 border border-transparent"
+                >
+                  <div className="text-xs font-semibold">Landscape Workflow</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">Sky & horizon recovery</div>
+                </button>
+                <button
+                  onClick={() => {
+                    setAndroidEditorOpen(true);
+                    runAutoEnhance('balanced');
+                  }}
+                  className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 text-left hover:border-amber-500 border border-transparent"
+                >
+                  <div className="text-xs font-semibold flex items-center gap-1">
+                    <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Quick Enhance
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">One-tap smart balance</div>
+                </button>
+                <button
+                  onClick={() => {
+                    setAndroidEditorOpen(true);
+                    recommendPresetsForPhoto(false);
+                  }}
+                  className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-zinc-800/70 text-left hover:border-amber-500 border border-transparent"
+                >
+                  <div className="text-xs font-semibold flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Recommend 5
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">Best presets for your photo</div>
+                </button>
+              </div>
+            </div>
+
+            {/* Recent Photos */}
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-base font-display font-semibold">Sample & Recent Photos</h2>
+                <button onClick={() => setAndroidTab('gallery')} className="text-xs text-amber-500 font-medium">
+                  View Gallery
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                {SAMPLE_PHOTOS.map((photo) => (
+                  <button
+                    key={photo.id}
+                    onClick={() => openEditorForSample(photo.url, photo.name)}
+                    className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-left hover:border-amber-500 transition-colors"
+                  >
+                    <img src={photo.url} alt={photo.name} className="w-full h-32 object-cover" />
+                    <div className="p-2.5">
+                      <div className="text-xs font-medium truncate">{photo.name}</div>
+                      <div className="text-[11px] text-zinc-500">{photo.category}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Popular Templates */}
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-base font-display font-semibold">Popular Templates</h2>
+                <button onClick={() => setAndroidTab('templates')} className="text-xs text-amber-500 font-medium">
+                  All Templates
+                </button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {DESIGN_TEMPLATES.slice(0, 4).map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    onClick={async () => {
+                      await applyTemplateToDocument(tpl);
+                      setAndroidEditorOpen(true);
+                    }}
+                    className="rounded-2xl p-3 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-left"
+                  >
+                    <div
+                      className="h-20 rounded-xl p-2.5 flex flex-col justify-end text-white mb-2"
+                      style={{ backgroundColor: tpl.backgroundColor }}
+                    >
+                      <div className="text-xs font-bold leading-tight">{tpl.headline}</div>
+                    </div>
+                    <div className="text-xs font-semibold truncate">{tpl.name}</div>
+                    <div className="text-[11px] text-zinc-500">{tpl.aspectLabel}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2. PRESETS */}
+        {androidTab === 'presets' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h1 className="text-lg font-display font-semibold">Preset Library ({allPresets.length})</h1>
+              <button
+                onClick={() => {
+                  setAndroidEditorOpen(true);
+                  recommendPresetsForPhoto(false);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Recommend 5
+              </button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {(['All', ...PRESET_CATEGORIES] as PresetCategory[]).map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setMobileCat(cat)}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 ${
+                    mobileCat === cat
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {allPresets
+                .filter((p) => mobileCat === 'All' || p.category === mobileCat)
+                .map((preset) => (
+                  <div
+                    key={preset.id}
+                    onClick={() => {
+                      applyPreset(preset.id, 100);
+                      setAndroidEditorOpen(true);
+                    }}
+                    className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 cursor-pointer"
+                  >
+                    <div className="relative aspect-[16/10] bg-zinc-200 dark:bg-zinc-800">
+                      {presetThumbnails[preset.id] && (
+                        <img src={presetThumbnails[preset.id]} alt={preset.name} className="w-full h-full object-cover" />
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavoritePreset(preset.id);
+                        }}
+                        className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/50 text-amber-400"
+                      >
+                        <Star className="w-3.5 h-3.5" fill={favoritePresetIds.includes(preset.id) ? 'currentColor' : 'none'} />
+                      </button>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-xs font-semibold truncate">{preset.name}</div>
+                      <div className="text-[11px] text-zinc-500 truncate">{preset.category}</div>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* 3. AI STUDIO */}
+        {androidTab === 'ai-studio' && (
+          <div className="rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 overflow-hidden">
+            <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+              <h1 className="text-base font-display font-semibold">AI Photo Editing Studio</h1>
+              {activeDoc && (
+                <button
+                  onClick={() => setAndroidEditorOpen(true)}
+                  className="text-xs text-amber-500 font-medium"
+                >
+                  Open Photo Preview
+                </button>
+              )}
+            </div>
+            <AiAssistantPanel />
+          </div>
+        )}
+
+        {/* 4. TEMPLATES */}
+        {androidTab === 'templates' && (
+          <div className="space-y-4">
+            <h1 className="text-lg font-display font-semibold">Design Templates</h1>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              {DESIGN_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  onClick={async () => {
+                    await applyTemplateToDocument(tpl);
+                    setAndroidEditorOpen(true);
+                  }}
+                  className="rounded-2xl p-3.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-left space-y-2"
+                >
+                  <div
+                    className="aspect-[4/3] rounded-xl p-3 flex flex-col justify-between text-white"
+                    style={{ backgroundColor: tpl.backgroundColor }}
+                  >
+                    <span
+                      className="self-start px-2 py-0.5 rounded text-[10px] font-bold text-zinc-950"
+                      style={{ backgroundColor: tpl.accentColor }}
+                    >
+                      {tpl.badgeText}
+                    </span>
+                    <div>
+                      <div className="font-display font-bold text-sm leading-tight">{tpl.headline}</div>
+                      <div className="text-[11px] opacity-75">{tpl.subheadline}</div>
+                    </div>
+                  </div>
+                  <div className="text-xs font-semibold">{tpl.name}</div>
+                  <div className="text-[11px] text-zinc-500">
+                    {tpl.category} · {tpl.aspectLabel}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 5. PROJECTS */}
+        {androidTab === 'projects' && (
+          <div className="space-y-4">
+            <h1 className="text-lg font-display font-semibold">Saved & Recent Projects</h1>
+            {savedProjects.length === 0 ? (
+              <div className="p-8 text-center rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-500">
+                No saved projects yet. Open any photo to autosave your progress.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {savedProjects.map((proj) => (
+                  <div
+                    key={proj.id}
+                    className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center gap-3 p-3"
+                  >
+                    <img
+                      src={proj.originalDataUrl}
+                      alt={proj.name}
+                      className="w-16 h-16 rounded-xl object-cover shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold truncate">{proj.name}</div>
+                      <div className="text-[11px] text-zinc-500 font-mono-nums">
+                        {proj.width}×{proj.height} · {proj.layers.length} layers
+                      </div>
+                      <div className="flex items-center gap-2 mt-2">
+                        <button
+                          onClick={() => {
+                            openProjectRecord(proj);
+                            setAndroidEditorOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 text-[11px] font-semibold"
+                        >
+                          Open
+                        </button>
+                        <button
+                          onClick={() => toggleProjectFavorite(proj.id)}
+                          className="p-1 text-amber-500"
+                        >
+                          <Star className="w-3.5 h-3.5" fill={proj.isFavorite ? 'currentColor' : 'none'} />
+                        </button>
+                        <button
+                          onClick={() => deleteSavedProject(proj.id)}
+                          className="p-1 text-zinc-400 hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 6. GALLERY */}
+        {androidTab === 'gallery' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h1 className="text-lg font-display font-semibold">Photo Gallery</h1>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[40px] px-4 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold"
+              >
+                Pick From Device
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {SAMPLE_PHOTOS.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => openEditorForSample(item.url, item.name)}
+                  className="rounded-2xl overflow-hidden bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-left"
+                >
+                  <img src={item.url} alt={item.name} className="w-full h-40 object-cover" />
+                  <div className="p-2.5">
+                    <div className="text-xs font-semibold truncate">{item.name}</div>
+                    <div className="text-[11px] text-zinc-500">{item.width}×{item.height}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Fixed Bottom Navigation Bar (6 Sections, 44px+ touch hitboxes) */}
+      <nav className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-6 items-center">
+        {([
+          ['home', 'Home', <Home className="w-5 h-5" />],
+          ['presets', 'Presets', <Sliders className="w-5 h-5" />],
+          ['ai-studio', 'AI Studio', <Sparkles className="w-5 h-5" />],
+          ['templates', 'Templates', <LayoutTemplate className="w-5 h-5" />],
+          ['projects', 'Projects', <FolderKanban className="w-5 h-5" />],
+          ['gallery', 'Gallery', <ImageIcon className="w-5 h-5" />],
+        ] as Array<[AndroidTabId, string, React.ReactNode]>).map(([id, label, icon]) => {
+          const active = androidTab === id;
+          return (
+            <button
+              key={id}
+              onClick={() => setAndroidTab(id)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                active ? 'text-amber-500 font-semibold' : 'text-zinc-500'
+              }`}
+            >
+              {icon}
+              <span className="text-[10px] tracking-tight">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,.pmaster"
+        onChange={async (e) => {
+          if (e.target.files?.length) {
+            await importImageFiles(e.target.files);
+            setAndroidEditorOpen(true);
+          }
+          e.target.value = '';
+        }}
+        className="hidden"
+      />
+    </div>
+  );
+};

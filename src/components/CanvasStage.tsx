@@ -1,0 +1,637 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useEditor } from '../state/EditorContext';
+import { renderDocumentToCanvas } from '../layers/compositor';
+import { CropRect } from '../types/editor';
+import { Check, RotateCcw, SplitSquareHorizontal } from 'lucide-react';
+
+export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+  const {
+    activeDoc,
+    activePreset,
+    activeTool,
+    brushSize,
+    brushColor,
+    brushOpacity,
+    zoom,
+    setZoom,
+    pan,
+    setPan,
+    comparisonMode,
+    splitPosition,
+    setSplitPosition,
+    selection,
+    setSelection,
+    applyCropRect,
+    addLayer,
+    updateLayerProps,
+    setSampledColor,
+    importImageFiles,
+    showToast,
+  } = useEditor();
+
+  const afterCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paintOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const [isHoldingOriginal, setIsHoldingOriginal] = useState(false);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [draftCrop, setDraftCrop] = useState<CropRect | null>(null);
+  const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
+  const [isDragOverFile, setIsDragOverFile] = useState(false);
+
+  const dragOrigin = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null);
+  const drawPoints = useRef<Array<{ x: number; y: number }>>([]);
+  const [renderSize, setRenderSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+
+  // Render After & Before canvases whenever document, preset, intensity, adjustments, layers, or crop change
+  useEffect(() => {
+    if (!activeDoc || !afterCanvasRef.current) return;
+    let cancelled = false;
+    const maxDim = compact ? 960 : 1280;
+
+    (async () => {
+      await renderDocumentToCanvas(afterCanvasRef.current!, {
+        originalDataUrl: activeDoc.originalDataUrl,
+        width: activeDoc.width,
+        height: activeDoc.height,
+        activePreset,
+        presetIntensity: activeDoc.presetIntensity,
+        manualAdjustments: activeDoc.manualAdjustments,
+        layers: activeDoc.layers,
+        crop: activeDoc.crop,
+        maxPreviewDim: maxDim,
+        applyEdits: true,
+      });
+      if (cancelled || !afterCanvasRef.current) return;
+      setRenderSize({
+        w: afterCanvasRef.current.width,
+        h: afterCanvasRef.current.height,
+      });
+
+      if (beforeCanvasRef.current) {
+        await renderDocumentToCanvas(beforeCanvasRef.current, {
+          originalDataUrl: activeDoc.originalDataUrl,
+          width: activeDoc.width,
+          height: activeDoc.height,
+          activePreset: null,
+          presetIntensity: 0,
+          manualAdjustments: {},
+          layers: activeDoc.layers,
+          crop: activeDoc.crop,
+          maxPreviewDim: maxDim,
+          applyEdits: false,
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeDoc,
+    activeDoc?.originalDataUrl,
+    activeDoc?.activePresetId,
+    activeDoc?.presetIntensity,
+    activeDoc?.manualAdjustments,
+    activeDoc?.layers,
+    activeDoc?.crop,
+    activePreset,
+    compact,
+  ]);
+
+  const getNormalizedCoords = (clientX: number, clientY: number) => {
+    const canvas = afterCanvasRef.current;
+    if (!canvas) return { nx: 0.5, ny: 0.5 };
+    const rect = canvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+    return { nx, ny };
+  };
+
+  const commitPaintStroke = (points: Array<{ x: number; y: number }>, mode: 'brush' | 'pencil' | 'eraser' | 'healing' | 'clone-stamp' | 'retouch' | 'gradient' | 'pen') => {
+    if (!activeDoc || points.length === 0) return;
+    const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+    if (selectedLayer?.locked) {
+      showToast('Selected layer is locked');
+      return;
+    }
+
+    const w = renderSize.w;
+    const h = renderSize.h;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+
+    const finalize = () => {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = Math.max(0.05, brushOpacity / 100);
+
+      if (mode === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+        ctx.lineWidth = brushSize;
+      } else if (mode === 'gradient' && points.length >= 2) {
+        const p0 = points[0];
+        const p1 = points[points.length - 1];
+        const grad = ctx.createLinearGradient(p0.x * w, p0.y * h, p1.x * w, p1.y * h);
+        grad.addColorStop(0, brushColor);
+        grad.addColorStop(1, 'transparent');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (mode === 'healing' || mode === 'retouch') {
+        ctx.strokeStyle = mode === 'retouch' ? 'rgba(255,245,235,0.28)' : 'rgba(210,200,190,0.38)';
+        ctx.lineWidth = brushSize * 1.15;
+        ctx.shadowColor = ctx.strokeStyle;
+        ctx.shadowBlur = 8;
+      } else {
+        ctx.strokeStyle = brushColor;
+        ctx.lineWidth = mode === 'pencil' ? Math.max(1, Math.round(brushSize * 0.25)) : mode === 'pen' ? 3 : brushSize;
+      }
+
+      if (mode !== 'gradient') {
+        ctx.beginPath();
+        ctx.moveTo(points[0].x * w, points[0].y * h);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x * w, points[i].y * h);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const dataUrl = c.toDataURL('image/png');
+      if (selectedLayer && selectedLayer.type === 'paint') {
+        updateLayerProps(selectedLayer.id, { rasterDataUrl: dataUrl }, true);
+      } else {
+        addLayer('paint', {
+          name: mode === 'gradient' ? 'Gradient Fill' : mode === 'pen' ? 'Vector Pen Stroke' : `Brush (${mode})`,
+          rasterDataUrl: dataUrl,
+        });
+      }
+    };
+
+    if (selectedLayer?.type === 'paint' && selectedLayer.rasterDataUrl) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, w, h);
+        finalize();
+      };
+      img.src = selectedLayer.rasterDataUrl;
+    } else {
+      finalize();
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (!activeDoc) return;
+
+    if (activeTool === 'hand') {
+      setIsDraggingCanvas(true);
+      dragOrigin.current = { x: e.clientX, y: e.clientY, startX: pan.x, startY: pan.y };
+      return;
+    }
+
+    if (activeTool === 'zoom') {
+      setZoom(e.shiftKey ? Math.max(0.25, zoom - 0.25) : Math.min(4, zoom + 0.25));
+      return;
+    }
+
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+
+    // Sample color for Clone Stamp (Alt+Click) or general color inspection
+    if (activeTool === 'clone-stamp' && e.altKey && afterCanvasRef.current) {
+      setCloneSource({ x: nx, y: ny });
+      showToast('Clone Stamp source point set');
+      return;
+    }
+
+    if (afterCanvasRef.current) {
+      const ctx = afterCanvasRef.current.getContext('2d');
+      if (ctx) {
+        const px = Math.floor(nx * (afterCanvasRef.current.width - 1));
+        const py = Math.floor(ny * (afterCanvasRef.current.height - 1));
+        const pix = ctx.getImageData(px, py, 1, 1).data;
+        const hex = `#${[pix[0], pix[1], pix[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+        setSampledColor(hex);
+      }
+    }
+
+    if (activeTool === 'move') {
+      const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+      if (selectedLayer && (selectedLayer.type === 'text' || selectedLayer.type === 'shape')) {
+        setIsDraggingCanvas(true);
+        dragOrigin.current = {
+          x: nx,
+          y: ny,
+          startX: selectedLayer.x ?? 0.5,
+          startY: selectedLayer.y ?? 0.5,
+        };
+      }
+      return;
+    }
+
+    if (activeTool === 'text') {
+      addLayer('text', {
+        name: 'Headline Text',
+        textContent: 'PHOTO MASTER',
+        textColor: brushColor,
+        fontSize: Math.round(activeDoc.width * 0.055),
+        x: nx,
+        y: ny,
+      });
+      showToast('Added text layer — edit in Properties');
+      return;
+    }
+
+    if (activeTool === 'shape') {
+      addLayer('shape', {
+        name: 'Graphic Shape',
+        shapeKind: 'rounded',
+        fillColor: brushColor,
+        strokeColor: '#ffffff',
+        strokeWidth: 2,
+        x: Math.max(0, nx - 0.12),
+        y: Math.max(0, ny - 0.08),
+        width: 0.24,
+        height: 0.16,
+      });
+      showToast('Added shape layer');
+      return;
+    }
+
+    if (activeTool === 'paint-bucket') {
+      const c = document.createElement('canvas');
+      c.width = renderSize.w;
+      c.height = renderSize.h;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = brushColor;
+        ctx.globalAlpha = brushOpacity / 100;
+        ctx.fillRect(0, 0, c.width, c.height);
+        addLayer('paint', {
+          name: 'Color Fill Layer',
+          rasterDataUrl: c.toDataURL('image/png'),
+          opacity: 45,
+          blendMode: 'overlay',
+        });
+      }
+      return;
+    }
+
+    if (activeTool === 'magic-wand') {
+      setSelection({
+        x: Math.max(0, nx - 0.12),
+        y: Math.max(0, ny - 0.12),
+        width: 0.24,
+        height: 0.24,
+        shape: 'wand',
+      });
+      showToast('Magic Wand region selected — ready for AI Object Removal or Fill');
+      return;
+    }
+
+    if (activeTool === 'marquee' || activeTool === 'lasso') {
+      setIsDrawing(true);
+      drawPoints.current = [{ x: nx, y: ny }];
+      setSelection({ x: nx, y: ny, width: 0.01, height: 0.01, shape: activeTool === 'lasso' ? 'lasso' : 'rect' });
+      return;
+    }
+
+    if (activeTool === 'crop' || activeTool === 'perspective-crop') {
+      setIsDrawing(true);
+      drawPoints.current = [{ x: nx, y: ny }];
+      setDraftCrop({ x: nx, y: ny, width: 0.05, height: 0.05 });
+      return;
+    }
+
+    if (
+      activeTool === 'brush' ||
+      activeTool === 'pencil' ||
+      activeTool === 'eraser' ||
+      activeTool === 'healing' ||
+      activeTool === 'clone-stamp' ||
+      activeTool === 'retouch' ||
+      activeTool === 'gradient' ||
+      activeTool === 'pen'
+    ) {
+      setIsDrawing(true);
+      drawPoints.current = [{ x: nx, y: ny }];
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (isDraggingSplit && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const pct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
+      setSplitPosition(pct);
+      return;
+    }
+
+    if (isDraggingCanvas && dragOrigin.current) {
+      if (activeTool === 'hand') {
+        setPan({
+          x: dragOrigin.current.startX + (e.clientX - dragOrigin.current.x),
+          y: dragOrigin.current.startY + (e.clientY - dragOrigin.current.y),
+        });
+      } else if (activeTool === 'move' && activeDoc) {
+        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+        const dx = nx - dragOrigin.current.x;
+        const dy = ny - dragOrigin.current.y;
+        updateLayerProps(activeDoc.selectedLayerId, {
+          x: Math.max(0.05, Math.min(0.95, dragOrigin.current.startX + dx)),
+          y: Math.max(0.05, Math.min(0.95, dragOrigin.current.startY + dy)),
+        });
+      }
+      return;
+    }
+
+    if (!isDrawing) return;
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    const start = drawPoints.current[0];
+
+    if (activeTool === 'marquee' || activeTool === 'lasso') {
+      drawPoints.current.push({ x: nx, y: ny });
+      setSelection({
+        x: Math.min(start.x, nx),
+        y: Math.min(start.y, ny),
+        width: Math.max(0.02, Math.abs(nx - start.x)),
+        height: Math.max(0.02, Math.abs(ny - start.y)),
+        shape: activeTool === 'lasso' ? 'lasso' : 'rect',
+        points: activeTool === 'lasso' ? [...drawPoints.current] : undefined,
+      });
+      return;
+    }
+
+    if (activeTool === 'crop' || activeTool === 'perspective-crop') {
+      setDraftCrop({
+        x: Math.min(start.x, nx),
+        y: Math.min(start.y, ny),
+        width: Math.max(0.08, Math.abs(nx - start.x)),
+        height: Math.max(0.08, Math.abs(ny - start.y)),
+      });
+      return;
+    }
+
+    drawPoints.current.push({ x: nx, y: ny });
+    // Live stroke preview on overlay canvas
+    const overlay = paintOverlayRef.current;
+    if (overlay && drawPoints.current.length > 1) {
+      const ctx = overlay.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        ctx.strokeStyle = activeTool === 'eraser' ? '#ef4444' : brushColor;
+        ctx.lineWidth = Math.max(2, brushSize * (overlay.width / Math.max(1, renderSize.w)));
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(drawPoints.current[0].x * overlay.width, drawPoints.current[0].y * overlay.height);
+        for (const p of drawPoints.current) {
+          ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
+        }
+        ctx.stroke();
+      }
+    }
+  };
+
+  const handlePointerUp = () => {
+    setIsDraggingSplit(false);
+    setIsDraggingCanvas(false);
+    if (!isDrawing) return;
+    setIsDrawing(false);
+
+    if (paintOverlayRef.current) {
+      const ctx = paintOverlayRef.current.getContext('2d');
+      ctx?.clearRect(0, 0, paintOverlayRef.current.width, paintOverlayRef.current.height);
+    }
+
+    if (
+      activeTool === 'brush' ||
+      activeTool === 'pencil' ||
+      activeTool === 'eraser' ||
+      activeTool === 'healing' ||
+      activeTool === 'clone-stamp' ||
+      activeTool === 'retouch' ||
+      activeTool === 'gradient' ||
+      activeTool === 'pen'
+    ) {
+      commitPaintStroke(drawPoints.current, activeTool);
+    }
+    drawPoints.current = [];
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey || activeTool === 'zoom') {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.1 : 0.1;
+      setZoom(Math.max(0.25, Math.min(4, Number((zoom + delta).toFixed(2)))));
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOverFile(false);
+    if (e.dataTransfer.files?.length) {
+      await importImageFiles(e.dataTransfer.files);
+    }
+  };
+
+  if (!activeDoc) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 text-sm">
+        Loading workspace photo...
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onWheel={handleWheel}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOverFile(true);
+      }}
+      onDragLeave={() => setIsDragOverFile(false)}
+      onDrop={handleDrop}
+      className="relative flex-1 overflow-hidden flex items-center justify-center select-none bg-zinc-200 dark:bg-[#0d0d10]"
+    >
+      {/* Subtle drag-and-drop import indicator */}
+      {isDragOverFile && (
+        <div className="absolute inset-4 z-30 rounded-xl border-2 border-dashed border-amber-500 bg-amber-500/10 flex items-center justify-center pointer-events-none">
+          <span className="text-sm font-medium text-amber-400">Drop image or .pmaster file to open</span>
+        </div>
+      )}
+
+      {/* Side-by-Side Comparison View */}
+      {comparisonMode === 'side-by-side' ? (
+        <div className="grid grid-cols-2 gap-3 p-4 w-full h-full items-center justify-items-center">
+          <div className="relative flex flex-col items-center justify-center max-h-full">
+            <span className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">Before · Original</span>
+            <canvas
+              ref={beforeCanvasRef}
+              className="max-w-full max-h-[68vh] rounded-md shadow-xl alpha-checkerboard object-contain"
+            />
+          </div>
+          <div className="relative flex flex-col items-center justify-center max-h-full">
+            <span className="mb-1.5 text-xs font-medium text-amber-500">
+              After · {activePreset ? `${activePreset.name} (${activeDoc.presetIntensity}%)` : 'Edited'}
+            </span>
+            <canvas
+              ref={afterCanvasRef}
+              className="max-w-full max-h-[68vh] rounded-md shadow-xl alpha-checkerboard object-contain"
+            />
+          </div>
+        </div>
+      ) : (
+        /* Single Interactive Canvas + Split Slider / Hold Comparison */
+        <div
+          className="relative flex items-center justify-center transition-transform duration-75"
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          }}
+        >
+          <div
+            className="relative shadow-2xl rounded-sm overflow-hidden alpha-checkerboard"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerLeave={handlePointerUp}
+            style={{
+              cursor:
+                activeTool === 'hand'
+                  ? 'grab'
+                  : activeTool === 'zoom'
+                    ? 'zoom-in'
+                    : activeTool === 'move'
+                      ? 'default'
+                      : 'crosshair',
+            }}
+          >
+            {/* Edited (After) Canvas */}
+            <canvas
+              ref={afterCanvasRef}
+              className={`block max-w-[82vw] ${compact ? 'max-h-[46vh]' : 'max-h-[70vh]'} w-auto h-auto`}
+            />
+
+            {/* Original (Before) Canvas — shown during Split or Hold-to-Compare */}
+            <canvas
+              ref={beforeCanvasRef}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+              style={{
+                opacity: isHoldingOriginal || comparisonMode === 'split' ? 1 : 0,
+                clipPath:
+                  comparisonMode === 'split' && !isHoldingOriginal
+                    ? `inset(0 ${100 - splitPosition}% 0 0)`
+                    : 'none',
+              }}
+            />
+
+            {/* Live Brush Stroke Preview Overlay */}
+            <canvas
+              ref={paintOverlayRef}
+              width={renderSize.w}
+              height={renderSize.h}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+            />
+
+            {/* Selection Marquee Overlay */}
+            {selection && (
+              <div
+                className="absolute border border-dashed border-amber-400 bg-amber-400/10 pointer-events-none"
+                style={{
+                  left: `${selection.x * 100}%`,
+                  top: `${selection.y * 100}%`,
+                  width: `${selection.width * 100}%`,
+                  height: `${selection.height * 100}%`,
+                  borderRadius: selection.shape === 'lasso' ? '999px' : '2px',
+                }}
+              />
+            )}
+
+            {/* Draft Crop Overlay */}
+            {draftCrop && (
+              <div
+                className="absolute border-2 border-amber-400 bg-black/25 pointer-events-none"
+                style={{
+                  left: `${draftCrop.x * 100}%`,
+                  top: `${draftCrop.y * 100}%`,
+                  width: `${draftCrop.width * 100}%`,
+                  height: `${draftCrop.height * 100}%`,
+                }}
+              />
+            )}
+
+            {/* Clone Stamp Source Marker */}
+            {cloneSource && activeTool === 'clone-stamp' && (
+              <div
+                className="absolute w-4 h-4 -ml-2 -mt-2 rounded-full border-2 border-amber-400 pointer-events-none"
+                style={{ left: `${cloneSource.x * 100}%`, top: `${cloneSource.y * 100}%` }}
+              />
+            )}
+
+            {/* Split-Screen Draggable Divider */}
+            {comparisonMode === 'split' && !isHoldingOriginal && (
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setIsDraggingSplit(true);
+                }}
+                className="absolute top-0 bottom-0 w-0.5 bg-amber-400 cursor-ew-resize z-20"
+                style={{ left: `${splitPosition}%` }}
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-amber-500 text-zinc-950 flex items-center justify-center shadow-lg">
+                  <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Crop Confirmation Bar */}
+      {(activeTool === 'crop' || activeTool === 'perspective-crop') && (draftCrop || activeDoc.crop) && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
+          <span>Crop Selection</span>
+          {draftCrop && (
+            <button
+              onClick={() => {
+                applyCropRect(draftCrop);
+                setDraftCrop(null);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
+            >
+              <Check className="w-3.5 h-3.5" /> Apply Crop
+            </button>
+          )}
+          {activeDoc.crop && (
+            <button
+              onClick={() => {
+                applyCropRect(null);
+                setDraftCrop(null);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 text-zinc-200 hover:bg-zinc-700 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset Crop
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Press-and-Hold Original Button (Always accessible on canvas corner) */}
+      <button
+        onPointerDown={() => setIsHoldingOriginal(true)}
+        onPointerUp={() => setIsHoldingOriginal(false)}
+        onPointerLeave={() => setIsHoldingOriginal(false)}
+        className="absolute bottom-3 right-3 z-20 px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900/85 hover:bg-zinc-800 text-zinc-100 border border-zinc-700/80 backdrop-blur-sm transition-colors whitespace-nowrap"
+      >
+        {isHoldingOriginal ? 'Viewing Original' : 'Hold for Original'}
+      </button>
+    </div>
+  );
+};

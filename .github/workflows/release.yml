@@ -1,0 +1,108 @@
+name: Release PHOTO MASTER (Android + Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag version (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci && npm run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: |
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npx cap sync android || npx cap add android
+          cd android && chmod +x gradlew && ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/*.apk ../PHOTO-MASTER.apk || cp app/build/outputs/apk/debug/*.apk ../PHOTO-MASTER.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: PHOTO-MASTER.apk
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci && npm run build
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --target x86_64-pc-windows-msvc
+      - shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if ($exe) { Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: PHOTO-MASTER-Setup.exe
+
+  publish:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+      - name: Generate SHA-256 Checksums
+        run: |
+          sha256sum PHOTO-MASTER.apk PHOTO-MASTER-Setup.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name || inputs.version }}
+          name: PHOTO MASTER ${{ github.ref_name || inputs.version }}
+          body: |
+            ## PHOTO MASTER v1.0 — By Mosaddaq
+            One Photo. One Preset. Professional Results.
+
+            ### Included Artifacts
+            - `PHOTO-MASTER.apk` (Android Smartphone & Tablet Touch App)
+            - `PHOTO-MASTER-Setup.exe` (Windows 10/11 64-bit Desktop Studio)
+            - `SHA256SUMS.txt` (Integrity Checksums)
+          files: |
+            PHOTO-MASTER.apk
+            PHOTO-MASTER-Setup.exe
+            SHA256SUMS.txt

@@ -1,0 +1,240 @@
+import React, { useEffect, useState } from 'react';
+import { Download, FileArchive, X } from 'lucide-react';
+import { useEditor } from '../state/EditorContext';
+import {
+  ExportFormat,
+  SOCIAL_EXPORT_PRESETS,
+  exportDocumentBlob,
+  triggerBlobDownload,
+} from '../export/exporter';
+
+export const ExportModal: React.FC = () => {
+  const { activeDoc, activePreset, exportModalOpen, setExportModalOpen, exportPmasterFile, showToast } = useEditor();
+  const [format, setFormat] = useState<ExportFormat>('jpeg');
+  const [quality, setQuality] = useState<number>(92);
+  const [dimPresetId, setDimPresetId] = useState<string>('original');
+  const [customWidth, setCustomWidth] = useState<number>(0);
+  const [customHeight, setCustomHeight] = useState<number>(0);
+  const [dpi, setDpi] = useState<number>(300);
+  const [transparentBg, setTransparentBg] = useState<boolean>(false);
+  const [estimatedSizeKb, setEstimatedSizeKb] = useState<number | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!activeDoc) return;
+    if (dimPresetId === 'original') {
+      setCustomWidth(activeDoc.width);
+      setCustomHeight(activeDoc.height);
+    } else {
+      const found = SOCIAL_EXPORT_PRESETS.find((p) => p.id === dimPresetId);
+      if (found) {
+        setCustomWidth(found.width);
+        setCustomHeight(found.height);
+      }
+    }
+  }, [dimPresetId, activeDoc]);
+
+  useEffect(() => {
+    if (!exportModalOpen || !activeDoc) return;
+    const pixels = (customWidth || activeDoc.width) * (customHeight || activeDoc.height);
+    const bytesPerPixel =
+      format === 'bmp' || format === 'tiff'
+        ? 3
+        : format === 'png'
+          ? 1.4
+          : format === 'pdf'
+            ? 0.45
+            : (quality / 100) * 0.48;
+    setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel) / 1024)));
+  }, [exportModalOpen, activeDoc, customWidth, customHeight, format, quality]);
+
+  if (!exportModalOpen || !activeDoc) return null;
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const result = await exportDocumentBlob(activeDoc, activePreset, {
+        format,
+        quality,
+        targetWidth: customWidth,
+        targetHeight: customHeight,
+        transparentBackground: transparentBg,
+      });
+      triggerBlobDownload(result.blob, result.filename);
+      showToast(`Exported ${result.filename} (${result.width}×${result.height})`);
+      setExportModalOpen(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleSavePmaster = () => {
+    const json = exportPmasterFile();
+    if (!json) return;
+    const blob = new Blob([json], { type: 'application/json' });
+    const baseName = activeDoc.name.replace(/\.[^.]+$/, '');
+    triggerBlobDownload(blob, `${baseName}.pmaster`);
+    showToast(`Saved ${baseName}.pmaster`);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+          <div>
+            <h2 className="text-base font-display font-semibold text-zinc-900 dark:text-zinc-100">
+              Export Photograph
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              {activeDoc.name} · {activePreset ? activePreset.name : 'Manual Grade'}
+            </p>
+          </div>
+          <button
+            onClick={() => setExportModalOpen(false)}
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 text-sm">
+          {/* Format Grid */}
+          <div>
+            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+              File Format
+            </label>
+            <div className="grid grid-cols-6 gap-1.5">
+              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf'] as ExportFormat[]).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFormat(f)}
+                  className={`py-2 rounded-lg text-xs font-medium uppercase transition-colors ${
+                    format === f
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+                  }`}
+                >
+                  {f === 'jpeg' ? 'JPG' : f.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Social Dimension Preset */}
+          <div>
+            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
+              Dimension Preset
+            </label>
+            <select
+              value={dimPresetId}
+              onChange={(e) => setDimPresetId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 text-xs"
+            >
+              {SOCIAL_EXPORT_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Width / Height / Resolution */}
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Width (px)</label>
+              <input
+                type="number"
+                value={customWidth}
+                onChange={(e) => setCustomWidth(Math.max(16, Number(e.target.value)))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Height (px)</label>
+              <input
+                type="number"
+                value={customHeight}
+                onChange={(e) => setCustomHeight(Math.max(16, Number(e.target.value)))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Print DPI</label>
+              <select
+                value={dpi}
+                onChange={(e) => setDpi(Number(e.target.value))}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+              >
+                <option value={72}>72 DPI</option>
+                <option value={150}>150 DPI</option>
+                <option value={300}>300 DPI</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Quality Slider */}
+          {(format === 'jpeg' || format === 'webp' || format === 'pdf') && (
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-zinc-600 dark:text-zinc-400">Quality</span>
+                <span className="font-mono-nums text-amber-500">{quality}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={quality}
+                onChange={(e) => setQuality(Number(e.target.value))}
+                className="w-full studio-slider"
+              />
+            </div>
+          )}
+
+          {/* Transparency toggle */}
+          {(format === 'png' || format === 'webp') && (
+            <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+              <span>Preserve Transparent Background</span>
+              <input
+                type="checkbox"
+                checked={transparentBg}
+                onChange={(e) => setTransparentBg(e.target.checked)}
+                className="accent-amber-500 w-4 h-4"
+              />
+            </label>
+          )}
+
+          {/* File Size Estimate */}
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/70 text-xs text-zinc-500">
+            <span>Estimated File Size</span>
+            <span className="font-mono-nums text-zinc-900 dark:text-zinc-200">
+              {estimatedSizeKb !== null
+                ? estimatedSizeKb > 1024
+                  ? `${(estimatedSizeKb / 1024).toFixed(2)} MB`
+                  : `${estimatedSizeKb} KB`
+                : '—'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+          <button
+            onClick={handleSavePmaster}
+            className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <FileArchive className="w-3.5 h-3.5" /> Save .pmaster Project
+          </button>
+          <button
+            onClick={handleExport}
+            disabled={isExporting}
+            className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {isExporting ? 'Rendering...' : 'Export Image'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

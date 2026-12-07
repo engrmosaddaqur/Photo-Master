@@ -1,0 +1,21 @@
+[package]
+name = "photo-master"
+version = "1.0.0"
+description = "Preset-first AI photo editor and professional graphic design studio by Mosaddaq"
+authors = ["Mosaddaq"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2.0.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0.0", features = [] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

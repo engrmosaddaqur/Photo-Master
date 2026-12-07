@@ -1,0 +1,6 @@
+{
+  "name": "PHOTO MASTER",
+  "description": "Preset-first AI photo editor & professional graphic design studio by Mosaddaq — One Photo. One Preset. Professional Results.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

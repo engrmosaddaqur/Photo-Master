@@ -1,0 +1,277 @@
+export type ThemeMode = 'dark' | 'light';
+
+export type WorkspacePlatformMode = 'auto' | 'desktop' | 'android';
+
+export type AndroidTabId = 'home' | 'presets' | 'ai-studio' | 'templates' | 'projects' | 'gallery';
+
+export type RightPanelTab =
+  | 'presets'
+  | 'ai-assistant'
+  | 'adjustments'
+  | 'layers'
+  | 'properties'
+  | 'history'
+  | 'color'
+  | 'navigator';
+
+export type ComparisonMode = 'none' | 'split' | 'side-by-side' | 'hold' | 'fullscreen';
+
+export type AutoEnhanceMode = 'natural' | 'balanced' | 'vibrant';
+
+export type ToolId =
+  | 'move'
+  | 'marquee'
+  | 'lasso'
+  | 'magic-wand'
+  | 'crop'
+  | 'perspective-crop'
+  | 'brush'
+  | 'pencil'
+  | 'eraser'
+  | 'clone-stamp'
+  | 'healing'
+  | 'retouch'
+  | 'gradient'
+  | 'paint-bucket'
+  | 'pen'
+  | 'shape'
+  | 'text'
+  | 'hand'
+  | 'zoom';
+
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light';
+
+export type PresetCategory =
+  | 'All'
+  | 'Portrait'
+  | 'Cinematic'
+  | 'Landscape'
+  | 'Vintage & Film'
+  | 'Black & White'
+  | 'Wedding'
+  | 'Product'
+  | 'Food'
+  | 'Creative Effects'
+  | 'Street Photography'
+  | 'Architecture'
+  | 'Night Photography'
+  | 'Social Media'
+  | 'Fashion'
+  | 'Warm & Cool'
+  | 'Professional Retouching'
+  | 'My Presets';
+
+export interface SplitToningParams {
+  shadowHue: number; // 0-360
+  shadowSaturation: number; // 0-100
+  highlightHue: number; // 0-360
+  highlightSaturation: number; // 0-100
+  balance: number; // -50 to 50
+}
+
+export interface CreativeEffectParams {
+  blur: number; // 0-20
+  blurType: 'gaussian' | 'motion' | 'radial' | 'lens';
+  glow: number; // 0-60
+  halftone: number; // 0-100
+  duotone: boolean;
+  duotoneShadow: string;
+  duotoneHighlight: string;
+  posterize: number; // 0 (off) or 2-16
+  sketch: number; // 0-100
+  watercolor: number; // 0-100
+  highPass: number; // 0-100
+}
+
+export interface PresetParameters {
+  exposure: number; // -50 to 50
+  brightness: number; // -50 to 50
+  contrast: number; // -50 to 50
+  highlights: number; // -60 to 60
+  shadows: number; // -60 to 60
+  whites: number; // -40 to 40
+  blacks: number; // -40 to 40
+  temperature: number; // -50 to 50
+  tint: number; // -40 to 40
+  vibrance: number; // -50 to 60
+  saturation: number; // -100 to 60
+  hue: number; // -180 to 180
+  clarity: number; // -30 to 50
+  sharpen: number; // 0 to 60
+  denoise: number; // 0 to 60
+  grain: number; // 0 to 40
+  vignette: number; // 0 to 60
+  fade: number; // 0 to 45
+  curveShadows: number; // -30 to 30
+  curveMidtones: number; // -30 to 30
+  curveHighlights: number; // -30 to 30
+  splitToning: SplitToningParams;
+  creative: CreativeEffectParams;
+}
+
+export interface PresetDefinition {
+  id: string;
+  name: string;
+  category: Exclude<PresetCategory, 'All'>;
+  description: string;
+  parameters: Partial<PresetParameters>;
+  tags: string[];
+  isCustom?: boolean;
+  collection?: string;
+  createdAt?: number;
+}
+
+export interface LayerItem {
+  id: string;
+  name: string;
+  type: 'image' | 'adjustment' | 'paint' | 'text' | 'shape' | 'group';
+  visible: boolean;
+  locked: boolean;
+  opacity: number; // 0 to 100
+  blendMode: BlendMode;
+  parentId?: string;
+  hasMask?: boolean;
+  maskEnabled?: boolean;
+  // Paint / raster overlay stored as dataUrl
+  rasterDataUrl?: string;
+  // Mask stored as grayscale/alpha dataUrl
+  maskDataUrl?: string;
+  // Text properties
+  textContent?: string;
+  textColor?: string;
+  fontSize?: number;
+  fontFamily?: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  // Shape properties
+  shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line';
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  // Adjustment layer overrides
+  adjustmentParams?: Partial<PresetParameters>;
+}
+
+export interface CropRect {
+  x: number; // normalized 0..1
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape: 'rect' | 'lasso' | 'wand';
+  points?: Array<{ x: number; y: number }>;
+}
+
+export interface HistoryEntry {
+  id: string;
+  label: string;
+  timestamp: number;
+  presetId: string | null;
+  presetIntensity: number;
+  manualAdjustments: Partial<PresetParameters>;
+  layers: LayerItem[];
+  crop: CropRect | null;
+}
+
+export interface PhotoDocument {
+  id: string;
+  name: string;
+  originalDataUrl: string;
+  width: number;
+  height: number;
+  activePresetId: string | null;
+  presetIntensity: number; // 0-100
+  manualAdjustments: Partial<PresetParameters>;
+  layers: LayerItem[];
+  selectedLayerId: string;
+  crop: CropRect | null;
+  history: HistoryEntry[];
+  historyIndex: number;
+  createdAt: number;
+  updatedAt: number;
+  isFavorite?: boolean;
+  isDraft?: boolean;
+}
+
+export interface PresetRecommendation {
+  presetId: string;
+  reason: string;
+  suggestedIntensity: number;
+  score: number;
+}
+
+export interface ImageMetrics {
+  avgLuminance: number;
+  contrastSpread: number;
+  highlightClipRatio: number;
+  shadowCrushRatio: number;
+  warmthBalance: number; // positive = warm, negative = cool
+  avgSaturation: number;
+  skinToneRatio: number;
+  greenRatio: number;
+  blueSkyRatio: number;
+  edgeDetail: number;
+}
+
+export interface TemplateDefinition {
+  id: string;
+  name: string;
+  category:
+    | 'Social Media'
+    | 'Facebook Covers'
+    | 'YouTube Thumbnails'
+    | 'Posters'
+    | 'Banners'
+    | 'Business Cards'
+    | 'Invitations'
+    | 'Promotional'
+    | 'Collages'
+    | 'Profile Pictures';
+  width: number;
+  height: number;
+  aspectLabel: string;
+  backgroundColor: string;
+  accentColor: string;
+  presetId: string;
+  headline: string;
+  subheadline: string;
+  badgeText: string;
+  layoutStyle: 'editorial-split' | 'bold-poster' | 'minimal-card' | 'youtube-impact' | 'collage-grid' | 'avatar-ring';
+}
+
+export interface ProjectFilePmaster {
+  format: 'PHOTO_MASTER_PROJECT';
+  formatVersion: '1.0';
+  app: 'PHOTO MASTER';
+  developer: 'Mosaddaq';
+  savedAt: string;
+  document: Omit<PhotoDocument, 'history' | 'historyIndex'> & {
+    history?: HistoryEntry[];
+  };
+  customPresets?: PresetDefinition[];
+}
+
+export interface PresetExportPackage {
+  format: 'PHOTO_MASTER_PRESETS';
+  formatVersion: '1.0';
+  exportedAt: string;
+  presets: PresetDefinition[];
+}

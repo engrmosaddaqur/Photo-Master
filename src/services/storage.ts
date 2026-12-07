@@ -1,0 +1,119 @@
+import { PhotoDocument, PresetDefinition } from '../types/editor';
+
+const DB_NAME = 'photo_master_db';
+const DB_VERSION = 1;
+const STORE_PROJECTS = 'projects';
+const STORE_META = 'meta';
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+        db.createObjectStore(STORE_PROJECTS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_META)) {
+        db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveProjectToDb(doc: PhotoDocument): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+      const lightDoc: PhotoDocument = {
+        ...doc,
+        // Keep last 10 history entries to prevent IndexedDB bloat
+        history: doc.history.slice(-10),
+        historyIndex: Math.min(doc.historyIndex, 9),
+      };
+      tx.objectStore(STORE_PROJECTS).put(lightDoc);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Fallback silent in test/non-IDB environments
+  }
+}
+
+export async function loadAllProjectsFromDb(): Promise<PhotoDocument[]> {
+  try {
+    const db = await openDb();
+    return await new Promise<PhotoDocument[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readonly');
+      const req = tx.objectStore(STORE_PROJECTS).getAll();
+      req.onsuccess = () => {
+        const rows = (req.result as PhotoDocument[]) ?? [];
+        rows.sort((a, b) => b.updatedAt - a.updatedAt);
+        resolve(rows);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteProjectFromDb(id: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+      tx.objectStore(STORE_PROJECTS).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveMetaValue<T>(key: string, value: T): Promise<void> {
+  try {
+    localStorage.setItem(`pm_${key}`, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key, value });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLocalMeta<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(`pm_${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveCustomPresetsLocal(presets: PresetDefinition[]): void {
+  try {
+    localStorage.setItem('pm_custom_presets', JSON.stringify(presets));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadCustomPresetsLocal(): PresetDefinition[] {
+  return loadLocalMeta<PresetDefinition[]>('custom_presets', []);
+}

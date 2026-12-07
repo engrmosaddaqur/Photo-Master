@@ -1,0 +1,295 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  CloudSun,
+  Eraser,
+  Layers,
+  Maximize2,
+  Send,
+  Sparkles,
+  Wand2,
+} from 'lucide-react';
+import { useEditor } from '../state/EditorContext';
+
+const QUICK_PROMPTS = [
+  'Make this photo brighter',
+  'Give this image a cinematic look',
+  'Improve the lighting naturally',
+  'Create a professional product photo',
+  'Apply a warm vintage look',
+];
+
+export const AiAssistantPanel: React.FC = () => {
+  const {
+    activeDoc,
+    isProcessingAi,
+    aiStatusMessage,
+    aiError,
+    clearAiError,
+    performBackgroundRemoval,
+    performBackgroundReplacement,
+    performObjectRemoval,
+    performSkyReplacement,
+    performUpscale2x,
+    performAiInstruction,
+    performAiDescribe,
+    askAiAssistant,
+    runAutoEnhance,
+  } = useEditor();
+
+  const [instruction, setInstruction] = useState('');
+  const [describeData, setDescribeData] = useState<{
+    description: string;
+    lightingAssessment: string;
+    dominantMood: string;
+    suggestions: Array<{ title: string; instruction: string }>;
+  } | null>(null);
+  const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const [chatInput, setChatInput] = useState('');
+
+  const handleInstruction = async (promptText: string) => {
+    if (!promptText.trim()) return;
+    await performAiInstruction(promptText);
+  };
+
+  const handleDescribe = async () => {
+    const res = await performAiDescribe();
+    if (res) setDescribeData(res);
+  };
+
+  const handleChatSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = chatInput.trim();
+    if (!q) return;
+    setChatInput('');
+    setChatHistory((prev) => [...prev, { role: 'user', text: q }]);
+    const res = await askAiAssistant(q);
+    setChatHistory((prev) => [
+      ...prev,
+      { role: 'assistant', text: res.applied ? `${res.reply} (Adjustments applied)` : res.reply },
+    ]);
+  };
+
+  return (
+    <div className="flex flex-col h-full overflow-y-auto p-3 space-y-4 text-xs">
+      {/* Processing / Error State */}
+      {isProcessingAi && aiStatusMessage && (
+        <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 font-medium">
+          {aiStatusMessage}
+        </div>
+      )}
+
+      {aiError && (
+        <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{aiError}</span>
+          </div>
+          <button onClick={clearAiError} className="text-[11px] underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Offline Pixel AI Tools */}
+      <div className="space-y-2">
+        <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+          Cutout, Healing & Resolution (Works Offline)
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={performBackgroundRemoval}
+            disabled={!activeDoc || isProcessingAi}
+            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
+          >
+            <Layers className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Remove Background</span>
+          </button>
+          <button
+            onClick={performObjectRemoval}
+            disabled={!activeDoc || isProcessingAi}
+            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
+          >
+            <Eraser className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Remove Object</span>
+          </button>
+          <button
+            onClick={performUpscale2x}
+            disabled={!activeDoc || isProcessingAi}
+            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Upscale 2× Detail</span>
+          </button>
+          <button
+            onClick={() => runAutoEnhance('balanced')}
+            disabled={!activeDoc || isProcessingAi}
+            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
+          >
+            <Wand2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>AI Color Balance</span>
+          </button>
+        </div>
+
+        {/* Background Replacement */}
+        <div className="pt-1">
+          <div className="text-[11px] text-zinc-500 mb-1">Background Replacement</div>
+          <div className="grid grid-cols-4 gap-1">
+            {([
+              ['studio-white', 'White'],
+              ['obsidian-dark', 'Obsidian'],
+              ['sunset-gradient', 'Sunset'],
+              ['ocean-slate', 'Ocean'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => performBackgroundReplacement(key)}
+                disabled={!activeDoc || isProcessingAi}
+                className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px]"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Sky Replacement */}
+        <div className="pt-1">
+          <div className="text-[11px] text-zinc-500 mb-1 flex items-center gap-1">
+            <CloudSun className="w-3 h-3" /> Sky Replacement
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {([
+              ['golden-sunset', 'Golden'],
+              ['azure-day', 'Azure'],
+              ['dramatic-dusk', 'Dusk'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => performSkyReplacement(key)}
+                disabled={!activeDoc || isProcessingAi}
+                className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px]"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Gemini Cloud AI Quick Instructions */}
+      <div className="space-y-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" /> AI Studio Prompts
+          </span>
+          <span className="text-[10px] text-zinc-500">Requires Internet</span>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q}
+              onClick={() => handleInstruction(q)}
+              disabled={!activeDoc || isProcessingAi}
+              className="px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500/20 hover:text-amber-400 text-[11px] transition-colors text-left"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder="Describe any edit look..."
+            className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+          />
+          <button
+            onClick={() => handleInstruction(instruction)}
+            disabled={!activeDoc || isProcessingAi || !instruction.trim()}
+            className="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 font-semibold disabled:opacity-40"
+          >
+            Apply
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={() => runAutoEnhance('natural', true)}
+            disabled={!activeDoc || isProcessingAi}
+            className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px]"
+          >
+            AI Portrait / Restore
+          </button>
+          <button
+            onClick={handleDescribe}
+            disabled={!activeDoc || isProcessingAi}
+            className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px]"
+          >
+            Describe & Suggest
+          </button>
+        </div>
+
+        {describeData && (
+          <div className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 space-y-2">
+            <div className="font-medium text-zinc-900 dark:text-zinc-100">{describeData.dominantMood}</div>
+            <p className="text-[11px] text-zinc-600 dark:text-zinc-300">{describeData.description}</p>
+            <p className="text-[11px] text-zinc-500">{describeData.lightingAssessment}</p>
+            <div className="space-y-1">
+              {describeData.suggestions.map((s) => (
+                <button
+                  key={s.title}
+                  onClick={() => handleInstruction(s.instruction)}
+                  className="w-full text-left px-2 py-1.5 rounded bg-white dark:bg-zinc-900 hover:border-amber-500 border border-transparent text-[11px]"
+                >
+                  <span className="font-medium text-amber-500">{s.title}: </span>
+                  <span className="text-zinc-500">{s.instruction}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* AI Editing Assistant Chat */}
+      <div className="space-y-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+        <div className="font-semibold text-zinc-900 dark:text-zinc-100">AI Editing Assistant</div>
+        {chatHistory.length > 0 && (
+          <div className="space-y-1.5 max-h-40 overflow-y-auto p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/50">
+            {chatHistory.map((m, idx) => (
+              <div
+                key={idx}
+                className={`p-2 rounded-md text-[11px] ${
+                  m.role === 'user'
+                    ? 'bg-amber-500/15 text-zinc-900 dark:text-zinc-100 ml-4'
+                    : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 mr-4'
+                }`}
+              >
+                {m.text}
+              </div>
+            ))}
+          </div>
+        )}
+        <form onSubmit={handleChatSubmit} className="flex gap-1.5">
+          <input
+            type="text"
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Ask how to improve this photo..."
+            className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={isProcessingAi || !chatInput.trim()}
+            className="p-2 rounded-lg bg-amber-500 text-zinc-950 disabled:opacity-40"
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

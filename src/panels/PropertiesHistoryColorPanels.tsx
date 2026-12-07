@@ -1,0 +1,276 @@
+import React from 'react';
+import { History, Pipette } from 'lucide-react';
+import { useEditor } from '../state/EditorContext';
+
+export const PropertiesPanel: React.FC = () => {
+  const { activeDoc, activePreset, updateLayerProps } = useEditor();
+  if (!activeDoc) return null;
+
+  const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+
+  return (
+    <div className="p-3 space-y-4 text-xs overflow-y-auto h-full">
+      <div>
+        <div className="font-semibold text-zinc-900 dark:text-zinc-100 mb-2">Document Properties</div>
+        <div className="space-y-1 text-zinc-500">
+          <div className="flex justify-between">
+            <span>File</span>
+            <span className="text-zinc-800 dark:text-zinc-200 truncate max-w-[140px]">{activeDoc.name}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Dimensions</span>
+            <span className="font-mono-nums text-zinc-800 dark:text-zinc-200">
+              {activeDoc.width} × {activeDoc.height}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Active Preset</span>
+            <span className="text-amber-500">{activePreset?.name ?? 'None'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Layers</span>
+            <span className="font-mono-nums">{activeDoc.layers.length}</span>
+          </div>
+        </div>
+      </div>
+
+      {selectedLayer && (
+        <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Selected: {selectedLayer.name}
+          </div>
+
+          {selectedLayer.type === 'text' && (
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] text-zinc-500 mb-1">Text Content</label>
+                <input
+                  type="text"
+                  value={selectedLayer.textContent ?? ''}
+                  onChange={(e) => updateLayerProps(selectedLayer.id, { textContent: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Font Size</label>
+                  <input
+                    type="number"
+                    min={12}
+                    max={220}
+                    value={selectedLayer.fontSize ?? 48}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { fontSize: Number(e.target.value) })}
+                    className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Color</label>
+                  <input
+                    type="color"
+                    value={selectedLayer.textColor ?? '#ffffff'}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { textColor: e.target.value })}
+                    className="w-full h-7 rounded bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {selectedLayer.type === 'shape' && (
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] text-zinc-500 mb-1">Shape Geometry</label>
+                <select
+                  value={selectedLayer.shapeKind ?? 'rounded'}
+                  onChange={(e) =>
+                    updateLayerProps(selectedLayer.id, {
+                      shapeKind: e.target.value as 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line',
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                >
+                  <option value="rounded">Rounded Rectangle</option>
+                  <option value="rectangle">Rectangle</option>
+                  <option value="circle">Circle / Ellipse</option>
+                  <option value="line">Line</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Fill Color</label>
+                  <input
+                    type="color"
+                    value={selectedLayer.fillColor?.startsWith('#') ? selectedLayer.fillColor : '#f59e0b'}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { fillColor: e.target.value })}
+                    className="w-full h-7 rounded bg-transparent cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Stroke Width</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={24}
+                    value={selectedLayer.strokeWidth ?? 0}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { strokeWidth: Number(e.target.value) })}
+                    className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const HistoryPanel: React.FC = () => {
+  const { activeDoc, jumpToHistory } = useEditor();
+  if (!activeDoc) return null;
+
+  return (
+    <div className="p-3 space-y-2 text-xs overflow-y-auto h-full">
+      <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5 mb-2">
+        <History className="w-3.5 h-3.5 text-amber-500" /> Editing History
+      </div>
+      <div className="space-y-1">
+        {activeDoc.history.map((entry, idx) => {
+          const isCurrent = idx === activeDoc.historyIndex;
+          const isFuture = idx > activeDoc.historyIndex;
+          return (
+            <button
+              key={entry.id}
+              onClick={() => jumpToHistory(idx)}
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between transition-colors ${
+                isCurrent
+                  ? 'bg-amber-500/15 text-amber-500 font-medium border border-amber-500/40'
+                  : isFuture
+                    ? 'text-zinc-400 opacity-50 hover:opacity-80'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <span className="truncate">{entry.label}</span>
+              <span className="font-mono-nums text-[10px] text-zinc-500">#{idx + 1}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const SWATCHES = [
+  '#ffffff', '#e4e4e7', '#71717a', '#18181b',
+  '#f59e0b', '#fbbf24', '#ef4444', '#ec4899',
+  '#38bdf8', '#2563eb', '#10b981', '#8b5cf6',
+];
+
+export const ColorPanel: React.FC = () => {
+  const { brushColor, setBrushColor, sampledColor } = useEditor();
+
+  return (
+    <div className="p-3 space-y-4 text-xs">
+      <div className="font-semibold text-zinc-900 dark:text-zinc-100">Color & Swatches</div>
+
+      <div className="flex items-center gap-3">
+        <input
+          type="color"
+          value={brushColor}
+          onChange={(e) => setBrushColor(e.target.value)}
+          className="w-12 h-12 rounded-lg cursor-pointer bg-transparent"
+        />
+        <div>
+          <div className="text-[11px] text-zinc-500">Active Brush / Fill</div>
+          <div className="font-mono-nums text-sm font-semibold uppercase">{brushColor}</div>
+        </div>
+      </div>
+
+      <div className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/70 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Pipette className="w-3.5 h-3.5 text-zinc-500" />
+          <span>Sampled Pixel</span>
+        </div>
+        <button
+          onClick={() => setBrushColor(sampledColor)}
+          className="flex items-center gap-1.5 font-mono-nums text-[11px] hover:text-amber-500"
+        >
+          <span className="w-3.5 h-3.5 rounded-sm border border-zinc-500" style={{ backgroundColor: sampledColor }} />
+          {sampledColor}
+        </button>
+      </div>
+
+      <div>
+        <div className="text-[11px] text-zinc-500 mb-2">Studio Swatches</div>
+        <div className="grid grid-cols-6 gap-1.5">
+          {SWATCHES.map((hex) => (
+            <button
+              key={hex}
+              onClick={() => setBrushColor(hex)}
+              className={`h-6 rounded border ${
+                brushColor.toLowerCase() === hex ? 'border-amber-500 scale-105' : 'border-zinc-300 dark:border-zinc-700'
+              }`}
+              style={{ backgroundColor: hex }}
+              title={hex}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const NavigatorPanel: React.FC = () => {
+  const { activeDoc, zoom, setZoom, setPan } = useEditor();
+  if (!activeDoc) return null;
+
+  return (
+    <div className="p-3 space-y-3 text-xs">
+      <div className="font-semibold text-zinc-900 dark:text-zinc-100">Navigator</div>
+      <div className="aspect-video rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center border border-zinc-300 dark:border-zinc-700">
+        <img
+          src={activeDoc.originalDataUrl}
+          alt={activeDoc.name}
+          className="max-w-full max-h-full object-contain"
+        />
+      </div>
+      <div className="space-y-1">
+        <div className="flex justify-between text-[11px]">
+          <span className="text-zinc-500">Canvas Zoom</span>
+          <span className="font-mono-nums text-amber-500">{Math.round(zoom * 100)}%</span>
+        </div>
+        <input
+          type="range"
+          min={25}
+          max={400}
+          value={Math.round(zoom * 100)}
+          onChange={(e) => setZoom(Number(e.target.value) / 100)}
+          className="w-full studio-slider"
+        />
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <button
+          onClick={() => {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+          }}
+          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+        >
+          Fit 100%
+        </button>
+        <button
+          onClick={() => setZoom(1.5)}
+          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+        >
+          150%
+        </button>
+        <button
+          onClick={() => setZoom(2)}
+          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+        >
+          200%
+        </button>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,477 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BookmarkPlus,
+  Copy,
+  Download,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Star,
+  Trash2,
+  Upload,
+  Wand2,
+} from 'lucide-react';
+import { useEditor } from '../state/EditorContext';
+import { PRESET_CATEGORIES } from '../presets/library';
+import { serializePresetPackage, triggerBlobDownload } from '../export/exporter';
+import { PresetCategory, PresetDefinition } from '../types/editor';
+
+export const PresetsPanel: React.FC = () => {
+  const {
+    allPresets,
+    customPresets,
+    favoritePresetIds,
+    recentPresetIds,
+    presetThumbnails,
+    selectedPresetCategory,
+    setSelectedPresetCategory,
+    presetSearch,
+    setPresetSearch,
+    activeDoc,
+    activePreset,
+    applyPreset,
+    setPresetIntensity,
+    resetAllEdits,
+    toggleFavoritePreset,
+    saveCustomPreset,
+    duplicatePreset,
+    renameCustomPreset,
+    deleteCustomPreset,
+    importPresetsJson,
+    restoreBuiltinPresets,
+    recommendations,
+    recommendationSummary,
+    isRecommending,
+    recommendPresetsForPhoto,
+    runAutoEnhance,
+    isProcessingAi,
+    showToast,
+  } = useEditor();
+
+  const [filterMode, setFilterMode] = useState<'library' | 'favorites' | 'recent' | 'mine'>('library');
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customDesc, setCustomDesc] = useState('');
+  const [customCat, setCustomCat] = useState<PresetDefinition['category']>('My Presets');
+  const [customCollection, setCustomCollection] = useState('Personal');
+  const [useCloudRecommend, setUseCloudRecommend] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const filteredPresets = useMemo(() => {
+    let list = allPresets;
+    if (filterMode === 'favorites') {
+      list = allPresets.filter((p) => favoritePresetIds.includes(p.id));
+    } else if (filterMode === 'recent') {
+      list = recentPresetIds
+        .map((id) => allPresets.find((p) => p.id === id))
+        .filter((p): p is PresetDefinition => Boolean(p));
+    } else if (filterMode === 'mine') {
+      list = customPresets;
+    } else if (selectedPresetCategory !== 'All') {
+      list = allPresets.filter((p) => p.category === selectedPresetCategory);
+    }
+
+    const q = presetSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q) ||
+          p.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    return list;
+  }, [
+    allPresets,
+    customPresets,
+    favoritePresetIds,
+    filterMode,
+    presetSearch,
+    recentPresetIds,
+    selectedPresetCategory,
+  ]);
+
+  const handleSavePreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveCustomPreset(customName, customCat, customDesc, customCollection);
+    setCustomName('');
+    setCustomDesc('');
+    setShowSaveForm(false);
+    setFilterMode('mine');
+  };
+
+  const handleExportPresets = () => {
+    const list = customPresets.length > 0 ? customPresets : allPresets.slice(0, 10);
+    const json = serializePresetPackage(list);
+    triggerBlobDownload(new Blob([json], { type: 'application/json' }), 'photo-master-presets.pmpreset');
+    showToast(`Exported ${list.length} presets`);
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      importPresetsJson(text);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid preset file');
+    }
+    e.target.value = '';
+  };
+
+  return (
+    <div className="flex flex-col h-full overflow-hidden text-xs">
+      {/* Signature Feature: Recommend a Preset for My Photo */}
+      <div className="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2.5 bg-zinc-50 dark:bg-zinc-900/50">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            onClick={() => recommendPresetsForPhoto(useCloudRecommend)}
+            disabled={isRecommending || !activeDoc}
+            className="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {isRecommending ? 'Analyzing...' : 'Recommend a Preset for My Photo'}
+          </button>
+        </div>
+
+        <label className="flex items-center justify-between text-[11px] text-zinc-500 cursor-pointer">
+          <span>Offline instant analysis (toggle for Gemini Vision)</span>
+          <input
+            type="checkbox"
+            checked={useCloudRecommend}
+            onChange={(e) => setUseCloudRecommend(e.target.checked)}
+            className="accent-amber-500"
+          />
+        </label>
+
+        {recommendations.length > 0 && recommendationSummary && (
+          <div className="space-y-1.5 pt-1">
+            <div className="text-[11px] text-zinc-500">
+              <span className="font-semibold text-amber-500">{recommendationSummary.subject}</span>
+              {' · '}
+              <span>{recommendationSummary.summary}</span>
+            </div>
+            <div className="space-y-1">
+              {recommendations.map((rec) => {
+                const p = allPresets.find((item) => item.id === rec.presetId);
+                if (!p) return null;
+                const isActive = activeDoc?.activePresetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => applyPreset(p.id, rec.suggestedIntensity)}
+                    className={`w-full text-left p-2 rounded-lg border transition-colors flex items-center gap-2.5 ${
+                      isActive
+                        ? 'border-amber-500 bg-amber-500/10'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    {presetThumbnails[p.id] && (
+                      <img
+                        src={presetThumbnails[p.id]}
+                        alt={p.name}
+                        className="w-10 h-10 rounded object-cover shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                        {p.name} <span className="text-zinc-500 font-normal">· {rec.suggestedIntensity}%</span>
+                      </div>
+                      <div className="text-[11px] text-zinc-500 line-clamp-1">{rec.reason}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* One-Tap Smart Auto Enhance Modes */}
+        <div className="pt-1">
+          <div className="flex items-center justify-between text-[11px] text-zinc-500 mb-1.5">
+            <span className="font-medium flex items-center gap-1">
+              <Wand2 className="w-3 h-3 text-amber-500" /> One-Tap Auto Enhance
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(['natural', 'balanced', 'vibrant'] as const).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => runAutoEnhance(mode)}
+                disabled={isProcessingAi || !activeDoc}
+                className="py-1.5 rounded-md bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 font-medium capitalize transition-colors"
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Active Preset Intensity & Actions */}
+      {activeDoc && (
+        <div className="px-3 py-2.5 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+              {activePreset ? activePreset.name : 'No Preset Active'}
+            </span>
+            <span className="font-mono-nums text-amber-500 font-semibold">
+              {activeDoc.presetIntensity}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={activeDoc.presetIntensity}
+            onChange={(e) => setPresetIntensity(Number(e.target.value))}
+            disabled={!activePreset}
+            className="w-full studio-slider disabled:opacity-40"
+          />
+          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+            <button
+              onClick={resetAllEdits}
+              className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" /> Reset
+            </button>
+            <button
+              onClick={() => setShowSaveForm((v) => !v)}
+              className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+            >
+              <BookmarkPlus className="w-3 h-3" /> Save Preset
+            </button>
+            {activePreset && (
+              <button
+                onClick={() => duplicatePreset(activePreset.id)}
+                className="px-2.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" /> Duplicate
+              </button>
+            )}
+          </div>
+
+          {showSaveForm && (
+            <form onSubmit={handleSavePreset} className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 space-y-2">
+              <input
+                type="text"
+                required
+                placeholder="Preset name..."
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Short description..."
+                value={customDesc}
+                onChange={(e) => setCustomDesc(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={customCat}
+                  onChange={(e) => setCustomCat(e.target.value as PresetDefinition['category'])}
+                  className="px-2 py-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs"
+                >
+                  <option value="My Presets">My Presets</option>
+                  {PRESET_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Collection"
+                  value={customCollection}
+                  onChange={(e) => setCustomCollection(e.target.value)}
+                  className="px-2 py-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-1.5 rounded bg-amber-500 text-zinc-950 font-semibold"
+              >
+                Save to My Presets
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Search & Library Filter Tabs */}
+      <div className="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={presetSearch}
+            onChange={(e) => setPresetSearch(e.target.value)}
+            placeholder={`Search ${allPresets.length} offline presets...`}
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-amber-500"
+          />
+        </div>
+
+        <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-zinc-100 dark:bg-zinc-800">
+          {([
+            ['library', 'Library'],
+            ['favorites', 'Saved'],
+            ['recent', 'Recent'],
+            ['mine', 'Custom'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setFilterMode(key)}
+              className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+                filterMode === key
+                  ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {filterMode === 'library' && (
+          <select
+            value={selectedPresetCategory}
+            onChange={(e) => setSelectedPresetCategory(e.target.value as PresetCategory)}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+          >
+            <option value="All">All Categories ({allPresets.length})</option>
+            {PRESET_CATEGORIES.map((c) => {
+              const count = allPresets.filter((p) => p.category === c).length;
+              return (
+                <option key={c} value={c}>
+                  {c} ({count})
+                </option>
+              );
+            })}
+          </select>
+        )}
+      </div>
+
+      {/* Preset Grid */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        {filteredPresets.length === 0 ? (
+          <div className="text-center py-8 text-zinc-500">
+            No presets match your filter.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            {filteredPresets.map((preset) => {
+              const isActive = activeDoc?.activePresetId === preset.id;
+              const isFav = favoritePresetIds.includes(preset.id);
+              const thumb = presetThumbnails[preset.id];
+              return (
+                <div
+                  key={preset.id}
+                  onClick={() => applyPreset(preset.id, 100)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') applyPreset(preset.id, 100);
+                  }}
+                  className={`group rounded-xl overflow-hidden border text-left cursor-pointer transition-colors ${
+                    isActive
+                      ? 'border-amber-500 bg-amber-500/10'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="relative aspect-[16/10] bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={preset.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[10px] text-zinc-500">
+                        Preview
+                      </div>
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFavoritePreset(preset.id);
+                      }}
+                      title="Favorite preset"
+                      className={`absolute top-1.5 right-1.5 p-1 rounded-md backdrop-blur-sm transition-colors ${
+                        isFav
+                          ? 'bg-zinc-950/70 text-amber-400'
+                          : 'bg-zinc-950/45 text-zinc-200 opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      <Star className="w-3 h-3" fill={isFav ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
+                  <div className="p-2">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-[11px] text-zinc-900 dark:text-zinc-100 truncate">
+                        {preset.name}
+                      </span>
+                      {preset.isCustom && (
+                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => {
+                              const next = window.prompt('Rename preset', preset.name);
+                              if (next) renameCustomPreset(preset.id, next);
+                            }}
+                            className="text-[10px] text-zinc-400 hover:text-zinc-200"
+                            title="Rename"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => deleteCustomPreset(preset.id)}
+                            className="text-zinc-400 hover:text-rose-400"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-zinc-500 line-clamp-1 mt-0.5">{preset.description}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Footer Preset Library Management */}
+      <div className="px-3 py-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => importInputRef.current?.click()}
+            className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
+          >
+            <Upload className="w-3 h-3" /> Import
+          </button>
+          <button
+            onClick={handleExportPresets}
+            className="hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1"
+          >
+            <Download className="w-3 h-3" /> Export
+          </button>
+        </div>
+        <button
+          onClick={restoreBuiltinPresets}
+          className="hover:text-amber-500"
+        >
+          Restore Library
+        </button>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".pmpreset,.json"
+          onChange={handleImportFile}
+          className="hidden"
+        />
+      </div>
+    </div>
+  );
+};
