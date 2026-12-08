@@ -727,9 +727,10 @@ export const AdjustmentsPanel: React.FC = () => {
           </div>
           <select
             value={creative.blurType}
-            onChange={(e) =>
-              updateCreative({ blurType: e.target.value as PresetParameters['creative']['blurType'] })
-            }
+            onChange={(e) => {
+              updateCreative({ blurType: e.target.value as PresetParameters['creative']['blurType'] });
+              commitAdjustmentHistory(`Filter: ${e.target.value} blur`);
+            }}
             className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
           >
             <option value="gaussian">Gaussian Blur</option>
@@ -739,10 +740,16 @@ export const AdjustmentsPanel: React.FC = () => {
           </select>
           <input
             type="range"
+            aria-label="Blur Intensity"
             min={0}
             max={20}
             value={creative.blur}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => updateCreative({ blur: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Blur Filter');
+            }}
             className="w-full studio-slider"
           />
         </div>
@@ -754,10 +761,16 @@ export const AdjustmentsPanel: React.FC = () => {
           </div>
           <input
             type="range"
+            aria-label="Bloom Glow"
             min={0}
             max={60}
             value={creative.glow}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => updateCreative({ glow: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Bloom Glow');
+            }}
             className="w-full studio-slider"
           />
         </div>
@@ -769,10 +782,16 @@ export const AdjustmentsPanel: React.FC = () => {
           </div>
           <input
             type="range"
+            aria-label="Halftone Screen"
             min={0}
             max={100}
             value={creative.halftone}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => updateCreative({ halftone: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Halftone Filter');
+            }}
             className="w-full studio-slider"
           />
         </div>
@@ -784,10 +803,16 @@ export const AdjustmentsPanel: React.FC = () => {
           </div>
           <input
             type="range"
+            aria-label="Pencil Sketch"
             min={0}
             max={100}
             value={creative.sketch}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => updateCreative({ sketch: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Pencil Sketch');
+            }}
             className="w-full studio-slider"
           />
         </div>
@@ -801,12 +826,18 @@ export const AdjustmentsPanel: React.FC = () => {
           </div>
           <input
             type="range"
+            aria-label="Posterize Levels"
             min={0}
             max={12}
             value={creative.posterize}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => {
               const v = Number(e.target.value);
               updateCreative({ posterize: v < 2 ? 0 : v });
+            }}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Posterize Filter');
             }}
             className="w-full studio-slider"
           />
@@ -817,7 +848,10 @@ export const AdjustmentsPanel: React.FC = () => {
           <input
             type="checkbox"
             checked={creative.duotone}
-            onChange={(e) => updateCreative({ duotone: e.target.checked })}
+            onChange={(e) => {
+              updateCreative({ duotone: e.target.checked });
+              commitAdjustmentHistory(e.target.checked ? 'Enable Duotone Filter' : 'Disable Duotone Filter');
+            }}
             className="accent-amber-500"
           />
         </label>

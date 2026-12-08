@@ -1,23 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Blend,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
+  Combine,
+  Contrast,
   Copy,
+  CornerDownRight,
   Download,
   Edit3,
   Eye,
   EyeOff,
   Folder,
   FolderPlus,
-  Image as ImageIcon,
+  GripVertical,
   ImagePlus,
+  Layers,
   Lock,
   MoreVertical,
   Paintbrush,
   Plus,
-  Sliders,
+  Search,
   Sparkles,
   Square,
   Trash2,
@@ -25,7 +31,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { BlendMode, LayerItem } from '../types/editor';
+import { BlendMode, LayerEffects, LayerItem } from '../types/editor';
 
 const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
   { value: 'source-over', label: 'Normal' },
@@ -40,10 +46,29 @@ const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
   { value: 'soft-light', label: 'Soft Light' },
 ];
 
+type LayerFilterKind = 'all' | 'image' | 'adjustment' | 'text' | 'shape';
+
+const LAYER_FILTERS: Array<{ id: LayerFilterKind; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'image', label: 'Pixel' },
+  { id: 'adjustment', label: 'Adj' },
+  { id: 'text', label: 'Type' },
+  { id: 'shape', label: 'Shape' },
+];
+
 interface ContextMenuState {
   layerId: string;
   x: number;
   y: number;
+}
+
+function hasActiveLayerEffects(fx?: LayerEffects): boolean {
+  return Boolean(
+    fx?.dropShadow?.enabled ||
+      fx?.stroke?.enabled ||
+      fx?.outerGlow?.enabled ||
+      fx?.colorOverlay?.enabled
+  );
 }
 
 export const LayersPanel: React.FC = () => {
@@ -55,9 +80,14 @@ export const LayersPanel: React.FC = () => {
     deleteLayer,
     renameLayer,
     moveLayerOrder,
+    reorderLayer,
     toggleLayerVisibility,
     toggleLayerLock,
     updateLayerProps,
+    updateLayerEffects,
+    toggleClippingMask,
+    mergeDownLayer,
+    flattenAllLayers,
     groupSelectedLayer,
     toggleLayerMask,
     isPaintingMask,
@@ -67,13 +97,41 @@ export const LayersPanel: React.FC = () => {
     setActiveTool,
     autoBlendLayers,
     flattenAndExportLayer,
-    importImageAsLayer,
+    importImagesAsLayers,
   } = useEditor();
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [isBlending, setIsBlending] = useState(false);
   const [isExportingLayer, setIsExportingLayer] = useState(false);
+  const [layerFilter, setLayerFilter] = useState<LayerFilterKind>('all');
+  const [layerSearch, setLayerSearch] = useState('');
+  const [fxOpen, setFxOpen] = useState(false);
+  const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
+  const [isFileDropOver, setIsFileDropOver] = useState(false);
+  const [inlineRenameId, setInlineRenameId] = useState<string | null>(null);
+  const [inlineRenameText, setInlineRenameText] = useState('');
   const layerImageInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const handleCancel = (e: Event) => {
+      const detail = (e as CustomEvent<{ cancelled?: string[] }>).detail;
+      if (contextMenu) {
+        setContextMenu(null);
+        detail?.cancelled?.push('Layer Menu');
+      }
+      if (fxOpen) {
+        setFxOpen(false);
+        detail?.cancelled?.push('Layer Styles');
+      }
+      if (inlineRenameId) {
+        setInlineRenameId(null);
+        detail?.cancelled?.push('Rename');
+      }
+    };
+    window.addEventListener('photomaster-cancel-command', handleCancel);
+    return () => window.removeEventListener('photomaster-cancel-command', handleCancel);
+  }, [contextMenu, fxOpen, inlineRenameId]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -89,10 +147,27 @@ export const LayersPanel: React.FC = () => {
     };
   }, [contextMenu]);
 
+  const filteredLayers = useMemo(() => {
+    if (!activeDoc) return [];
+    let list = activeDoc.layers;
+    if (layerFilter !== 'all') {
+      list = list.filter((l) => l.type === layerFilter);
+    }
+    const q = layerSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter((l) => l.name.toLowerCase().includes(q));
+    }
+    return list;
+  }, [activeDoc, layerFilter, layerSearch]);
+
   if (!activeDoc) return null;
 
   const selectedLayer =
     activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId) ?? activeDoc.layers[0];
+  const selectedLayerIdx = selectedLayer
+    ? activeDoc.layers.findIndex((l) => l.id === selectedLayer.id)
+    : -1;
+  const canMergeDown = selectedLayerIdx >= 0 && selectedLayerIdx < activeDoc.layers.length - 1;
   const contextLayer: LayerItem | null = contextMenu
     ? activeDoc.layers.find((l) => l.id === contextMenu.layerId) ?? null
     : null;
@@ -102,7 +177,7 @@ export const LayersPanel: React.FC = () => {
     e.stopPropagation();
     selectLayer(layerId);
     const x = Math.min(e.clientX, Math.max(12, window.innerWidth - 235));
-    const y = Math.min(e.clientY, Math.max(12, window.innerHeight - 295));
+    const y = Math.min(e.clientY, Math.max(12, window.innerHeight - 360));
     setContextMenu({ layerId, x, y });
   };
 
@@ -124,18 +199,162 @@ export const LayersPanel: React.FC = () => {
     }
   };
 
+  const commitInlineRename = (layerId: string) => {
+    if (inlineRenameText.trim()) {
+      renameLayer(layerId, inlineRenameText.trim());
+    }
+    setInlineRenameId(null);
+  };
+
+  const currentFx: LayerEffects = selectedLayer?.effects ?? {};
+  const dropShadow = {
+    enabled: false,
+    offsetX: 6,
+    offsetY: 8,
+    blur: 16,
+    color: '#000000',
+    opacity: 65,
+    ...currentFx.dropShadow,
+  };
+  const strokeFx = {
+    enabled: false,
+    width: 4,
+    color: '#ffffff',
+    ...currentFx.stroke,
+  };
+  const outerGlow = {
+    enabled: false,
+    blur: 18,
+    color: '#fbbf24',
+    opacity: 75,
+    ...currentFx.outerGlow,
+  };
+  const colorOverlay = {
+    enabled: false,
+    color: '#f59e0b',
+    opacity: 50,
+    ...currentFx.colorOverlay,
+  };
+
+  const patchFx = (patch: Partial<LayerEffects>, pushHist = false) => {
+    if (!selectedLayer) return;
+    updateLayerEffects(selectedLayer.id, { ...currentFx, ...patch }, pushHist);
+  };
+
+  const renderLayerThumbnail = (layer: LayerItem, realIndex: number) => {
+    const isBaseBackground =
+      layer.type === 'image' && !layer.rasterDataUrl && realIndex === activeDoc.layers.length - 1;
+    const previewSrc = layer.rasterDataUrl ?? (isBaseBackground ? activeDoc.originalDataUrl : undefined);
+
+    return (
+      <div className="relative w-8 h-8 rounded-sm border border-zinc-300 dark:border-zinc-700 alpha-checkerboard overflow-hidden shrink-0 flex items-center justify-center">
+        {previewSrc ? (
+          <img
+            src={previewSrc}
+            alt={layer.name}
+            className="w-full h-full object-cover pointer-events-none"
+          />
+        ) : layer.type === 'text' ? (
+          <span
+            className="font-display font-bold text-sm select-none"
+            style={{ color: layer.textColor ?? '#ffffff' }}
+          >
+            T
+          </span>
+        ) : layer.type === 'shape' ? (
+          <span
+            className="w-4 h-4 rounded-sm border border-white/40"
+            style={{ backgroundColor: layer.fillColor ?? '#f59e0b' }}
+          />
+        ) : layer.type === 'adjustment' ? (
+          <Contrast className="w-4 h-4 text-sky-400" />
+        ) : layer.type === 'group' ? (
+          <Folder className="w-4 h-4 text-amber-500" />
+        ) : (
+          <Paintbrush className="w-3.5 h-3.5 text-zinc-400 opacity-70" />
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="flex flex-col h-full overflow-hidden text-xs relative">
-      {/* Blend Mode, Opacity & Auto-Blend */}
+    <div
+      className="flex flex-col h-full overflow-hidden text-xs relative select-none"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setIsFileDropOver(true);
+        }
+      }}
+      onDragLeave={() => setIsFileDropOver(false)}
+      onDrop={(e) => {
+        if (e.dataTransfer?.files?.length) {
+          e.preventDefault();
+          setIsFileDropOver(false);
+          importImagesAsLayers(e.dataTransfer.files);
+        }
+      }}
+    >
+      {/* File Drop Overlay */}
+      {isFileDropOver && (
+        <div className="absolute inset-1.5 z-40 rounded-md border-2 border-dashed border-sky-400 bg-sky-500/15 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 pointer-events-none">
+          <ImagePlus className="w-6 h-6 text-sky-400" />
+          <span className="font-semibold text-xs text-sky-300">Drop images to stack layers</span>
+        </div>
+      )}
+
+      {/* Photoshop Layer Kind Filter & Quick Search */}
+      <div className="px-2 py-1.5 border-b border-zinc-200 dark:border-[#383838] bg-zinc-50 dark:bg-[#232326] space-y-1.5 shrink-0">
+        <div className="flex items-center gap-1">
+          <div className="relative flex-1">
+            <Search className="w-3 h-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={layerSearch}
+              onChange={(e) => setLayerSearch(e.target.value)}
+              placeholder="Filter layers..."
+              className="w-full pl-6 pr-2 py-1 rounded-sm bg-white dark:bg-[#19191b] border border-zinc-200 dark:border-[#3c3c40] text-[11px] focus:outline-none focus:border-sky-500"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => layerImageInputRef.current?.click()}
+            title="Stack one or more images onto the canvas as compositing layers"
+            className="px-2 py-1 rounded-sm bg-sky-500/15 hover:bg-sky-500 hover:text-white border border-sky-500/40 text-sky-600 dark:text-sky-400 font-semibold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <ImagePlus className="w-3 h-3" /> Stack Images
+          </button>
+        </div>
+
+        <div className="grid grid-cols-5 gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded-sm">
+          {LAYER_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setLayerFilter(f.id)}
+              className={`py-0.5 px-1 rounded-xs text-[10px] font-medium transition-colors whitespace-nowrap ${
+                layerFilter === f.id
+                  ? 'bg-white dark:bg-[#38383d] text-zinc-900 dark:text-zinc-100 font-semibold shadow-2xs'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Blend Mode, Opacity, Fill % & Active Layer Controls */}
       {selectedLayer && (
-        <div className="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2.5">
-          <div className="grid grid-cols-2 gap-2">
+        <div className="p-2.5 border-b border-zinc-200 dark:border-[#383838] bg-white dark:bg-[#26262a] space-y-2 shrink-0">
+          <div className="flex items-center gap-1.5">
             <select
+              aria-label="Layer Blend Mode"
               value={selectedLayer.blendMode}
               onChange={(e) =>
                 updateLayerProps(selectedLayer.id, { blendMode: e.target.value as BlendMode }, true)
               }
-              className="px-2 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+              className="flex-1 px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] border border-zinc-200 dark:border-[#3c3c40] text-[11px] focus:outline-none focus:border-sky-500"
             >
               {BLEND_MODES.map((m) => (
                 <option key={m.value} value={m.value}>
@@ -143,32 +362,73 @@ export const LayersPanel: React.FC = () => {
                 </option>
               ))}
             </select>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-zinc-500">Opacity</span>
-              <span className="font-mono-nums text-amber-500 ml-auto">{selectedLayer.opacity}%</span>
+            <button
+              type="button"
+              onClick={() => toggleClippingMask(selectedLayer.id)}
+              title="Clip this layer to the silhouette of the layer directly beneath it"
+              className={`px-2 py-1 rounded-sm border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                selectedLayer.clippingMask
+                  ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                  : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-700 dark:text-zinc-200 hover:border-sky-500'
+              }`}
+            >
+              <CornerDownRight className="w-3 h-3" />
+              {selectedLayer.clippingMask ? 'Clipped' : 'Clip Mask'}
+            </button>
+          </div>
+
+          {/* Opacity & Fill % */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <div className="flex items-center justify-between text-[10px] mb-1">
+                <span className="text-zinc-500 dark:text-zinc-400">Opacity</span>
+                <span className="font-mono-nums text-zinc-900 dark:text-zinc-200 font-medium">
+                  {selectedLayer.opacity}%
+                </span>
+              </div>
+              <input
+                aria-label="Layer Opacity"
+                type="range"
+                min={0}
+                max={100}
+                value={selectedLayer.opacity}
+                onChange={(e) => updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between text-[10px] mb-1">
+                <span className="text-zinc-500 dark:text-zinc-400">Fill</span>
+                <span className="font-mono-nums text-zinc-900 dark:text-zinc-200 font-medium">
+                  {selectedLayer.fillOpacity ?? 100}%
+                </span>
+              </div>
+              <input
+                aria-label="Layer Fill Opacity"
+                type="range"
+                min={0}
+                max={100}
+                value={selectedLayer.fillOpacity ?? 100}
+                onChange={(e) =>
+                  updateLayerProps(selectedLayer.id, { fillOpacity: Number(e.target.value) })
+                }
+                className="w-full studio-slider"
+              />
             </div>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={selectedLayer.opacity}
-            onChange={(e) => updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) })}
-            className="w-full studio-slider"
-          />
-          <button
-            type="button"
-            onClick={() => handleAutoBlend()}
-            disabled={isBlending}
-            title="Automatically adjust opacity and blend modes based on image content"
-            className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-500 font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-          >
-            <Blend className="w-3.5 h-3.5" />
-            {isBlending ? 'Auto-Blending Stack...' : 'Auto-Blend Stacked Layers'}
-          </button>
 
-          {/* Interactive Brushable Layer Mask Controls */}
-          <div className="flex items-center gap-1.5 pt-0.5">
+          {/* Mask Painting, fx Styles & Auto-Blend Row */}
+          <div className="flex items-center gap-1 pt-0.5">
+            <button
+              type="button"
+              onClick={() => handleAutoBlend()}
+              disabled={isBlending}
+              title="Automatically calibrate blend mode and opacity across stacked layers"
+              className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-amber-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-amber-500/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <Blend className="w-3 h-3 text-amber-500" />
+              {isBlending ? 'Blending...' : 'Auto-Blend Stacked Layers'}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -176,25 +436,44 @@ export const LayersPanel: React.FC = () => {
                 setIsPaintingMask(next);
                 if (next) setActiveTool('brush');
               }}
-              className={`flex-1 py-1 px-2 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+              className={`flex-1 py-1 px-1.5 rounded-sm border text-[10px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                 isPaintingMask
                   ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
-                  : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:border-amber-500'
+                  : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-700 dark:text-zinc-200 hover:border-sky-500'
               }`}
               title="Paint directly on the canvas to reveal or hide parts of this layer mask"
             >
               <Paintbrush className="w-3 h-3" />
-              {isPaintingMask ? 'Done Painting Mask' : 'Paint Mask'}
+              {isPaintingMask ? 'Done' : 'Paint Mask'}
             </button>
-            {isPaintingMask && (
-              <div className="flex rounded-md border border-zinc-200 dark:border-zinc-700 overflow-hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => setFxOpen((o) => !o)}
+              className={`py-1 px-1.5 rounded-sm border text-[10px] font-semibold flex items-center gap-0.5 transition-colors shrink-0 ${
+                fxOpen || hasActiveLayerEffects(selectedLayer.effects)
+                  ? 'bg-amber-500/15 border-amber-500/50 text-amber-500'
+                  : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-600 dark:text-zinc-300'
+              }`}
+              title="Layer Styles (Drop Shadow, Stroke, Outer Glow, Color Overlay)"
+            >
+              {fxOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+              fx
+            </button>
+          </div>
+
+          {isPaintingMask && (
+            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-sm bg-amber-500/10 border border-amber-500/30">
+              <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                Mask Brush Mode:
+              </span>
+              <div className="flex rounded-sm border border-zinc-300 dark:border-[#3c3c40] overflow-hidden shrink-0">
                 <button
                   type="button"
                   onClick={() => setMaskPaintMode('reveal')}
-                  className={`px-2 py-1 text-[10px] font-medium ${
+                  className={`px-2 py-0.5 text-[10px] font-medium ${
                     maskPaintMode === 'reveal'
                       ? 'bg-white text-zinc-950 font-semibold'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                      : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
                   }`}
                 >
                   Reveal
@@ -202,225 +481,630 @@ export const LayersPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setMaskPaintMode('hide')}
-                  className={`px-2 py-1 text-[10px] font-medium ${
+                  className={`px-2 py-0.5 text-[10px] font-medium ${
                     maskPaintMode === 'hide'
                       ? 'bg-zinc-950 text-white font-semibold'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                      : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
                   }`}
                 >
                   Hide
                 </button>
               </div>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
 
-      {/* Layer Add Bar */}
-      <div className="px-2.5 py-2 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-0.5">
-        <button
-          onClick={() => layerImageInputRef.current?.click()}
-          title="Import Image as Stacked Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <ImagePlus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() =>
-            addLayer('adjustment', {
-              name: 'Warm Lift Adj.',
-              adjustmentParams: { exposure: 8, vibrance: 14 },
-            })
-          }
-          title="Add Adjustment Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <Sliders className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() =>
-            addLayer('text', {
-              name: 'Text Overlay',
-              textContent: 'PHOTO MASTER',
-              textColor: '#ffffff',
-              fontSize: 48,
-              x: 0.5,
-              y: 0.8,
-            })
-          }
-          title="Add Text Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <Type className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() =>
-            addLayer('shape', {
-              name: 'Frame Shape',
-              shapeKind: 'rounded',
-              fillColor: 'rgba(245,158,11,0.75)',
-              x: 0.35,
-              y: 0.4,
-              width: 0.3,
-              height: 0.16,
-            })
-          }
-          title="Add Shape Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <Square className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={groupSelectedLayer}
-          title="Group Selected Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <FolderPlus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => selectedLayer && toggleLayerMask(selectedLayer.id)}
-          title="Toggle Soft Vignette Mask"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <CircleDot className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => selectedLayer && duplicateLayer(selectedLayer.id)}
-          title="Duplicate Layer"
-          className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
-        >
-          <Copy className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Layer Stack */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
-        {activeDoc.layers.map((layer, index) => {
-          const isSelected = layer.id === activeDoc.selectedLayerId;
-          const blendLabel =
-            BLEND_MODES.find((b) => b.value === layer.blendMode)?.label ?? layer.blendMode;
-          return (
-            <div
-              key={layer.id}
-              onClick={() => selectLayer(layer.id)}
-              onContextMenu={(e) => openContextMenu(e, layer.id)}
-              title="Right-click or press menu icon for Flatten & Export Layer and Auto-Blend options"
-              className={`flex items-center gap-1.5 p-2 rounded-lg border cursor-pointer transition-colors ${
-                isSelected
-                  ? 'border-amber-500 bg-amber-500/10'
-                  : 'border-transparent hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
-              } ${layer.parentId ? 'ml-4' : ''}`}
-            >
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleLayerVisibility(layer.id);
-                }}
-                className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 shrink-0"
-                title={layer.visible ? 'Hide layer' : 'Show layer'}
-              >
-                {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-45" />}
-              </button>
-
-              <div className="w-6 h-6 rounded bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center shrink-0 text-zinc-500">
-                {layer.type === 'text' ? (
-                  <Type className="w-3 h-3" />
-                ) : layer.type === 'shape' ? (
-                  <Square className="w-3 h-3" />
-                ) : layer.type === 'adjustment' ? (
-                  <Sliders className="w-3 h-3" />
-                ) : layer.type === 'group' ? (
-                  <Folder className="w-3 h-3 text-amber-500" />
-                ) : (
-                  <ImageIcon className="w-3 h-3" />
+          {/* Expandable Layer Styles (fx) Drawer */}
+          {fxOpen && (
+            <div className="mt-1 p-2 rounded-sm bg-zinc-50 dark:bg-[#19191b] border border-zinc-200 dark:border-[#3c3c40] space-y-2">
+              <div className="flex items-center justify-between text-[10px] uppercase tracking-wider font-semibold text-zinc-500">
+                <span>Layer Styles (fx)</span>
+                {hasActiveLayerEffects(currentFx) && (
+                  <button
+                    type="button"
+                    onClick={() => updateLayerEffects(selectedLayer.id, {}, true)}
+                    className="text-[10px] text-rose-400 hover:underline normal-case font-medium"
+                  >
+                    Clear fx
+                  </button>
                 )}
               </div>
 
-              <div className="min-w-0 flex-1">
-                <div
-                  onDoubleClick={() => {
-                    const next = window.prompt('Rename layer', layer.name);
-                    if (next) renameLayer(layer.id, next);
-                  }}
-                  className="font-medium truncate text-zinc-900 dark:text-zinc-100"
-                >
-                  {layer.name}
-                </div>
-                <div className="text-[10px] text-zinc-500 truncate">
-                  {layer.type} · {blendLabel} · {layer.opacity}%{layer.hasMask ? ' · Masked' : ''}
-                </div>
+              {/* Drop Shadow */}
+              <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-1.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="flex items-center gap-1.5 font-medium text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={dropShadow.enabled}
+                      onChange={(e) =>
+                        patchFx({ dropShadow: { ...dropShadow, enabled: e.target.checked } }, true)
+                      }
+                      className="accent-amber-500"
+                    />
+                    Drop Shadow
+                  </span>
+                  {dropShadow.enabled && (
+                    <input
+                      type="color"
+                      aria-label="Drop Shadow Color"
+                      value={dropShadow.color}
+                      onChange={(e) =>
+                        patchFx({ dropShadow: { ...dropShadow, color: e.target.value } })
+                      }
+                      className="w-5 h-4 rounded border border-zinc-600 bg-transparent cursor-pointer"
+                    />
+                  )}
+                </label>
+                {dropShadow.enabled && (
+                  <div className="grid grid-cols-3 gap-1.5 pl-4 text-[10px] text-zinc-500">
+                    <label className="space-y-0.5">
+                      <span>Blur {dropShadow.blur}px</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={48}
+                        value={dropShadow.blur}
+                        onChange={(e) =>
+                          patchFx({ dropShadow: { ...dropShadow, blur: Number(e.target.value) } })
+                        }
+                        className="w-full studio-slider"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span>Dist Y {dropShadow.offsetY}</span>
+                      <input
+                        type="range"
+                        min={-30}
+                        max={30}
+                        value={dropShadow.offsetY}
+                        onChange={(e) =>
+                          patchFx({
+                            dropShadow: { ...dropShadow, offsetY: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full studio-slider"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span>Alpha {dropShadow.opacity}%</span>
+                      <input
+                        type="range"
+                        min={5}
+                        max={100}
+                        value={dropShadow.opacity}
+                        onChange={(e) =>
+                          patchFx({
+                            dropShadow: { ...dropShadow, opacity: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full studio-slider"
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                <button
-                  onClick={() => moveLayerOrder(layer.id, 'up')}
-                  disabled={index === 0}
-                  className="p-1 text-zinc-400 hover:text-zinc-200 disabled:opacity-25"
-                  title="Move Up"
-                >
-                  <ArrowUp className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={() => moveLayerOrder(layer.id, 'down')}
-                  disabled={index === activeDoc.layers.length - 1}
-                  className="p-1 text-zinc-400 hover:text-zinc-200 disabled:opacity-25"
-                  title="Move Down"
-                >
-                  <ArrowDown className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={() => toggleLayerLock(layer.id)}
-                  className="p-1 text-zinc-400 hover:text-zinc-200"
-                  title={layer.locked ? 'Unlock' : 'Lock'}
-                >
-                  {layer.locked ? <Lock className="w-3 h-3 text-amber-500" /> : <Unlock className="w-3 h-3" />}
-                </button>
-                <button
-                  onClick={(e) => openContextMenu(e, layer.id)}
-                  className="p-1 text-zinc-400 hover:text-amber-500"
-                  title="Layer Options (Flatten & Export, Auto-Blend)"
-                >
-                  <MoreVertical className="w-3 h-3" />
-                </button>
-                <button
-                  onClick={() => deleteLayer(layer.id)}
-                  disabled={activeDoc.layers.length <= 1}
-                  className="p-1 text-zinc-400 hover:text-rose-400 disabled:opacity-25"
-                  title="Delete Layer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
+              {/* Stroke */}
+              <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-1.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="flex items-center gap-1.5 font-medium text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={strokeFx.enabled}
+                      onChange={(e) =>
+                        patchFx({ stroke: { ...strokeFx, enabled: e.target.checked } }, true)
+                      }
+                      className="accent-amber-500"
+                    />
+                    Stroke Outline
+                  </span>
+                  {strokeFx.enabled && (
+                    <input
+                      type="color"
+                      aria-label="Stroke Color"
+                      value={strokeFx.color}
+                      onChange={(e) => patchFx({ stroke: { ...strokeFx, color: e.target.value } })}
+                      className="w-5 h-4 rounded border border-zinc-600 bg-transparent cursor-pointer"
+                    />
+                  )}
+                </label>
+                {strokeFx.enabled && (
+                  <label className="block pl-4 space-y-0.5 text-[10px] text-zinc-500">
+                    <span>Width {strokeFx.width}px</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={24}
+                      value={strokeFx.width}
+                      onChange={(e) =>
+                        patchFx({ stroke: { ...strokeFx, width: Number(e.target.value) } })
+                      }
+                      className="w-full studio-slider"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {/* Outer Glow */}
+              <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-1.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="flex items-center gap-1.5 font-medium text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={outerGlow.enabled}
+                      onChange={(e) =>
+                        patchFx({ outerGlow: { ...outerGlow, enabled: e.target.checked } }, true)
+                      }
+                      className="accent-amber-500"
+                    />
+                    Outer Glow
+                  </span>
+                  {outerGlow.enabled && (
+                    <input
+                      type="color"
+                      aria-label="Outer Glow Color"
+                      value={outerGlow.color}
+                      onChange={(e) =>
+                        patchFx({ outerGlow: { ...outerGlow, color: e.target.value } })
+                      }
+                      className="w-5 h-4 rounded border border-zinc-600 bg-transparent cursor-pointer"
+                    />
+                  )}
+                </label>
+                {outerGlow.enabled && (
+                  <div className="grid grid-cols-2 gap-2 pl-4 text-[10px] text-zinc-500">
+                    <label className="space-y-0.5">
+                      <span>Spread {outerGlow.blur}px</span>
+                      <input
+                        type="range"
+                        min={2}
+                        max={48}
+                        value={outerGlow.blur}
+                        onChange={(e) =>
+                          patchFx({ outerGlow: { ...outerGlow, blur: Number(e.target.value) } })
+                        }
+                        className="w-full studio-slider"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span>Opacity {outerGlow.opacity}%</span>
+                      <input
+                        type="range"
+                        min={5}
+                        max={100}
+                        value={outerGlow.opacity}
+                        onChange={(e) =>
+                          patchFx({ outerGlow: { ...outerGlow, opacity: Number(e.target.value) } })
+                        }
+                        className="w-full studio-slider"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Color Overlay */}
+              <div className="space-y-1.5 border-t border-zinc-200/70 dark:border-zinc-800 pt-1.5">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="flex items-center gap-1.5 font-medium text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={colorOverlay.enabled}
+                      onChange={(e) =>
+                        patchFx(
+                          { colorOverlay: { ...colorOverlay, enabled: e.target.checked } },
+                          true
+                        )
+                      }
+                      className="accent-amber-500"
+                    />
+                    Color Overlay
+                  </span>
+                  {colorOverlay.enabled && (
+                    <input
+                      type="color"
+                      aria-label="Color Overlay Tint"
+                      value={colorOverlay.color}
+                      onChange={(e) =>
+                        patchFx({ colorOverlay: { ...colorOverlay, color: e.target.value } })
+                      }
+                      className="w-5 h-4 rounded border border-zinc-600 bg-transparent cursor-pointer"
+                    />
+                  )}
+                </label>
+                {colorOverlay.enabled && (
+                  <label className="block pl-4 space-y-0.5 text-[10px] text-zinc-500">
+                    <span>Tint Opacity {colorOverlay.opacity}%</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      value={colorOverlay.opacity}
+                      onChange={(e) =>
+                        patchFx({
+                          colorOverlay: { ...colorOverlay, opacity: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full studio-slider"
+                    />
+                  </label>
+                )}
               </div>
             </div>
-          );
-        })}
+          )}
+        </div>
+      )}
+
+      {/* Drag-and-Drop Compositing Layer Stack */}
+      <div className="flex-1 overflow-y-auto divide-y divide-zinc-200/70 dark:divide-[#2e2e32]">
+        {filteredLayers.length === 0 ? (
+          <div className="text-center py-8 px-4 text-[11px] text-zinc-500 space-y-2">
+            <div>No {layerFilter === 'all' ? '' : `${layerFilter} `}layers match your filter.</div>
+            <button
+              type="button"
+              onClick={() => layerImageInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-sm bg-sky-500 text-white font-medium text-[11px]"
+            >
+              Stack Images Onto Canvas
+            </button>
+          </div>
+        ) : (
+          filteredLayers.map((layer) => {
+            const realIndex = activeDoc.layers.findIndex((l) => l.id === layer.id);
+            const isSelected = layer.id === activeDoc.selectedLayerId;
+            const blendLabel =
+              BLEND_MODES.find((b) => b.value === layer.blendMode)?.label ?? layer.blendMode;
+            const fxActive = hasActiveLayerEffects(layer.effects);
+            const isDropTarget = dragOverLayerId === layer.id && draggedLayerId !== layer.id;
+
+            return (
+              <div
+                key={layer.id}
+                draggable={layerFilter === 'all' && !layerSearch.trim()}
+                onDragStart={(e) => {
+                  setDraggedLayerId(layer.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', layer.id);
+                }}
+                onDragOver={(e) => {
+                  if (!draggedLayerId || draggedLayerId === layer.id) return;
+                  e.preventDefault();
+                  setDragOverLayerId(layer.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverLayerId === layer.id) setDragOverLayerId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const srcId = draggedLayerId || e.dataTransfer.getData('text/plain');
+                  if (srcId && srcId !== layer.id) {
+                    reorderLayer(srcId, layer.id);
+                  }
+                  setDraggedLayerId(null);
+                  setDragOverLayerId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedLayerId(null);
+                  setDragOverLayerId(null);
+                }}
+                onClick={() => selectLayer(layer.id)}
+                onContextMenu={(e) => openContextMenu(e, layer.id)}
+                title="Drag to reorder stack · Double-click name to rename · Right-click for compositing options"
+                className={`group flex items-center gap-1.5 px-2 py-1.5 cursor-pointer transition-colors relative ${
+                  isSelected
+                    ? 'bg-sky-500/15 dark:bg-[#3a4252] border-l-2 border-l-sky-500'
+                    : 'hover:bg-zinc-100 dark:hover:bg-[#2d2d32] border-l-2 border-l-transparent'
+                } ${isDropTarget ? 'ring-1 ring-inset ring-sky-400 bg-sky-500/10' : ''} ${
+                  draggedLayerId === layer.id ? 'opacity-50' : ''
+                }`}
+              >
+                {/* Photoshop Left Eye Visibility Column */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleLayerVisibility(layer.id);
+                  }}
+                  className={`w-5 h-6 flex items-center justify-center rounded-xs shrink-0 transition-colors ${
+                    layer.visible
+                      ? 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-[#3c3c42]'
+                      : 'text-zinc-400 dark:text-zinc-600 hover:text-zinc-700'
+                  }`}
+                  aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                  title={layer.visible ? 'Hide layer' : 'Show layer'}
+                >
+                  {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                </button>
+
+                {/* Hierarchy & Clipping indent */}
+                {layer.parentId && <span className="w-2 shrink-0" />}
+                {layer.clippingMask && (
+                  <CornerDownRight
+                    className="w-3 h-3 text-amber-500 shrink-0"
+                    aria-label="Clipped layer"
+                  />
+                )}
+
+                {/* Live Layer Thumbnail + Optional Linked Mask Thumbnail */}
+                <div className="flex items-center gap-1 shrink-0">
+                  {renderLayerThumbnail(layer, realIndex)}
+                  {layer.hasMask && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectLayer(layer.id);
+                        toggleLayerMask(layer.id);
+                      }}
+                      title={
+                        layer.maskEnabled === false
+                          ? 'Layer Mask Disabled (Click to enable)'
+                          : 'Layer Mask Active (Click to toggle)'
+                      }
+                      className={`w-6 h-8 rounded-sm border overflow-hidden flex items-center justify-center bg-zinc-900 ${
+                        layer.maskEnabled === false
+                          ? 'border-rose-500 opacity-50'
+                          : 'border-white/70 dark:border-zinc-500'
+                      }`}
+                    >
+                      {layer.maskDataUrl ? (
+                        <img
+                          src={layer.maskDataUrl}
+                          alt="Layer mask"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <CircleDot className="w-3 h-3 text-white" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* Layer Name + Compact Compositing Metadata */}
+                <div className="min-w-0 flex-1 pl-0.5">
+                  <div className="flex items-center gap-1">
+                    {inlineRenameId === layer.id ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={inlineRenameText}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setInlineRenameText(e.target.value)}
+                        onBlur={() => commitInlineRename(layer.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitInlineRename(layer.id);
+                          if (e.key === 'Escape') setInlineRenameId(null);
+                        }}
+                        className="w-full px-1 py-0.5 rounded-xs bg-white dark:bg-[#19191b] border border-sky-500 text-[11px] focus:outline-none"
+                      />
+                    ) : (
+                      <div
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setInlineRenameId(layer.id);
+                          setInlineRenameText(layer.name);
+                        }}
+                        className={`font-medium truncate text-[11px] ${
+                          layer.visible
+                            ? 'text-zinc-900 dark:text-zinc-100'
+                            : 'text-zinc-400 dark:text-zinc-500 italic'
+                        }`}
+                      >
+                        {layer.name}
+                      </div>
+                    )}
+                    {fxActive && (
+                      <span className="px-1 rounded-xs bg-amber-500/20 text-amber-500 font-semibold text-[9px] shrink-0">
+                        fx
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate font-mono-nums">
+                    {blendLabel} · {layer.opacity}%
+                    {(layer.fillOpacity ?? 100) < 100 ? ` · Fill ${layer.fillOpacity}%` : ''}
+                    {layer.clippingMask ? ' · Clipped' : ''}
+                  </div>
+                </div>
+
+                {/* Right Hover / Lock / Reorder Controls */}
+                <div
+                  className="flex items-center gap-0.5 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span
+                    className="p-0.5 text-zinc-400 opacity-0 group-hover:opacity-75 cursor-grab hidden sm:inline-flex"
+                    title="Drag row to reorder stack"
+                  >
+                    <GripVertical className="w-3 h-3" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => moveLayerOrder(layer.id, 'up')}
+                    disabled={realIndex <= 0}
+                    className="p-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-20"
+                    title="Move Layer Up"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveLayerOrder(layer.id, 'down')}
+                    disabled={realIndex === activeDoc.layers.length - 1}
+                    className="p-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-20"
+                    title="Move Layer Down"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLayerLock(layer.id)}
+                    className="p-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                    title={layer.locked ? 'Unlock Layer' : 'Lock Layer'}
+                  >
+                    {layer.locked ? (
+                      <Lock className="w-3 h-3 text-amber-500" />
+                    ) : (
+                      <Unlock className="w-3 h-3 opacity-60" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => openContextMenu(e, layer.id)}
+                    className="p-0.5 text-zinc-400 hover:text-amber-500"
+                    title="Layer Options"
+                  >
+                    <MoreVertical className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
 
-      {/* Quick Footer Actions */}
-      <div className="p-2.5 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-2 gap-1.5">
-        <button
-          onClick={() => addLayer('paint', { name: 'Blank Paint Layer' })}
-          className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-medium flex items-center justify-center gap-1"
-        >
-          <Plus className="w-3.5 h-3.5" /> New Layer
-        </button>
-        <button
-          onClick={() => selectedLayer && handleFlattenExport(selectedLayer.id)}
-          disabled={!selectedLayer || isExportingLayer}
-          title="Flatten and export selected layer or group as a transparent PNG"
-          className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-45"
-        >
-          <Download className="w-3.5 h-3.5" /> {isExportingLayer ? 'Exporting...' : 'Export PNG'}
-        </button>
+      {/* Photoshop-style Bottom Action Dock + Compositing Actions */}
+      <div className="border-t border-zinc-200 dark:border-[#383838] bg-zinc-50 dark:bg-[#232326] shrink-0">
+        {/* Icon Strip resembling Photoshop CC Layer Footer */}
+        <div className="px-2 py-1 border-b border-zinc-200/70 dark:border-[#323236] flex items-center justify-between gap-0.5">
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setFxOpen((o) => !o)}
+              title="Add a Layer Style (fx)"
+              className="px-1.5 py-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-[10px] font-serif italic font-bold text-zinc-600 dark:text-zinc-300"
+            >
+              fx
+            </button>
+            <button
+              type="button"
+              onClick={() => selectedLayer && toggleLayerMask(selectedLayer.id)}
+              title="Add / Toggle Layer Mask"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <CircleDot className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                addLayer('adjustment', {
+                  name: 'Warm Lift Adj.',
+                  adjustmentParams: { exposure: 8, vibrance: 14 },
+                })
+              }
+              title="Create New Fill or Adjustment Layer"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <Contrast className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={groupSelectedLayer}
+              title="Create a New Group"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                addLayer('text', {
+                  name: 'Text Overlay',
+                  textContent: 'PHOTO MASTER',
+                  textColor: '#ffffff',
+                  fontSize: 48,
+                  x: 0.5,
+                  y: 0.8,
+                })
+              }
+              title="Add Text Layer"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <Type className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                addLayer('shape', {
+                  name: 'Frame Shape',
+                  shapeKind: 'rounded',
+                  fillColor: 'rgba(245,158,11,0.75)',
+                  x: 0.35,
+                  y: 0.4,
+                  width: 0.3,
+                  height: 0.16,
+                })
+              }
+              title="Add Vector Shape Layer"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => selectedLayer && duplicateLayer(selectedLayer.id)}
+              title="Duplicate Active Layer"
+              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => selectedLayer && deleteLayer(selectedLayer.id)}
+            disabled={activeDoc.layers.length <= 1}
+            title="Delete Selected Layer"
+            className="p-1 rounded-sm hover:bg-rose-500/15 hover:text-rose-500 text-zinc-500 disabled:opacity-25"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Labeled Compositing Footer */}
+        <div className="p-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => addLayer('paint', { name: 'Blank Paint Layer' })}
+            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-zinc-100 dark:hover:bg-[#38383e] border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
+          >
+            <Plus className="w-3 h-3" /> New Layer
+          </button>
+          <button
+            type="button"
+            onClick={() => selectedLayer && handleFlattenExport(selectedLayer.id)}
+            disabled={!selectedLayer || isExportingLayer}
+            title="Flatten and export selected layer or group as a transparent PNG"
+            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-amber-500 hover:text-zinc-950 border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-45 whitespace-nowrap"
+          >
+            <Download className="w-3 h-3" /> {isExportingLayer ? 'Exporting...' : 'Export PNG'}
+          </button>
+          <button
+            type="button"
+            onClick={() => selectedLayer && mergeDownLayer(selectedLayer.id)}
+            disabled={!canMergeDown}
+            title="Merge selected layer into the layer directly beneath it"
+            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-zinc-100 dark:hover:bg-[#38383e] border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Combine className="w-3 h-3" /> Merge Down
+          </button>
+          <button
+            type="button"
+            onClick={() => flattenAllLayers()}
+            disabled={activeDoc.layers.length <= 1}
+            title="Flatten all visible layers into a single composite image layer"
+            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-zinc-100 dark:hover:bg-[#38383e] border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Layers className="w-3 h-3" /> Flatten Image
+          </button>
+        </div>
       </div>
 
       <input
         ref={layerImageInputRef}
         type="file"
+        multiple
         accept="image/*"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) importImageAsLayer(f);
+          if (e.target.files?.length) importImagesAsLayers(e.target.files);
           e.target.value = '';
         }}
         className="hidden"
@@ -431,9 +1115,9 @@ export const LayersPanel: React.FC = () => {
         <div
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-56 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl py-1.5 text-xs text-zinc-800 dark:text-zinc-100"
+          className="fixed z-50 w-56 rounded-sm bg-white dark:bg-[#232326] border border-zinc-200 dark:border-[#3c3c40] shadow-2xl py-1 text-xs text-zinc-800 dark:text-zinc-100"
         >
-          <div className="px-3 py-1 text-[10px] font-semibold text-zinc-400 truncate border-b border-zinc-100 dark:border-zinc-800 mb-1">
+          <div className="px-3 py-1 text-[10px] font-semibold text-zinc-400 truncate border-b border-zinc-100 dark:border-[#333338] mb-0.5">
             {contextLayer.name}
           </div>
           <button
@@ -443,7 +1127,7 @@ export const LayersPanel: React.FC = () => {
               setContextMenu(null);
               handleFlattenExport(id);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-amber-500 hover:text-zinc-950 flex items-center gap-2 font-medium transition-colors"
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center gap-2 font-medium transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             <span>
@@ -457,9 +1141,45 @@ export const LayersPanel: React.FC = () => {
             onClick={() => {
               const id = contextLayer.id;
               setContextMenu(null);
+              mergeDownLayer(id);
+            }}
+            disabled={activeDoc.layers.findIndex((l) => l.id === contextLayer.id) >= activeDoc.layers.length - 1}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2 disabled:opacity-40"
+          >
+            <Combine className="w-3.5 h-3.5 text-amber-500" />
+            <span>Merge Down</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleClippingMask(contextLayer.id);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
+          >
+            <CornerDownRight className="w-3.5 h-3.5 text-amber-500" />
+            <span>{contextLayer.clippingMask ? 'Release Clipping Mask' : 'Create Clipping Mask'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              selectLayer(contextLayer.id);
+              setFxOpen(true);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <span>Blending & Layer Styles (fx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const id = contextLayer.id;
+              setContextMenu(null);
               handleAutoBlend(id);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <Blend className="w-3.5 h-3.5 text-amber-500" />
             <span>Auto-Blend This Layer</span>
@@ -470,19 +1190,19 @@ export const LayersPanel: React.FC = () => {
               setContextMenu(null);
               handleAutoBlend();
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-500" />
             <span>Auto-Blend All Stacked Layers</span>
           </button>
-          <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+          <div className="my-1 border-t border-zinc-100 dark:border-[#333338]" />
           <button
             type="button"
             onClick={() => {
               duplicateLayer(contextLayer.id);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <Copy className="w-3.5 h-3.5 text-zinc-400" />
             <span>Duplicate Layer</span>
@@ -495,7 +1215,7 @@ export const LayersPanel: React.FC = () => {
                 groupSelectedLayer();
                 setContextMenu(null);
               }}
-              className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+              className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
             >
               <FolderPlus className="w-3.5 h-3.5 text-zinc-400" />
               <span>Group Layer</span>
@@ -507,7 +1227,7 @@ export const LayersPanel: React.FC = () => {
               toggleLayerMask(contextLayer.id);
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <CircleDot className="w-3.5 h-3.5 text-zinc-400" />
             <span>{contextLayer.hasMask ? 'Toggle Mask' : 'Add Spotlight Mask'}</span>
@@ -520,7 +1240,7 @@ export const LayersPanel: React.FC = () => {
               setActiveTool('brush');
               setContextMenu(null);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <Paintbrush className="w-3.5 h-3.5 text-amber-500" />
             <span>Paint Layer Mask (Reveal / Hide)</span>
@@ -528,13 +1248,11 @@ export const LayersPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              const id = contextLayer.id;
-              const currentName = contextLayer.name;
+              setInlineRenameId(contextLayer.id);
+              setInlineRenameText(contextLayer.name);
               setContextMenu(null);
-              const next = window.prompt('Rename layer', currentName);
-              if (next) renameLayer(id, next);
             }}
-            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
             <Edit3 className="w-3.5 h-3.5 text-zinc-400" />
             <span>Rename Layer</span>

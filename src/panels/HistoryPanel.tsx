@@ -8,6 +8,7 @@ import {
   Layers,
   Redo2,
   RotateCcw,
+  Settings,
   Sliders,
   Sparkles,
   Trash2,
@@ -33,6 +34,15 @@ export function summarizeHistoryEntry(entry: HistoryEntry, presetName?: string):
   if (entry.crop) {
     parts.push('Cropped');
   }
+  if (
+    entry.transform &&
+    (entry.transform.rotation90 !== 0 ||
+      entry.transform.flipH ||
+      entry.transform.flipV ||
+      Math.abs(entry.transform.straighten) > 0.1)
+  ) {
+    parts.push('Transformed');
+  }
   return parts.join(' · ') || 'Base original image';
 }
 
@@ -47,15 +57,21 @@ export const HistoryPanel: React.FC = () => {
     jumpToHistory,
     createHistorySnapshot,
     truncateFutureHistory,
+    globalHistory,
+    globalHistoryIndex,
+    jumpToGlobalHistory,
+    truncateGlobalFutureHistory,
   } = useEditor();
 
   const [snapshotName, setSnapshotName] = useState('');
   const [showSnapshotInput, setShowSnapshotInput] = useState(false);
+  const [scope, setScope] = useState<'global' | 'document'>('global');
 
   if (!activeDoc) return null;
 
-  const totalSteps = activeDoc.history.length;
-  const activeIndex = activeDoc.historyIndex;
+  const isGlobalView = scope === 'global';
+  const totalSteps = isGlobalView ? globalHistory.length : activeDoc.history.length;
+  const activeIndex = isGlobalView ? globalHistoryIndex : activeDoc.historyIndex;
   const futureCount = Math.max(0, totalSteps - 1 - activeIndex);
 
   const handleSaveSnapshot = (e: React.FormEvent) => {
@@ -72,16 +88,43 @@ export const HistoryPanel: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
             <HistoryIcon className="w-3.5 h-3.5 text-amber-500" />
-            <span>Session History</span>
+            <span>History Manager</span>
           </div>
           <span className="font-mono-nums text-[11px] text-zinc-500">
-            Step {activeIndex + 1} / {totalSteps}
+            Step {activeIndex + 1} / {Math.max(1, totalSteps)}
           </span>
+        </div>
+
+        {/* Scope Switcher: Global (Images + Settings) vs Current Document */}
+        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800">
+          <button
+            type="button"
+            onClick={() => setScope('global')}
+            className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+              isGlobalView
+                ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+            }`}
+          >
+            Global ({globalHistory.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setScope('document')}
+            className={`py-1 rounded-md text-[11px] font-medium transition-colors ${
+              !isGlobalView
+                ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+            }`}
+          >
+            Photo ({activeDoc.history.length})
+          </button>
         </div>
 
         {/* Navigation Strip: Step Back, Forward, Jump to Original, Save Snapshot */}
         <div className="grid grid-cols-4 gap-1">
           <button
+            type="button"
             onClick={undo}
             disabled={!canUndo}
             title="Step Back (Ctrl+Z)"
@@ -90,6 +133,7 @@ export const HistoryPanel: React.FC = () => {
             <Undo2 className="w-3 h-3" /> Back
           </button>
           <button
+            type="button"
             onClick={redo}
             disabled={!canRedo}
             title="Step Forward (Ctrl+Shift+Z)"
@@ -98,14 +142,16 @@ export const HistoryPanel: React.FC = () => {
             <Redo2 className="w-3 h-3" /> Next
           </button>
           <button
-            onClick={() => jumpToHistory(0)}
+            type="button"
+            onClick={() => (isGlobalView ? jumpToGlobalHistory(0) : jumpToHistory(0))}
             disabled={activeIndex === 0}
-            title="Jump back to original opened state"
+            title="Jump back to initial opened state"
             className="py-1.5 px-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 disabled:opacity-35 flex items-center justify-center gap-1 font-medium"
           >
             <RotateCcw className="w-3 h-3" /> Orig
           </button>
           <button
+            type="button"
             onClick={() => setShowSnapshotInput((v) => !v)}
             title="Bookmark current edit state as a named snapshot"
             className="py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1"
@@ -136,69 +182,134 @@ export const HistoryPanel: React.FC = () => {
 
       {/* Timeline List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
-        {activeDoc.history.map((entry, idx) => {
-          const isCurrent = idx === activeIndex;
-          const isFuture = idx > activeIndex;
-          const preset = entry.presetId ? allPresets.find((p) => p.id === entry.presetId) : undefined;
-          const summary = summarizeHistoryEntry(entry, preset?.name);
-          const timeLabel = new Date(entry.timestamp).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          });
+        {isGlobalView
+          ? globalHistory.map((entry, idx) => {
+              const isCurrent = idx === globalHistoryIndex;
+              const isFuture = idx > globalHistoryIndex;
+              const timeLabel = new Date(entry.timestamp).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
+              const subtitle =
+                entry.kind === 'settings'
+                  ? `Theme: ${entry.settings.theme} · Brush ${entry.settings.brushSize}px · Aspect ${entry.settings.cropAspectRatio}`
+                  : entry.documentSnapshot?.activePresetId
+                    ? `Image & Filter (${entry.documentSnapshot.presetIntensity}%)`
+                    : 'Image & Workspace State';
 
-          return (
-            <button
-              key={entry.id}
-              onClick={() => jumpToHistory(idx)}
-              className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-start gap-2.5 ${
-                isCurrent
-                  ? 'border-amber-500 bg-amber-500/10 shadow-sm'
-                  : isFuture
-                    ? 'border-dashed border-zinc-300 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 opacity-55 hover:opacity-90'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
-              }`}
-            >
-              {/* Timeline Marker */}
-              <div
-                className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center shrink-0 font-mono-nums text-[10px] font-semibold ${
-                  isCurrent
-                    ? 'bg-amber-500 text-zinc-950'
-                    : isFuture
-                      ? 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
-                }`}
-              >
-                {isCurrent ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
-              </div>
-
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-semibold truncate ${
-                      isCurrent ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'
+              return (
+                <button
+                  type="button"
+                  key={entry.id}
+                  onClick={() => jumpToGlobalHistory(idx)}
+                  className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-start gap-2.5 ${
+                    isCurrent
+                      ? 'border-amber-500 bg-amber-500/10 shadow-sm'
+                      : isFuture
+                        ? 'border-dashed border-zinc-300 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 opacity-55 hover:opacity-90'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center shrink-0 font-mono-nums text-[10px] font-semibold ${
+                      isCurrent
+                        ? 'bg-amber-500 text-zinc-950'
+                        : isFuture
+                          ? 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
                     }`}
                   >
-                    {entry.label}
-                  </span>
-                  <span className="text-[10px] font-mono-nums text-zinc-400 flex items-center gap-0.5 shrink-0">
-                    <Clock className="w-2.5 h-2.5" /> {timeLabel}
-                  </span>
-                </div>
+                    {isCurrent ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-semibold truncate ${
+                          isCurrent ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'
+                        }`}
+                      >
+                        {entry.label}
+                      </span>
+                      <span className="text-[10px] font-mono-nums text-zinc-400 flex items-center gap-0.5 shrink-0">
+                        <Clock className="w-2.5 h-2.5" /> {timeLabel}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate flex items-center gap-1.5">
+                      {entry.kind === 'settings' ? (
+                        <Settings className="w-2.5 h-2.5 text-sky-500 shrink-0" />
+                      ) : (
+                        <Sparkles className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                      )}
+                      <span className="truncate">{subtitle}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          : activeDoc.history.map((entry, idx) => {
+              const isCurrent = idx === activeDoc.historyIndex;
+              const isFuture = idx > activeDoc.historyIndex;
+              const preset = entry.presetId ? allPresets.find((p) => p.id === entry.presetId) : undefined;
+              const summary = summarizeHistoryEntry(entry, preset?.name);
+              const timeLabel = new Date(entry.timestamp).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              });
 
-                <div className="text-[11px] text-zinc-500 truncate flex items-center gap-1.5">
-                  {entry.presetId && <Sparkles className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
-                  {!entry.presetId && Object.keys(entry.manualAdjustments).length > 0 && (
-                    <Sliders className="w-2.5 h-2.5 text-sky-500 shrink-0" />
-                  )}
-                  {entry.layers.length > 1 && <Layers className="w-2.5 h-2.5 text-emerald-500 shrink-0" />}
-                  {entry.crop && <Crop className="w-2.5 h-2.5 text-purple-500 shrink-0" />}
-                  <span className="truncate">{summary}</span>
-                </div>
-              </div>
-            </button>
-          );
-        })}
+              return (
+                <button
+                  type="button"
+                  key={entry.id}
+                  onClick={() => jumpToHistory(idx)}
+                  className={`w-full text-left p-2.5 rounded-xl border transition-all flex items-start gap-2.5 ${
+                    isCurrent
+                      ? 'border-amber-500 bg-amber-500/10 shadow-sm'
+                      : isFuture
+                        ? 'border-dashed border-zinc-300 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 opacity-55 hover:opacity-90'
+                        : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center shrink-0 font-mono-nums text-[10px] font-semibold ${
+                      isCurrent
+                        ? 'bg-amber-500 text-zinc-950'
+                        : isFuture
+                          ? 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                    }`}
+                  >
+                    {isCurrent ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-semibold truncate ${
+                          isCurrent ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'
+                        }`}
+                      >
+                        {entry.label}
+                      </span>
+                      <span className="text-[10px] font-mono-nums text-zinc-400 flex items-center gap-0.5 shrink-0">
+                        <Clock className="w-2.5 h-2.5" /> {timeLabel}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] text-zinc-500 truncate flex items-center gap-1.5">
+                      {entry.presetId && <Sparkles className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
+                      {!entry.presetId && Object.keys(entry.manualAdjustments).length > 0 && (
+                        <Sliders className="w-2.5 h-2.5 text-sky-500 shrink-0" />
+                      )}
+                      {entry.layers.length > 1 && <Layers className="w-2.5 h-2.5 text-emerald-500 shrink-0" />}
+                      {entry.crop && <Crop className="w-2.5 h-2.5 text-purple-500 shrink-0" />}
+                      <span className="truncate">{summary}</span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
       </div>
 
       {/* Footer Branch Info */}
@@ -206,11 +317,12 @@ export const HistoryPanel: React.FC = () => {
         <span>
           {futureCount > 0
             ? `${futureCount} redo step${futureCount === 1 ? '' : 's'} ahead`
-            : 'Click any step to restore state'}
+            : 'Tracks image & settings changes'}
         </span>
         {futureCount > 0 && (
           <button
-            onClick={truncateFutureHistory}
+            type="button"
+            onClick={isGlobalView ? truncateGlobalFutureHistory : truncateFutureHistory}
             className="text-rose-500 hover:underline flex items-center gap-1 font-medium"
           >
             <Trash2 className="w-3 h-3" /> Clear Redo

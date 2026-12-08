@@ -23,6 +23,7 @@ export function filterShortcuts(query: string, list: ShortcutDefinition[] = KEYB
 
 const CATEGORIES: ShortcutDefinition['category'][] = [
   'Editing & History',
+  'Transform & Filters',
   'Canvas & Brush',
   'Selection & Crop',
   'Paint, Retouch & Vector',

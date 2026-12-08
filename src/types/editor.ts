@@ -12,32 +12,47 @@ export type RightPanelTab =
   | 'properties'
   | 'history'
   | 'color'
-  | 'navigator';
+  | 'navigator'
+  | 'channels'
+  | 'paths'
+  | 'actions';
 
 export type ComparisonMode = 'none' | 'split' | 'side-by-side' | 'hold' | 'fullscreen';
 
 export type AutoEnhanceMode = 'natural' | 'balanced' | 'vibrant';
 
+export type SelectionCombineMode = 'new' | 'add' | 'subtract' | 'intersect';
+
+export type ScreenDisplayMode = 'standard' | 'fullscreen-menus' | 'fullscreen';
+
+export type WorkspaceArrangement = 'single' | 'split-vertical';
+
 export type ToolId =
   | 'move'
   | 'marquee'
+  | 'elliptical-marquee'
   | 'lasso'
   | 'magic-wand'
   | 'crop'
   | 'perspective-crop'
+  | 'eyedropper'
   | 'brush'
   | 'pencil'
   | 'eraser'
   | 'clone-stamp'
   | 'healing'
   | 'retouch'
+  | 'sharpen'
+  | 'smudge'
+  | 'dodge-burn'
   | 'gradient'
   | 'paint-bucket'
   | 'pen'
   | 'shape'
   | 'text'
   | 'hand'
-  | 'zoom';
+  | 'zoom'
+  | 'ruler';
 
 export type BlendMode =
   | 'source-over'
@@ -199,6 +214,33 @@ export interface PresetDefinition {
   createdAt?: number;
 }
 
+export interface LayerEffects {
+  dropShadow?: {
+    enabled: boolean;
+    offsetX: number;
+    offsetY: number;
+    blur: number;
+    color: string;
+    opacity: number;
+  };
+  stroke?: {
+    enabled: boolean;
+    width: number;
+    color: string;
+  };
+  outerGlow?: {
+    enabled: boolean;
+    blur: number;
+    color: string;
+    opacity: number;
+  };
+  colorOverlay?: {
+    enabled: boolean;
+    color: string;
+    opacity: number;
+  };
+}
+
 export interface LayerItem {
   id: string;
   name: string;
@@ -206,8 +248,11 @@ export interface LayerItem {
   visible: boolean;
   locked: boolean;
   opacity: number; // 0 to 100
+  fillOpacity?: number; // 0 to 100 (Photoshop Fill %)
   blendMode: BlendMode;
   parentId?: string;
+  clippingMask?: boolean;
+  rotation?: number; // Free Transform degrees
   hasMask?: boolean;
   maskEnabled?: boolean;
   // Paint / raster overlay stored as dataUrl
@@ -219,6 +264,10 @@ export interface LayerItem {
   textColor?: string;
   fontSize?: number;
   fontFamily?: string;
+  fontWeight?: 'normal' | 'bold';
+  textAlign?: 'left' | 'center' | 'right';
+  letterSpacing?: number;
+  lineHeight?: number;
   x?: number;
   y?: number;
   width?: number;
@@ -230,6 +279,48 @@ export interface LayerItem {
   strokeWidth?: number;
   // Adjustment layer overrides
   adjustmentParams?: Partial<PresetParameters>;
+  // Photoshop Layer Effects (fx)
+  effects?: LayerEffects;
+}
+
+export interface CanvasGuide {
+  id: string;
+  axis: 'h' | 'v';
+  position: number; // normalized 0..1
+}
+
+export interface VectorPathItem {
+  id: string;
+  name: string;
+  points: Array<{ x: number; y: number }>;
+  closed: boolean;
+  createdAt: number;
+}
+
+export interface SavedSelectionChannel {
+  id: string;
+  name: string;
+  selection: SelectionRect;
+  createdAt: number;
+}
+
+export interface ActionMacroStep {
+  kind: 'preset' | 'auto-enhance' | 'adjustment' | 'rotate';
+  label: string;
+  payload: Record<string, unknown>;
+}
+
+export interface ActionMacro {
+  id: string;
+  name: string;
+  isBuiltin?: boolean;
+  steps: ActionMacroStep[];
+}
+
+export interface ChannelVisibility {
+  r: boolean;
+  g: boolean;
+  b: boolean;
 }
 
 export interface CropRect {
@@ -244,8 +335,14 @@ export interface SelectionRect {
   y: number;
   width: number;
   height: number;
-  shape: 'rect' | 'lasso' | 'wand';
+  shape: 'rect' | 'ellipse' | 'lasso' | 'wand';
   points?: Array<{ x: number; y: number }>;
+  wandMask?: {
+    width: number;
+    height: number;
+    mask: Uint8Array;
+  };
+  maskDataUrl?: string;
 }
 
 export interface HistoryEntry {
@@ -292,6 +389,9 @@ export interface PhotoDocument {
   isFavorite?: boolean;
   isDraft?: boolean;
   exif?: ExifMetadata;
+  guides?: CanvasGuide[];
+  savedPaths?: VectorPathItem[];
+  savedChannels?: SavedSelectionChannel[];
 }
 
 export interface PresetRecommendation {

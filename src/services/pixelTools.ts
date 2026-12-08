@@ -1,4 +1,5 @@
 import { loadImageElement } from './samplePhotos';
+import { CropRect, SelectionRect, TransformParams } from '../types/editor';
 
 /**
  * Edge-seeded foreground/background segmentation producing an alpha-cutout PNG data URL.
@@ -225,11 +226,157 @@ export async function replaceSkyOffline(
 }
 
 /**
- * Content-aware object removal / healing inpainting inside a normalized rectangle
+ * Maps a normalized coordinate (0..1) on the cropped/transformed display canvas
+ * back to normalized coordinates (0..1) in the underlying document canvas space.
+ */
+export function mapDisplayNormToDocNorm(
+  nx: number,
+  ny: number,
+  crop: CropRect | null,
+  transform?: TransformParams
+): { x: number; y: number } {
+  // 1. Undo crop (display 0..1 maps onto cropped rectangle inside post-transform canvas)
+  let tx = crop ? crop.x + nx * crop.width : nx;
+  let ty = crop ? crop.y + ny * crop.height : ny;
+  tx = Math.max(0, Math.min(1, tx));
+  ty = Math.max(0, Math.min(1, ty));
+
+  if (!transform) {
+    return { x: tx, y: ty };
+  }
+
+  // 2. Undo flipH / flipV (applied in screen-oriented space around center in compositor)
+  // Note: In compositor: translate(center) -> rotate(rot90 + straighten) -> scale(flipH, flipV)
+  // So forward mapping: (dx, dy) -> flip -> rotate -> (tx, ty)
+  // Therefore inverse: (tx, ty) -> unrotate -> unflip -> (dx, dy)
+  const totalDeg = (transform.rotation90 ?? 0) + (transform.straighten ?? 0);
+  const rad = (-totalDeg * Math.PI) / 180;
+  const cx = tx - 0.5;
+  const cy = ty - 0.5;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  let rx = cx * cos - cy * sin;
+  let ry = cx * sin + cy * cos;
+
+  if (transform.flipH) rx = -rx;
+  if (transform.flipV) ry = -ry;
+
+  return {
+    x: Math.max(0, Math.min(1, rx + 0.5)),
+    y: Math.max(0, Math.min(1, ry + 0.5)),
+  };
+}
+
+export function mapDisplayNormPointsToDocNorm(
+  points: Array<{ x: number; y: number }>,
+  crop: CropRect | null,
+  transform?: TransformParams
+): Array<{ x: number; y: number }> {
+  return points.map((p) => mapDisplayNormToDocNorm(p.x, p.y, crop, transform));
+}
+
+export function isPointInPolygon(
+  px: number,
+  py: number,
+  polygon: Array<{ x: number; y: number }>
+): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function isPointInSelection(
+  nx: number,
+  ny: number,
+  selection: SelectionRect | null
+): boolean {
+  if (!selection) return false;
+  if (
+    nx < selection.x ||
+    nx > selection.x + selection.width ||
+    ny < selection.y ||
+    ny > selection.y + selection.height
+  ) {
+    return false;
+  }
+  if (selection.shape === 'ellipse') {
+    const rx = Math.max(0.0005, selection.width * 0.5);
+    const ry = Math.max(0.0005, selection.height * 0.5);
+    const cx = selection.x + rx;
+    const cy = selection.y + ry;
+    const dx = (nx - cx) / rx;
+    const dy = (ny - cy) / ry;
+    return dx * dx + dy * dy <= 1;
+  }
+  if (selection.shape === 'lasso' && selection.points && selection.points.length >= 3) {
+    return isPointInPolygon(nx, ny, selection.points);
+  }
+  if (selection.shape === 'wand' && selection.wandMask) {
+    const { width, height, mask } = selection.wandMask;
+    const px = Math.max(0, Math.min(width - 1, Math.floor(nx * width)));
+    const py = Math.max(0, Math.min(height - 1, Math.floor(ny * height)));
+    return mask[py * width + px] === 1;
+  }
+  return true;
+}
+
+/**
+ * Builds a translucent amber visual highlight dataUrl for a Magic Wand binary mask
+ */
+export function createWandHighlightDataUrl(
+  mask: Uint8Array,
+  width: number,
+  height: number
+): string {
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const imgData = ctx.createImageData(width, height);
+  const d = imgData.data;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      if (!mask[p]) continue;
+      const isEdge =
+        x === 0 ||
+        x === width - 1 ||
+        y === 0 ||
+        y === height - 1 ||
+        !mask[p - 1] ||
+        !mask[p + 1] ||
+        !mask[p - width] ||
+        !mask[p + width];
+      const i = p * 4;
+      d[i] = 245;
+      d[i + 1] = 158;
+      d[i + 2] = 11;
+      d[i + 3] = isEdge ? 215 : 64;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+/**
+ * Content-aware object removal / healing inpainting inside a selection (rect, lasso polygon, or wand mask)
  */
 export async function removeObjectInpaintOffline(
   sourceDataUrl: string,
-  normRect: { x: number; y: number; width: number; height: number }
+  selection:
+    | { x: number; y: number; width: number; height: number }
+    | SelectionRect
 ): Promise<string> {
   const img = await loadImageElement(sourceDataUrl);
   const w = img.naturalWidth || img.width;
@@ -244,41 +391,449 @@ export async function removeObjectInpaintOffline(
   const imgData = ctx.getImageData(0, 0, w, h);
   const d = imgData.data;
 
-  const rx = Math.max(1, Math.round(normRect.x * w));
-  const ry = Math.max(1, Math.round(normRect.y * h));
-  const rw = Math.max(4, Math.min(w - rx - 1, Math.round(normRect.width * w)));
-  const rh = Math.max(4, Math.min(h - ry - 1, Math.round(normRect.height * h)));
+  const rx = Math.max(1, Math.round(selection.x * w));
+  const ry = Math.max(1, Math.round(selection.y * h));
+  const rw = Math.max(4, Math.min(w - rx - 1, Math.round(selection.width * w)));
+  const rh = Math.max(4, Math.min(h - ry - 1, Math.round(selection.height * h)));
 
-  // Iterative boundary-diffusion inpainting (smoothly propagates surrounding texture inward)
-  for (let pass = 0; pass < 18; pass++) {
-    for (let y = ry; y < ry + rh; y++) {
-      for (let x = rx; x < rx + rw; x++) {
+  const fullSel = 'shape' in selection ? selection : null;
+  const activeMask = new Uint8Array(rw * rh);
+  for (let ly = 0; ly < rh; ly++) {
+    const gy = ry + ly;
+    const ny = gy / Math.max(1, h);
+    for (let lx = 0; lx < rw; lx++) {
+      const gx = rx + lx;
+      const nx = gx / Math.max(1, w);
+      let inside = true;
+      if (fullSel?.shape === 'ellipse') {
+        inside = isPointInSelection(nx, ny, fullSel);
+      } else if (fullSel?.shape === 'lasso' && fullSel.points && fullSel.points.length >= 3) {
+        inside = isPointInPolygon(nx, ny, fullSel.points);
+      } else if (fullSel?.shape === 'wand' && fullSel.wandMask) {
+        const mw = fullSel.wandMask.width;
+        const mh = fullSel.wandMask.height;
+        const mx = Math.max(0, Math.min(mw - 1, Math.floor(nx * mw)));
+        const my = Math.max(0, Math.min(mh - 1, Math.floor(ny * mh)));
+        inside = fullSel.wandMask.mask[my * mw + mx] === 1;
+      }
+      if (inside) {
+        activeMask[ly * rw + lx] = 1;
+      }
+    }
+  }
+
+  // Seed masked pixels initially with directional edge interpolation from bounding neighbors
+  for (let ly = 0; ly < rh; ly++) {
+    const y = ry + ly;
+    for (let lx = 0; lx < rw; lx++) {
+      if (!activeMask[ly * rw + lx]) continue;
+      const x = rx + lx;
+      const i = (y * w + x) * 4;
+      const leftIdx = (y * w + Math.max(0, rx - 2)) * 4;
+      const rightIdx = (y * w + Math.min(w - 1, rx + rw + 1)) * 4;
+      const topIdx = (Math.max(0, ry - 2) * w + x) * 4;
+      const botIdx = (Math.min(h - 1, ry + rh + 1) * w + x) * 4;
+      const tx = lx / Math.max(1, rw - 1);
+      const ty = ly / Math.max(1, rh - 1);
+      const horizR = d[leftIdx] * (1 - tx) + d[rightIdx] * tx;
+      const horizG = d[leftIdx + 1] * (1 - tx) + d[rightIdx + 1] * tx;
+      const horizB = d[leftIdx + 2] * (1 - tx) + d[rightIdx + 2] * tx;
+      const vertR = d[topIdx] * (1 - ty) + d[botIdx] * ty;
+      const vertG = d[topIdx + 1] * (1 - ty) + d[botIdx + 1] * ty;
+      const vertB = d[topIdx + 2] * (1 - ty) + d[botIdx + 2] * ty;
+      d[i] = Math.round((horizR + vertR) * 0.5);
+      d[i + 1] = Math.round((horizG + vertG) * 0.5);
+      d[i + 2] = Math.round((horizB + vertB) * 0.5);
+    }
+  }
+
+  // Iterative isotropic boundary-diffusion inpainting over masked region
+  for (let pass = 0; pass < 20; pass++) {
+    for (let ly = 0; ly < rh; ly++) {
+      const y = ry + ly;
+      for (let lx = 0; lx < rw; lx++) {
+        if (!activeMask[ly * rw + lx]) continue;
+        const x = rx + lx;
         const i = (y * w + x) * 4;
         const left = (y * w + Math.max(0, x - 1)) * 4;
         const right = (y * w + Math.min(w - 1, x + 1)) * 4;
         const up = (Math.max(0, y - 1) * w + x) * 4;
         const down = (Math.min(h - 1, y + 1) * w + x) * 4;
-        // Sample also from outside patch edges on early passes
-        const extX = x < rx + rw / 2 ? Math.max(0, rx - 2) : Math.min(w - 1, rx + rw + 1);
-        const ext = (y * w + extX) * 4;
-        const wExt = pass === 0 ? 0.35 : 0.05;
-        const wNeigh = (1 - wExt) / 4;
-
-        d[i] = Math.round(
-          (d[left] + d[right] + d[up] + d[down]) * wNeigh + d[ext] * wExt
-        );
-        d[i + 1] = Math.round(
-          (d[left + 1] + d[right + 1] + d[up + 1] + d[down + 1]) * wNeigh + d[ext + 1] * wExt
-        );
-        d[i + 2] = Math.round(
-          (d[left + 2] + d[right + 2] + d[up + 2] + d[down + 2]) * wNeigh + d[ext + 2] * wExt
-        );
+        d[i] = Math.round((d[left] + d[right] + d[up] + d[down]) * 0.25);
+        d[i + 1] = Math.round((d[left + 1] + d[right + 1] + d[up + 1] + d[down + 1]) * 0.25);
+        d[i + 2] = Math.round((d[left + 2] + d[right + 2] + d[up + 2] + d[down + 2]) * 0.25);
       }
     }
   }
 
   ctx.putImageData(imgData, 0, 0);
   return canvas.toDataURL('image/png');
+}
+
+/**
+ * Real texture-aware Spot Healing stroke synthesis.
+ * Samples pixels from the surrounding outer ring (or custom source offset) and blends
+ * into an output RGBA layer buffer with smooth radial feathering.
+ */
+export function synthesizeHealingLayerBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number,
+  customSource?: { x: number; y: number } | null
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0) return out;
+
+  const radius = Math.max(3, brushSizePx * 0.55);
+  const alphaScale = Math.max(0.15, Math.min(1, opacity / 100));
+
+  // Build distance-to-stroke-segment mask in bounding region
+  let minX = width;
+  let maxX = 0;
+  let minY = height;
+  let maxY = 0;
+  const pxPts = points.map((p) => {
+    const x = p.x * width;
+    const y = p.y * height;
+    minX = Math.min(minX, Math.floor(x - radius - 2));
+    maxX = Math.max(maxX, Math.ceil(x + radius + 2));
+    minY = Math.min(minY, Math.floor(y - radius - 2));
+    maxY = Math.max(maxY, Math.ceil(y + radius + 2));
+    return { x, y };
+  });
+
+  minX = Math.max(0, minX);
+  maxX = Math.min(width - 1, maxX);
+  minY = Math.max(0, minY);
+  maxY = Math.min(height - 1, maxY);
+
+  const srcDx = customSource ? (customSource.x - points[0].x) * width : 0;
+  const srcDy = customSource ? (customSource.y - points[0].y) * height : 0;
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      let minDistSq = 1e9;
+      for (let k = 0; k < pxPts.length; k++) {
+        const a = pxPts[k];
+        const b = k + 1 < pxPts.length ? pxPts[k + 1] : a;
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abLenSq = abx * abx + aby * aby;
+        const t =
+          abLenSq > 0.0001
+            ? Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby) / abLenSq))
+            : 0;
+        const projX = a.x + abx * t;
+        const projY = a.y + aby * t;
+        const dx = x - projX;
+        const dy = y - projY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+
+      const dist = Math.sqrt(minDistSq);
+      if (dist > radius) continue;
+
+      const falloff = Math.pow(Math.max(0, 1 - dist / radius), 0.85) * alphaScale;
+      const outIdx = (y * width + x) * 4;
+
+      if (customSource) {
+        const sx = Math.max(0, Math.min(width - 1, Math.round(x + srcDx)));
+        const sy = Math.max(0, Math.min(height - 1, Math.round(y + srcDy)));
+        const sIdx = (sy * width + sx) * 4;
+        // Blend source texture luminance toward target local ring luminance
+        const curIdx = (y * width + x) * 4;
+        const curLum = (sourcePixels[curIdx] + sourcePixels[curIdx + 1] + sourcePixels[curIdx + 2]) / 3;
+        const srcLum = (sourcePixels[sIdx] + sourcePixels[sIdx + 1] + sourcePixels[sIdx + 2]) / 3;
+        const lumDelta = (curLum - srcLum) * 0.25;
+        out[outIdx] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx] + lumDelta)));
+        out[outIdx + 1] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx + 1] + lumDelta)));
+        out[outIdx + 2] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx + 2] + lumDelta)));
+        out[outIdx + 3] = Math.round(255 * falloff);
+      } else {
+        // Multi-angle ring sampling outside the brush radius so textures blend naturally
+        const ringOffset = Math.max(4, Math.round(radius * 1.35));
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let count = 0;
+        const angles = 8;
+        for (let a = 0; a < angles; a++) {
+          const theta = (a * Math.PI * 2) / angles;
+          const sx = Math.max(0, Math.min(width - 1, Math.round(x + Math.cos(theta) * ringOffset)));
+          const sy = Math.max(0, Math.min(height - 1, Math.round(y + Math.sin(theta) * ringOffset)));
+          const sIdx = (sy * width + sx) * 4;
+          sumR += sourcePixels[sIdx];
+          sumG += sourcePixels[sIdx + 1];
+          sumB += sourcePixels[sIdx + 2];
+          count++;
+        }
+        out[outIdx] = Math.round(sumR / count);
+        out[outIdx + 1] = Math.round(sumG / count);
+        out[outIdx + 2] = Math.round(sumB / count);
+        out[outIdx + 3] = Math.round(255 * falloff);
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Real surface-preserving bilateral soften retouch stroke buffer.
+ * Smooths skin blotches and noise while preserving sharp edges.
+ */
+export function synthesizeRetouchLayerBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0) return out;
+
+  const radius = Math.max(3, brushSizePx * 0.55);
+  const alphaScale = Math.max(0.15, Math.min(1, opacity / 100));
+
+  let minX = width;
+  let maxX = 0;
+  let minY = height;
+  let maxY = 0;
+  const pxPts = points.map((p) => {
+    const x = p.x * width;
+    const y = p.y * height;
+    minX = Math.min(minX, Math.floor(x - radius - 2));
+    maxX = Math.max(maxX, Math.ceil(x + radius + 2));
+    minY = Math.min(minY, Math.floor(y - radius - 2));
+    maxY = Math.max(maxY, Math.ceil(y + radius + 2));
+    return { x, y };
+  });
+
+  minX = Math.max(0, minX);
+  maxX = Math.min(width - 1, maxX);
+  minY = Math.max(0, minY);
+  maxY = Math.min(height - 1, maxY);
+
+  const rangeSigmaSq = 2 * 48 * 48;
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      let minDistSq = 1e9;
+      for (let k = 0; k < pxPts.length; k++) {
+        const a = pxPts[k];
+        const b = k + 1 < pxPts.length ? pxPts[k + 1] : a;
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abLenSq = abx * abx + aby * aby;
+        const t =
+          abLenSq > 0.0001
+            ? Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby) / abLenSq))
+            : 0;
+        const projX = a.x + abx * t;
+        const projY = a.y + aby * t;
+        const dx = x - projX;
+        const dy = y - projY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+
+      const dist = Math.sqrt(minDistSq);
+      if (dist > radius) continue;
+
+      const cIdx = (y * width + x) * 4;
+      const cr = sourcePixels[cIdx];
+      const cg = sourcePixels[cIdx + 1];
+      const cb = sourcePixels[cIdx + 2];
+
+      let wSum = 0;
+      let accR = 0;
+      let accG = 0;
+      let accB = 0;
+      for (let ky = -2; ky <= 2; ky++) {
+        const sy = Math.max(0, Math.min(height - 1, y + ky));
+        for (let kx = -2; kx <= 2; kx++) {
+          const sx = Math.max(0, Math.min(width - 1, x + kx));
+          const sIdx = (sy * width + sx) * 4;
+          const sr = sourcePixels[sIdx];
+          const sg = sourcePixels[sIdx + 1];
+          const sb = sourcePixels[sIdx + 2];
+          const colorDiffSq =
+            ((sr - cr) * (sr - cr) + (sg - cg) * (sg - cg) + (sb - cb) * (sb - cb)) / 3;
+          const weight = Math.exp(-colorDiffSq / rangeSigmaSq);
+          wSum += weight;
+          accR += sr * weight;
+          accG += sg * weight;
+          accB += sb * weight;
+        }
+      }
+
+      const falloff = Math.pow(Math.max(0, 1 - dist / radius), 0.75) * alphaScale * 0.85;
+      out[cIdx] = Math.max(0, Math.min(255, Math.round(accR / wSum + 4)));
+      out[cIdx + 1] = Math.max(0, Math.min(255, Math.round(accG / wSum + 4)));
+      out[cIdx + 2] = Math.max(0, Math.min(255, Math.round(accB / wSum + 4)));
+      out[cIdx + 3] = Math.round(255 * falloff);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Unsharp-mask detail sharpening brush stroke buffer.
+ * Enhances local micro-contrast and crispness along the stroke without affecting surrounding areas.
+ */
+export function synthesizeSharpenLayerBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0) return out;
+
+  const radius = Math.max(3, brushSizePx * 0.55);
+  const alphaScale = Math.max(0.15, Math.min(1, opacity / 100));
+
+  let minX = width;
+  let maxX = 0;
+  let minY = height;
+  let maxY = 0;
+  const pxPts = points.map((p) => {
+    const x = p.x * width;
+    const y = p.y * height;
+    minX = Math.min(minX, Math.floor(x - radius - 2));
+    maxX = Math.max(maxX, Math.ceil(x + radius + 2));
+    minY = Math.min(minY, Math.floor(y - radius - 2));
+    maxY = Math.max(maxY, Math.ceil(y + radius + 2));
+    return { x, y };
+  });
+
+  minX = Math.max(1, minX);
+  maxX = Math.min(width - 2, maxX);
+  minY = Math.max(1, minY);
+  maxY = Math.min(height - 2, maxY);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      let minDistSq = 1e9;
+      for (let k = 0; k < pxPts.length; k++) {
+        const a = pxPts[k];
+        const b = k + 1 < pxPts.length ? pxPts[k + 1] : a;
+        const abx = b.x - a.x;
+        const aby = b.y - a.y;
+        const abLenSq = abx * abx + aby * aby;
+        const t =
+          abLenSq > 0.0001
+            ? Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby) / abLenSq))
+            : 0;
+        const dx = x - (a.x + abx * t);
+        const dy = y - (a.y + aby * t);
+        const dSq = dx * dx + dy * dy;
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+      const dist = Math.sqrt(minDistSq);
+      if (dist > radius) continue;
+
+      const falloff = Math.pow(Math.max(0, 1 - dist / radius), 0.75) * alphaScale;
+      const i = (y * width + x) * 4;
+      const amount = 1.15 * falloff;
+
+      for (let c = 0; c < 3; c++) {
+        const center = sourcePixels[i + c];
+        const avg =
+          (sourcePixels[((y - 1) * width + x) * 4 + c] +
+            sourcePixels[((y + 1) * width + x) * 4 + c] +
+            sourcePixels[(y * width + (x - 1)) * 4 + c] +
+            sourcePixels[(y * width + (x + 1)) * 4 + c]) *
+          0.25;
+        const sharp = center + (center - avg) * amount;
+        out[i + c] = sharp < 0 ? 0 : sharp > 255 ? 255 : Math.round(sharp);
+      }
+      out[i + 3] = Math.round(255 * Math.min(1, falloff));
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Directional finger-paint / smudge brush stroke buffer.
+ * Pushes nearby source pixel texture smoothly along each stroke segment.
+ */
+export function synthesizeSmudgeLayerBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number
+): Uint8ClampedArray {
+  const working = new Uint8ClampedArray(sourcePixels);
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0) return out;
+
+  const radius = Math.max(4, brushSizePx * 0.55);
+  const strength = Math.max(0.18, Math.min(0.95, opacity / 100));
+  const touched = new Uint8Array(width * height);
+
+  for (let k = 1; k < points.length; k++) {
+    const p0x = points[k - 1].x * width;
+    const p0y = points[k - 1].y * height;
+    const p1x = points[k].x * width;
+    const p1y = points[k].y * height;
+    const segDx = p1x - p0x;
+    const segDy = p1y - p0y;
+    const segLen = Math.hypot(segDx, segDy);
+    if (segLen < 0.5) continue;
+
+    const steps = Math.max(1, Math.ceil(segLen / Math.max(2, radius * 0.35)));
+    for (let s = 1; s <= steps; s++) {
+      const cx = p0x + (segDx * s) / steps;
+      const cy = p0y + (segDy * s) / steps;
+      const pullX = (segDx / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
+      const pullY = (segDy / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
+
+      const minX = Math.max(0, Math.floor(cx - radius));
+      const maxX = Math.min(width - 1, Math.ceil(cx + radius));
+      const minY = Math.max(0, Math.floor(cy - radius));
+      const maxY = Math.min(height - 1, Math.ceil(cy + radius));
+
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const dist = Math.hypot(x - cx, y - cy);
+          if (dist > radius) continue;
+          const falloff = Math.pow(1 - dist / radius, 1.15) * strength;
+          const sx = Math.max(0, Math.min(width - 1, Math.round(x - pullX)));
+          const sy = Math.max(0, Math.min(height - 1, Math.round(y - pullY)));
+          const sIdx = (sy * width + sx) * 4;
+          const dIdx = (y * width + x) * 4;
+          working[dIdx] = Math.round(working[dIdx] * (1 - falloff) + working[sIdx] * falloff);
+          working[dIdx + 1] = Math.round(working[dIdx + 1] * (1 - falloff) + working[sIdx + 1] * falloff);
+          working[dIdx + 2] = Math.round(working[dIdx + 2] * (1 - falloff) + working[sIdx + 2] * falloff);
+          touched[y * width + x] = Math.max(touched[y * width + x], Math.round(255 * Math.min(1, falloff * 1.35)));
+        }
+      }
+    }
+  }
+
+  for (let p = 0; p < touched.length; p++) {
+    if (touched[p] > 0) {
+      const i = p * 4;
+      out[i] = working[i];
+      out[i + 1] = working[i + 1];
+      out[i + 2] = working[i + 2];
+      out[i + 3] = touched[p];
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -330,8 +885,8 @@ export async function upscaleImageOffline(sourceDataUrl: string): Promise<{ data
 }
 
 /**
- * Computes a contiguous tolerance-based flood-fill mask and normalized bounding box
- * Used by both Magic Wand selection and Paint Bucket fill tools.
+ * Computes a tolerance-based flood-fill mask (contiguous BFS or global color range)
+ * and normalized bounding box. Used by Magic Wand selection and Paint Bucket fill tools.
  */
 export function computeFloodFillRegion(
   pixels: Uint8ClampedArray,
@@ -339,7 +894,8 @@ export function computeFloodFillRegion(
   height: number,
   startX: number,
   startY: number,
-  tolerance = 32
+  tolerance = 32,
+  contiguous = true
 ): {
   mask: Uint8Array;
   pixelCount: number;
@@ -353,14 +909,6 @@ export function computeFloodFillRegion(
   const sb = pixels[startIdx + 2];
 
   const mask = new Uint8Array(width * height);
-  const queue = new Int32Array(width * height);
-  let head = 0;
-  let tail = 0;
-
-  const startPos = sy * width + sx;
-  mask[startPos] = 1;
-  queue[tail++] = startPos;
-
   let minX = sx;
   let maxX = sx;
   let minY = sy;
@@ -369,33 +917,61 @@ export function computeFloodFillRegion(
 
   const maxDistSq = tolerance * tolerance * 3;
 
-  while (head < tail) {
-    const pos = queue[head++];
-    pixelCount++;
-    const x = pos % width;
-    const y = (pos - x) / width;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
+  if (!contiguous) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const pos = y * width + x;
+        const ni = pos * 4;
+        const dr = pixels[ni] - sr;
+        const dg = pixels[ni + 1] - sg;
+        const db = pixels[ni + 2] - sb;
+        if (dr * dr + dg * dg + db * db <= maxDistSq) {
+          mask[pos] = 1;
+          pixelCount++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  } else {
+    const queue = new Int32Array(width * height);
+    let head = 0;
+    let tail = 0;
 
-    const neighbors = [
-      x > 0 ? pos - 1 : -1,
-      x < width - 1 ? pos + 1 : -1,
-      y > 0 ? pos - width : -1,
-      y < height - 1 ? pos + width : -1,
-    ];
+    const startPos = sy * width + sx;
+    mask[startPos] = 1;
+    queue[tail++] = startPos;
 
-    for (let k = 0; k < 4; k++) {
-      const nPos = neighbors[k];
-      if (nPos < 0 || mask[nPos]) continue;
-      const ni = nPos * 4;
-      const dr = pixels[ni] - sr;
-      const dg = pixels[ni + 1] - sg;
-      const db = pixels[ni + 2] - sb;
-      if (dr * dr + dg * dg + db * db <= maxDistSq) {
-        mask[nPos] = 1;
-        queue[tail++] = nPos;
+    while (head < tail) {
+      const pos = queue[head++];
+      pixelCount++;
+      const x = pos % width;
+      const y = (pos - x) / width;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      const neighbors = [
+        x > 0 ? pos - 1 : -1,
+        x < width - 1 ? pos + 1 : -1,
+        y > 0 ? pos - width : -1,
+        y < height - 1 ? pos + width : -1,
+      ];
+
+      for (let k = 0; k < 4; k++) {
+        const nPos = neighbors[k];
+        if (nPos < 0 || mask[nPos]) continue;
+        const ni = nPos * 4;
+        const dr = pixels[ni] - sr;
+        const dg = pixels[ni + 1] - sg;
+        const db = pixels[ni + 2] - sb;
+        if (dr * dr + dg * dg + db * db <= maxDistSq) {
+          mask[nPos] = 1;
+          queue[tail++] = nPos;
+        }
       }
     }
   }
@@ -411,4 +987,5 @@ export function computeFloodFillRegion(
     },
   };
 }
+
 

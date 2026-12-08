@@ -109,6 +109,19 @@ export const PropertiesPanel: React.FC = () => {
                   className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
                 />
               </div>
+              <div>
+                <label className="block text-[11px] text-zinc-500 mb-1">Font Family</label>
+                <select
+                  value={selectedLayer.fontFamily ?? 'Plus Jakarta Sans'}
+                  onChange={(e) => updateLayerProps(selectedLayer.id, { fontFamily: e.target.value }, true)}
+                  className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                >
+                  <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
+                  <option value="Georgia">Georgia Serif</option>
+                  <option value="Courier New">Courier Monospace</option>
+                  <option value="Impact">Impact Display</option>
+                </select>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] text-zinc-500 mb-1">Font Size</label>
@@ -150,12 +163,13 @@ export const PropertiesPanel: React.FC = () => {
                   <option value="rounded">Rounded Rectangle</option>
                   <option value="rectangle">Rectangle</option>
                   <option value="circle">Circle / Ellipse</option>
+                  <option value="badge">Badge Pill</option>
                   <option value="line">Line</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">Fill Color</label>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Fill</label>
                   <input
                     type="color"
                     value={selectedLayer.fillColor?.startsWith('#') ? selectedLayer.fillColor : '#f59e0b'}
@@ -164,7 +178,16 @@ export const PropertiesPanel: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-500 mb-1">Stroke Width</label>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Stroke</label>
+                  <input
+                    type="color"
+                    value={selectedLayer.strokeColor?.startsWith('#') ? selectedLayer.strokeColor : '#ffffff'}
+                    onChange={(e) => updateLayerProps(selectedLayer.id, { strokeColor: e.target.value })}
+                    className="w-full h-7 rounded bg-transparent cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Width</label>
                   <input
                     type="number"
                     min={0}

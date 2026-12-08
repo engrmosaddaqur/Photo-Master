@@ -1,6 +1,14 @@
 import { combineParameters, DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
-import { CropRect, LayerItem, PresetDefinition, PresetParameters, TransformParams } from '../types/editor';
+import {
+  ChannelVisibility,
+  CropRect,
+  LayerEffects,
+  LayerItem,
+  PresetDefinition,
+  PresetParameters,
+  TransformParams,
+} from '../types/editor';
 import { loadImageElement } from '../services/samplePhotos';
 
 export interface RenderOptions {
@@ -15,6 +23,7 @@ export interface RenderOptions {
   transform?: TransformParams;
   maxPreviewDim?: number;
   applyEdits?: boolean; // false = render original before comparison
+  channelVisibility?: ChannelVisibility;
 }
 
 function isLayerEffectivelyVisible(layer: LayerItem, allLayers: LayerItem[]): boolean {
@@ -75,6 +84,7 @@ export async function renderDocumentToCanvas(
     Math.max(width, height) > maxPreviewDim ? maxPreviewDim / Math.max(width, height) : 1;
   const renderW = Math.max(1, Math.round(width * scale));
   const renderH = Math.max(1, Math.round(height * scale));
+  const { channelVisibility } = options;
 
   const workCanvas = document.createElement('canvas');
   workCanvas.width = renderW;
@@ -113,6 +123,7 @@ export async function renderDocumentToCanvas(
 
   // Render layers bottom-to-top (layers array is top-to-bottom in UI like Photoshop, so iterate reverse)
   const ordered = [...layers].reverse();
+  let previousBaseCanvas: HTMLCanvasElement | null = null;
 
   for (const layer of ordered) {
     if (layer.type === 'group' || layer.type === 'adjustment') continue;
@@ -124,65 +135,99 @@ export async function renderDocumentToCanvas(
     const lCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
     if (!lCtx) continue;
 
+    const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
+    const drawRotated = (cx: number, cy: number, fn: () => void) => {
+      if (Math.abs(rotRad) > 0.001) {
+        lCtx.save();
+        lCtx.translate(cx, cy);
+        lCtx.rotate(rotRad);
+        lCtx.translate(-cx, -cy);
+        fn();
+        lCtx.restore();
+      } else {
+        fn();
+      }
+    };
+
     if (layer.type === 'image') {
       const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
       if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
-        lCtx.drawImage(
-          img,
-          layer.x * renderW,
-          layer.y * renderH,
-          layer.width * renderW,
-          layer.height * renderH
-        );
+        const lx = layer.x * renderW;
+        const ly = layer.y * renderH;
+        const lw = layer.width * renderW;
+        const lh = layer.height * renderH;
+        drawRotated(lx + lw / 2, ly + lh / 2, () => {
+          lCtx.drawImage(img, lx, ly, lw, lh);
+        });
       } else {
-        lCtx.drawImage(img, 0, 0, renderW, renderH);
+        drawRotated(renderW / 2, renderH / 2, () => {
+          lCtx.drawImage(img, 0, 0, renderW, renderH);
+        });
       }
       const imgData = lCtx.getImageData(0, 0, renderW, renderH);
       const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, effectiveParams);
       lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
     } else if (layer.type === 'paint' && layer.rasterDataUrl) {
       const paintImg = await loadImageElement(layer.rasterDataUrl);
-      lCtx.drawImage(paintImg, 0, 0, renderW, renderH);
+      const px = (layer.x ?? 0) * renderW;
+      const py = (layer.y ?? 0) * renderH;
+      const pw = (layer.width ?? 1) * renderW;
+      const ph = (layer.height ?? 1) * renderH;
+      drawRotated(px + pw / 2, py + ph / 2, () => {
+        lCtx.drawImage(paintImg, px, py, pw, ph);
+      });
     } else if (layer.type === 'shape') {
       const sx = (layer.x ?? 0.2) * renderW;
       const sy = (layer.y ?? 0.2) * renderH;
       const sw = (layer.width ?? 0.3) * renderW;
       const sh = (layer.height ?? 0.2) * renderH;
-      lCtx.fillStyle = layer.fillColor ?? 'rgba(245, 158, 11, 0.85)';
-      lCtx.strokeStyle = layer.strokeColor ?? '#ffffff';
-      lCtx.lineWidth = (layer.strokeWidth ?? 2) * scale;
-      if (layer.shapeKind === 'circle') {
-        lCtx.beginPath();
-        lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
-        lCtx.fill();
-        if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
-      } else if (layer.shapeKind === 'line') {
-        lCtx.beginPath();
-        lCtx.moveTo(sx, sy);
-        lCtx.lineTo(sx + sw, sy + sh);
-        lCtx.stroke();
-      } else if (layer.shapeKind === 'rounded' || layer.shapeKind === 'badge') {
-        const r = Math.min(24 * scale, Math.abs(sw) / 4, Math.abs(sh) / 4);
-        lCtx.beginPath();
-        lCtx.roundRect(sx, sy, sw, sh, r);
-        lCtx.fill();
-        if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
-      } else {
-        lCtx.fillRect(sx, sy, sw, sh);
-        if ((layer.strokeWidth ?? 0) > 0) lCtx.strokeRect(sx, sy, sw, sh);
-      }
+      drawRotated(sx + sw / 2, sy + sh / 2, () => {
+        lCtx.fillStyle = layer.fillColor ?? 'rgba(245, 158, 11, 0.85)';
+        lCtx.strokeStyle = layer.strokeColor ?? '#ffffff';
+        lCtx.lineWidth = (layer.strokeWidth ?? 2) * scale;
+        if (layer.shapeKind === 'circle') {
+          lCtx.beginPath();
+          lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
+          lCtx.fill();
+          if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
+        } else if (layer.shapeKind === 'line') {
+          lCtx.beginPath();
+          lCtx.moveTo(sx, sy);
+          lCtx.lineTo(sx + sw, sy + sh);
+          lCtx.stroke();
+        } else if (layer.shapeKind === 'rounded' || layer.shapeKind === 'badge') {
+          const r = Math.min(24 * scale, Math.abs(sw) / 4, Math.abs(sh) / 4);
+          lCtx.beginPath();
+          lCtx.roundRect(sx, sy, sw, sh, r);
+          lCtx.fill();
+          if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
+        } else {
+          lCtx.fillRect(sx, sy, sw, sh);
+          if ((layer.strokeWidth ?? 0) > 0) lCtx.strokeRect(sx, sy, sw, sh);
+        }
+      });
     } else if (layer.type === 'text' && layer.textContent) {
       const tx = (layer.x ?? 0.5) * renderW;
       const ty = (layer.y ?? 0.5) * renderH;
       const fSize = Math.max(12, Math.round((layer.fontSize ?? 44) * scale));
-      lCtx.font = `700 ${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
-      lCtx.fillStyle = layer.textColor ?? '#ffffff';
-      lCtx.textAlign = 'center';
-      lCtx.textBaseline = 'middle';
-      lCtx.shadowColor = 'rgba(0,0,0,0.45)';
-      lCtx.shadowBlur = 10 * scale;
-      lCtx.fillText(layer.textContent, tx, ty);
-      lCtx.shadowBlur = 0;
+      const weight = layer.fontWeight === 'normal' ? '500' : '700';
+      const lines = layer.textContent.split('\n');
+      const lHeight = fSize * (layer.lineHeight ?? 1.2);
+      drawRotated(tx, ty, () => {
+        lCtx.font = `${weight} ${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+        lCtx.fillStyle = layer.textColor ?? '#ffffff';
+        lCtx.textAlign = layer.textAlign ?? 'center';
+        lCtx.textBaseline = 'middle';
+        if (!layer.effects?.dropShadow?.enabled) {
+          lCtx.shadowColor = 'rgba(0,0,0,0.45)';
+          lCtx.shadowBlur = 10 * scale;
+        }
+        const totalH = (lines.length - 1) * lHeight;
+        lines.forEach((line, idx) => {
+          lCtx.fillText(line, tx, ty - totalH / 2 + idx * lHeight);
+        });
+        lCtx.shadowBlur = 0;
+      });
     }
 
     // Apply layer mask if enabled
@@ -193,14 +238,150 @@ export async function renderDocumentToCanvas(
       lCtx.globalCompositeOperation = 'source-over';
     }
 
+    // Apply clipping mask against underlying non-clipped layer if enabled
+    if (layer.clippingMask && previousBaseCanvas) {
+      lCtx.globalCompositeOperation = 'destination-in';
+      lCtx.drawImage(previousBaseCanvas, 0, 0);
+      lCtx.globalCompositeOperation = 'source-over';
+    } else {
+      previousBaseCanvas = layerCanvas;
+    }
+
+    // Apply Layer Effects (fx) + Fill Opacity
+    const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
+
     workCtx.save();
     workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
     workCtx.globalCompositeOperation = layer.blendMode;
-    workCtx.drawImage(layerCanvas, 0, 0);
+    workCtx.drawImage(styledCanvas, 0, 0);
     workCtx.restore();
   }
 
+  // Apply Photoshop RGB Channel Visibility Toggle / Solo Preview
+  if (channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b)) {
+    const imgData = workCtx.getImageData(0, 0, renderW, renderH);
+    const d = imgData.data;
+    const onlyR = channelVisibility.r && !channelVisibility.g && !channelVisibility.b;
+    const onlyG = !channelVisibility.r && channelVisibility.g && !channelVisibility.b;
+    const onlyB = !channelVisibility.r && !channelVisibility.g && channelVisibility.b;
+
+    for (let i = 0; i < d.length; i += 4) {
+      if (onlyR) {
+        d[i + 1] = d[i];
+        d[i + 2] = d[i];
+      } else if (onlyG) {
+        d[i] = d[i + 1];
+        d[i + 2] = d[i + 1];
+      } else if (onlyB) {
+        d[i] = d[i + 2];
+        d[i + 1] = d[i + 2];
+      } else {
+        if (!channelVisibility.r) d[i] = 0;
+        if (!channelVisibility.g) d[i + 1] = 0;
+        if (!channelVisibility.b) d[i + 2] = 0;
+      }
+    }
+    workCtx.putImageData(imgData, 0, 0);
+  }
+
   blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
+}
+
+export function applyLayerEffectsToCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  effects: LayerEffects | undefined,
+  fillOpacity = 100,
+  scale = 1
+): HTMLCanvasElement {
+  const hasAnyEffect =
+    effects?.dropShadow?.enabled ||
+    effects?.outerGlow?.enabled ||
+    effects?.stroke?.enabled ||
+    effects?.colorOverlay?.enabled;
+
+  if (!hasAnyEffect && fillOpacity >= 99) {
+    return sourceCanvas;
+  }
+
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return sourceCanvas;
+
+  // 1. Drop Shadow
+  if (effects?.dropShadow?.enabled) {
+    const ds = effects.dropShadow;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, ds.opacity / 100));
+    ctx.shadowColor = ds.color || 'rgba(0,0,0,0.65)';
+    ctx.shadowBlur = Math.max(0, ds.blur * scale);
+    ctx.shadowOffsetX = ds.offsetX * scale;
+    ctx.shadowOffsetY = ds.offsetY * scale;
+    ctx.drawImage(sourceCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  // 2. Outer Glow
+  if (effects?.outerGlow?.enabled) {
+    const og = effects.outerGlow;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, og.opacity / 100));
+    ctx.shadowColor = og.color || '#fbbf24';
+    ctx.shadowBlur = Math.max(2, og.blur * scale);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.drawImage(sourceCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  // 3. Layer Stroke (8-direction radial silhouette expansion)
+  if (effects?.stroke?.enabled && effects.stroke.width > 0) {
+    const st = effects.stroke;
+    const sw = Math.max(1, Math.round(st.width * scale));
+    const tint = document.createElement('canvas');
+    tint.width = w;
+    tint.height = h;
+    const tCtx = tint.getContext('2d');
+    if (tCtx) {
+      tCtx.drawImage(sourceCanvas, 0, 0);
+      tCtx.globalCompositeOperation = 'source-in';
+      tCtx.fillStyle = st.color || '#ffffff';
+      tCtx.fillRect(0, 0, w, h);
+      const dirs = 8;
+      for (let i = 0; i < dirs; i++) {
+        const ang = (i * Math.PI * 2) / dirs;
+        ctx.drawImage(tint, Math.cos(ang) * sw, Math.sin(ang) * sw);
+      }
+    }
+  }
+
+  // 4. Main Layer Interior scaled by Fill %
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, fillOpacity / 100));
+  ctx.drawImage(sourceCanvas, 0, 0);
+
+  // 5. Color Overlay clipped to interior alpha
+  if (effects?.colorOverlay?.enabled) {
+    const co = effects.colorOverlay;
+    const ov = document.createElement('canvas');
+    ov.width = w;
+    ov.height = h;
+    const oCtx = ov.getContext('2d');
+    if (oCtx) {
+      oCtx.drawImage(sourceCanvas, 0, 0);
+      oCtx.globalCompositeOperation = 'source-in';
+      oCtx.fillStyle = co.color || '#f59e0b';
+      oCtx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = Math.max(0, Math.min(1, (co.opacity / 100) * (fillOpacity / 100)));
+      ctx.drawImage(ov, 0, 0);
+    }
+  }
+  ctx.restore();
+
+  return out;
 }
 
 /**
@@ -304,7 +485,13 @@ export async function renderLayerOrGroupToCanvas(
       lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
     } else if (layer.type === 'paint' && layer.rasterDataUrl) {
       const paintImg = await loadImageElement(layer.rasterDataUrl);
-      lCtx.drawImage(paintImg, 0, 0, renderW, renderH);
+      lCtx.drawImage(
+        paintImg,
+        (layer.x ?? 0) * renderW,
+        (layer.y ?? 0) * renderH,
+        (layer.width ?? 1) * renderW,
+        (layer.height ?? 1) * renderH
+      );
     } else if (layer.type === 'shape') {
       const sx = (layer.x ?? 0.2) * renderW;
       const sy = (layer.y ?? 0.2) * renderH;
@@ -479,10 +666,10 @@ function blitWithCrop(
     return;
   }
 
-  const sx = Math.max(0, Math.round(crop.x * w));
-  const sy = Math.max(0, Math.round(crop.y * h));
-  const sw = Math.max(1, Math.round(crop.width * w));
-  const sh = Math.max(1, Math.round(crop.height * h));
+  const sx = Math.max(0, Math.min(w - 1, Math.round(crop.x * w)));
+  const sy = Math.max(0, Math.min(h - 1, Math.round(crop.y * h)));
+  const sw = Math.max(1, Math.min(w - sx, Math.round(crop.width * w)));
+  const sh = Math.max(1, Math.min(h - sy, Math.round(crop.height * h)));
   dest.width = sw;
   dest.height = sh;
   ctx.clearRect(0, 0, sw, sh);

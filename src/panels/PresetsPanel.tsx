@@ -33,6 +33,8 @@ export const PresetsPanel: React.FC = () => {
     activePreset,
     applyPreset,
     setPresetIntensity,
+    commitAdjustmentHistory,
+    setIsPreviewDragging,
     resetAllEdits,
     toggleFavoritePreset,
     saveCustomPreset,
@@ -284,10 +286,16 @@ export const PresetsPanel: React.FC = () => {
           </div>
           <input
             type="range"
+            aria-label="Preset Intensity"
             min={0}
             max={100}
             value={activeDoc.presetIntensity}
+            onPointerDown={() => setIsPreviewDragging(true)}
             onChange={(e) => setPresetIntensity(Number(e.target.value))}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Preset Intensity');
+            }}
             disabled={!activePreset}
             className="w-full studio-slider disabled:opacity-40"
           />

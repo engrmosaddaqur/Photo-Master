@@ -10,6 +10,12 @@ import { BatchProcessModal } from './components/BatchProcessModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CameraCaptureModal } from './components/CameraCaptureModal';
+import {
+  CanvasSizeModal,
+  ImageSizeModal,
+  LiquifyModal,
+  NewDocumentModal,
+} from './components/PhotoshopModals';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
 
 const WorkspaceRouter: React.FC = () => {
@@ -27,6 +33,10 @@ const WorkspaceRouter: React.FC = () => {
       <ShortcutsModal />
       <SettingsModal />
       <CameraCaptureModal />
+      <NewDocumentModal />
+      <ImageSizeModal />
+      <CanvasSizeModal />
+      <LiquifyModal />
 
       {toastMessage && (
         <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-950 text-xs font-medium shadow-2xl border border-zinc-700/40 pointer-events-none">

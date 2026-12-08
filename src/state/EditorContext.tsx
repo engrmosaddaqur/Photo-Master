@@ -4,13 +4,18 @@ import { analyzeImageMetrics, computeAutoCropSuggestions, computeAutoEnhance, ex
 import { combineParameters, DEFAULT_PARAMETERS, DEFAULT_TRANSFORM, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
+  ActionMacro,
+  ActionMacroStep,
   AndroidTabId,
   AutoCropSuggestion,
   AutoEnhanceMode,
   BlendMode,
+  CanvasGuide,
+  ChannelVisibility,
   ComparisonMode,
   CropRect,
   HistoryEntry,
+  LayerEffects,
   LayerItem,
   PhotoDocument,
   PresetCategory,
@@ -19,11 +24,16 @@ import {
   PresetRecommendation,
   RecommendationSummary,
   RightPanelTab,
+  SavedSelectionChannel,
+  ScreenDisplayMode,
+  SelectionCombineMode,
   SelectionRect,
   TemplateDefinition,
   ThemeMode,
   ToolId,
   TransformParams,
+  VectorPathItem,
+  WorkspaceArrangement,
   WorkspacePlatformMode,
 } from '../types/editor';
 import { SAMPLE_PHOTOS, fileToDataUrl, loadImageElement, urlToDataUrl } from '../services/samplePhotos';
@@ -38,6 +48,7 @@ import {
 } from '../services/storage';
 import {
   applyBackgroundBackdrop,
+  createWandHighlightDataUrl,
   removeBackgroundOffline,
   removeObjectInpaintOffline,
   replaceSkyOffline,
@@ -50,11 +61,34 @@ import {
   serializePmasterProject,
   triggerBlobDownload,
 } from '../export/exporter';
+import { renderDocumentToCanvas } from '../layers/compositor';
+import {
+  BUILTIN_ACTION_MACROS,
+  CanvasAnchor9,
+  createBlankDocumentDataUrl,
+  invertSelectionMask,
+  modifySelectionBounds,
+  resizeDataUrlCanvasBounds,
+  resizeDataUrlImage,
+  selectionFromBinaryMask,
+} from '../services/photoshopOps';
 import { computeAutoBlendForDocument } from '../layers/autoBlend';
 import { BatchSourceItem } from '../services/batchProcessor';
 import { getSystemPrefersDark, resolveThemeMode } from '../services/theme';
 import { buildResetAllDocument } from './documentOps';
 import { computeExifLensCorrection, ExifLensCorrectionResult } from '../services/lensCorrection';
+import {
+  canGlobalRedo,
+  canGlobalUndo,
+  captureDocumentSnapshot,
+  createInitialGlobalHistoryState,
+  EditorSettingsSnapshot,
+  GlobalHistoryEntry,
+  GlobalHistoryState,
+  jumpToGlobalHistoryIndex,
+  pushGlobalHistoryEntry,
+  stepGlobalHistory,
+} from './historyManager';
 
 export interface AiDenoiseResult {
   recommendedDenoise: number;
@@ -148,9 +182,14 @@ interface EditorContextValue {
   deleteLayer: (layerId: string) => void;
   renameLayer: (layerId: string, name: string) => void;
   moveLayerOrder: (layerId: string, direction: 'up' | 'down') => void;
+  reorderLayer: (sourceLayerId: string, targetLayerId: string) => void;
   toggleLayerVisibility: (layerId: string) => void;
   toggleLayerLock: (layerId: string) => void;
   updateLayerProps: (layerId: string, patch: Partial<LayerItem>, pushHist?: boolean) => void;
+  updateLayerEffects: (layerId: string, effects: LayerEffects, pushHist?: boolean) => void;
+  toggleClippingMask: (layerId: string) => void;
+  mergeDownLayer: (layerId: string) => Promise<void>;
+  flattenAllLayers: () => Promise<void>;
   groupSelectedLayer: () => void;
   toggleLayerMask: (layerId: string) => void;
   isPaintingMask: boolean;
@@ -160,6 +199,7 @@ interface EditorContextValue {
   autoBlendLayers: (targetLayerId?: string) => Promise<void>;
   flattenAndExportLayer: (layerId: string) => Promise<void>;
   importImageAsLayer: (file: File) => Promise<void>;
+  importImagesAsLayers: (files: FileList | File[]) => Promise<void>;
 
   // Tools, Canvas, Selection, Crop, History
   activeTool: ToolId;
@@ -168,12 +208,34 @@ interface EditorContextValue {
   setBrushSize: (s: number) => void;
   brushColor: string;
   setBrushColor: (c: string) => void;
+  backgroundColor: string;
+  setBackgroundColor: (c: string) => void;
+  swapFgBgColors: () => void;
+  resetFgBgColors: () => void;
   brushOpacity: number;
   setBrushOpacity: (o: number) => void;
-  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'line';
-  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'line') => void;
+  brushHardness: number;
+  setBrushHardness: (h: number) => void;
+  brushFlow: number;
+  setBrushFlow: (f: number) => void;
+  dodgeBurnMode: 'dodge' | 'burn' | 'sponge';
+  setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
+  quickMaskMode: boolean;
+  setQuickMaskMode: (v: boolean) => void;
+  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line';
+  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line') => void;
   toolTolerance: number;
   setToolTolerance: (t: number) => void;
+  wandContiguous: boolean;
+  setWandContiguous: (c: boolean) => void;
+  gradientType: 'linear' | 'radial';
+  setGradientType: (g: 'linear' | 'radial') => void;
+  clonePickMode: boolean;
+  setClonePickMode: (v: boolean) => void;
+  selectionMode: SelectionCombineMode;
+  setSelectionMode: (m: SelectionCombineMode) => void;
+  selectionFeather: number;
+  setSelectionFeather: (f: number) => void;
   cropAspectRatio: 'free' | '1:1' | '4:5' | '16:9' | '3:4';
   setCropAspectRatio: (r: 'free' | '1:1' | '4:5' | '16:9' | '3:4') => void;
   zoom: number;
@@ -186,8 +248,48 @@ interface EditorContextValue {
   setSplitPosition: (p: number) => void;
   selection: SelectionRect | null;
   setSelection: (s: SelectionRect | null) => void;
+  invertActiveSelection: () => void;
+  modifyActiveSelection: (deltaPx: number) => void;
+  saveActiveSelectionChannel: (name?: string) => void;
+  loadSavedSelectionChannel: (channelId: string) => void;
+  deleteSavedSelectionChannel: (channelId: string) => void;
+  copySelectionToLayer: () => Promise<void>;
+  cutSelectionToLayer: () => Promise<void>;
   applyCropRect: (crop: CropRect | null) => void;
   updateTransform: (patch: Partial<TransformParams>, historyLabel?: string) => void;
+  freeTransformActive: boolean;
+  setFreeTransformActive: (v: boolean) => void;
+  showRulers: boolean;
+  setShowRulers: (v: boolean) => void;
+  showGrid: boolean;
+  setShowGrid: (v: boolean) => void;
+  snapToGuides: boolean;
+  setSnapToGuides: (v: boolean) => void;
+  addCanvasGuide: (axis: 'h' | 'v', position: number) => void;
+  updateCanvasGuide: (id: string, position: number) => void;
+  removeCanvasGuide: (id: string) => void;
+  clearCanvasGuides: () => void;
+  channelVisibility: ChannelVisibility;
+  setChannelVisibility: (cv: ChannelVisibility) => void;
+  screenMode: ScreenDisplayMode;
+  setScreenMode: (m: ScreenDisplayMode) => void;
+  workspaceArrangement: WorkspaceArrangement;
+  setWorkspaceArrangement: (a: WorkspaceArrangement) => void;
+  createNewDocument: (name: string, width: number, height: number, fillMode: 'white' | 'dark' | 'transparent' | 'custom', customColor?: string) => void;
+  resizeActiveDocument: (width: number, height: number) => Promise<void>;
+  resizeActiveCanvas: (width: number, height: number, anchor: CanvasAnchor9, fill: string | 'transparent') => Promise<void>;
+  savePenPath: (points: Array<{ x: number; y: number }>, closed: boolean, name?: string) => void;
+  strokeSavedPath: (pathId: string) => Promise<void>;
+  selectionFromSavedPath: (pathId: string) => void;
+  deleteSavedPath: (pathId: string) => void;
+  applyLiquifyResult: (dataUrl: string) => void;
+  actionMacros: ActionMacro[];
+  isRecordingAction: boolean;
+  recordedSteps: ActionMacroStep[];
+  startRecordingAction: () => void;
+  stopRecordingAction: (name: string) => void;
+  playActionMacro: (macroId: string) => Promise<void>;
+  deleteActionMacro: (macroId: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -195,6 +297,10 @@ interface EditorContextValue {
   jumpToHistory: (index: number) => void;
   createHistorySnapshot: (label?: string) => void;
   truncateFutureHistory: () => void;
+  globalHistory: GlobalHistoryEntry[];
+  globalHistoryIndex: number;
+  jumpToGlobalHistory: (index: number) => void;
+  truncateGlobalFutureHistory: () => void;
   sampledColor: string;
   setSampledColor: (hex: string) => void;
 
@@ -218,6 +324,10 @@ interface EditorContextValue {
   applyTemplateToDocument: (tpl: TemplateDefinition, customHeadline?: string, customSubheadline?: string) => Promise<void>;
   rightPanelTab: RightPanelTab;
   setRightPanelTab: (tab: RightPanelTab) => void;
+  secondaryRightPanelTab: RightPanelTab | null;
+  setSecondaryRightPanelTab: (tab: RightPanelTab | null) => void;
+  rightPanelCollapsed: boolean;
+  setRightPanelCollapsed: (v: boolean) => void;
   savedWorkspacePreset: string;
   saveWorkspaceLayout: (name: string) => void;
   savedLayouts: Array<{ name: string; rightPanelTab: RightPanelTab; showBottomFilmstrip: boolean; showLeftToolbar: boolean }>;
@@ -244,6 +354,14 @@ interface EditorContextValue {
   setSettingsModalOpen: (v: boolean) => void;
   cameraModalOpen: boolean;
   setCameraModalOpen: (v: boolean) => void;
+  newDocModalOpen: boolean;
+  setNewDocModalOpen: (v: boolean) => void;
+  imageSizeModalOpen: boolean;
+  setImageSizeModalOpen: (v: boolean) => void;
+  canvasSizeModalOpen: boolean;
+  setCanvasSizeModalOpen: (v: boolean) => void;
+  liquifyModalOpen: boolean;
+  setLiquifyModalOpen: (v: boolean) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -338,9 +456,19 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeTool, setActiveTool] = useState<ToolId>('move');
   const [brushSize, setBrushSize] = useState<number>(24);
   const [brushColor, setBrushColor] = useState<string>('#f59e0b');
+  const [backgroundColor, setBackgroundColor] = useState<string>('#ffffff');
   const [brushOpacity, setBrushOpacity] = useState<number>(85);
-  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'line'>('rounded');
+  const [brushHardness, setBrushHardness] = useState<number>(80);
+  const [brushFlow, setBrushFlow] = useState<number>(100);
+  const [dodgeBurnMode, setDodgeBurnMode] = useState<'dodge' | 'burn' | 'sponge'>('dodge');
+  const [quickMaskMode, setQuickMaskMode] = useState<boolean>(false);
+  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'badge' | 'line'>('rounded');
   const [toolTolerance, setToolTolerance] = useState<number>(32);
+  const [wandContiguous, setWandContiguous] = useState<boolean>(true);
+  const [gradientType, setGradientType] = useState<'linear' | 'radial'>('linear');
+  const [clonePickMode, setClonePickMode] = useState<boolean>(false);
+  const [selectionMode, setSelectionMode] = useState<SelectionCombineMode>('new');
+  const [selectionFeather, setSelectionFeather] = useState<number>(0);
   const [cropAspectRatio, setCropAspectRatio] = useState<'free' | '1:1' | '4:5' | '16:9' | '3:4'>('free');
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -353,11 +481,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isPaintingMask, setIsPaintingMask] = useState<boolean>(false);
   const [maskPaintMode, setMaskPaintMode] = useState<'reveal' | 'hide'>('reveal');
 
+  const [freeTransformActive, setFreeTransformActive] = useState<boolean>(false);
+  const [showRulers, setShowRulers] = useState<boolean>(true);
+  const [showGrid, setShowGrid] = useState<boolean>(false);
+  const [snapToGuides, setSnapToGuides] = useState<boolean>(true);
+  const [channelVisibility, setChannelVisibility] = useState<ChannelVisibility>({ r: true, g: true, b: true });
+  const [screenMode, setScreenMode] = useState<ScreenDisplayMode>('standard');
+  const [workspaceArrangement, setWorkspaceArrangement] = useState<WorkspaceArrangement>('single');
+
+  const [customActionMacros, setCustomActionMacros] = useState<ActionMacro[]>(() =>
+    loadLocalMeta<ActionMacro[]>('custom_action_macros', [])
+  );
+  const [isRecordingAction, setIsRecordingAction] = useState<boolean>(false);
+  const [recordedSteps, setRecordedSteps] = useState<ActionMacroStep[]>([]);
+  const isRecordingActionRef = useRef<boolean>(false);
+  isRecordingActionRef.current = isRecordingAction;
+
   const [isProcessingAi, setIsProcessingAi] = useState<boolean>(false);
   const [aiStatusMessage, setAiStatusMessage] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('presets');
+  const [secondaryRightPanelTab, setSecondaryRightPanelTab] = useState<RightPanelTab | null>(null);
+  const [rightPanelCollapsed, setRightPanelCollapsed] = useState<boolean>(false);
   const [showBottomFilmstrip, setShowBottomFilmstrip] = useState<boolean>(true);
   const [showLeftToolbar, setShowLeftToolbar] = useState<boolean>(true);
   const [savedWorkspacePreset, setSavedWorkspacePreset] = useState<string>('Preset Studio');
@@ -380,14 +526,101 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [cameraModalOpen, setCameraModalOpen] = useState<boolean>(false);
+  const [newDocModalOpen, setNewDocModalOpen] = useState<boolean>(false);
+  const [imageSizeModalOpen, setImageSizeModalOpen] = useState<boolean>(false);
+  const [canvasSizeModalOpen, setCanvasSizeModalOpen] = useState<boolean>(false);
+  const [liquifyModalOpen, setLiquifyModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+
+  const [globalHistoryState, setGlobalHistoryState] = useState<GlobalHistoryState>(() =>
+    createInitialGlobalHistoryState({
+      theme: loadLocalMeta<ThemeMode>('theme', 'dark'),
+      platformMode: 'auto',
+      comparisonMode: 'none',
+      cropAspectRatio: 'free',
+      brushSize: 24,
+      brushColor: '#f59e0b',
+      brushOpacity: 85,
+      toolTolerance: 32,
+      showBottomFilmstrip: true,
+      showLeftToolbar: true,
+      rightPanelTab: 'presets',
+      activeTool: 'move',
+    })
+  );
+
+  const settingsRef = useRef<EditorSettingsSnapshot>({
+    theme,
+    platformMode,
+    comparisonMode,
+    cropAspectRatio,
+    brushSize,
+    brushColor,
+    brushOpacity,
+    toolTolerance,
+    showBottomFilmstrip,
+    showLeftToolbar,
+    rightPanelTab,
+    activeTool,
+  });
+  settingsRef.current = {
+    theme,
+    platformMode,
+    comparisonMode,
+    cropAspectRatio,
+    brushSize,
+    brushColor,
+    brushOpacity,
+    toolTolerance,
+    showBottomFilmstrip,
+    showLeftToolbar,
+    rightPanelTab,
+    activeTool,
+  };
+
+  const documentsRef = useRef<PhotoDocument[]>(documents);
+  documentsRef.current = documents;
+  const activeDocIdRef = useRef<string | null>(activeDocId);
+  activeDocIdRef.current = activeDocId;
+  const globalHistoryRef = useRef<GlobalHistoryState>(globalHistoryState);
+  globalHistoryRef.current = globalHistoryState;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToastMessage(null), 3200);
   }, []);
+
+  const recordGlobalHistory = useCallback(
+    (params: {
+      label: string;
+      kind: 'image' | 'settings';
+      doc?: PhotoDocument | null;
+      nextSettings?: Partial<EditorSettingsSnapshot>;
+      coalesceMs?: number;
+    }) => {
+      const mergedSettings: EditorSettingsSnapshot = {
+        ...settingsRef.current,
+        ...(params.nextSettings ?? {}),
+      };
+      settingsRef.current = mergedSettings;
+      const targetDoc =
+        params.doc !== undefined
+          ? params.doc
+          : documentsRef.current.find((d) => d.id === (activeDocIdRef.current ?? documentsRef.current[0]?.id)) ?? null;
+      const nextState = pushGlobalHistoryEntry(globalHistoryRef.current, {
+        label: params.label,
+        kind: params.kind,
+        documentSnapshot: captureDocumentSnapshot(targetDoc),
+        settings: mergedSettings,
+        coalesceMs: params.coalesceMs,
+      });
+      globalHistoryRef.current = nextState;
+      setGlobalHistoryState(nextState);
+    },
+    []
+  );
 
   // Listen to OS/browser prefers-color-scheme changes for System Theme mode
   useEffect(() => {
@@ -417,20 +650,155 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const setThemeMode = useCallback(
     (m: ThemeMode) => {
+      if (m === settingsRef.current.theme) return;
       setTheme(m);
       const nextResolved = resolveThemeMode(m, systemPrefersDark);
+      const label =
+        m === 'system'
+          ? `Settings: System Theme (${nextResolved === 'dark' ? 'Dark' : 'Light'})`
+          : `Settings: ${nextResolved === 'dark' ? 'Dark' : 'Light'} Mode`;
+      recordGlobalHistory({ label, kind: 'settings', nextSettings: { theme: m } });
       showToast(
         m === 'system'
           ? `Theme synced to System (${nextResolved === 'dark' ? 'Dark' : 'Light'})`
           : `Switched to ${nextResolved === 'dark' ? 'Dark' : 'Light'} mode`
       );
     },
-    [showToast, systemPrefersDark]
+    [recordGlobalHistory, showToast, systemPrefersDark]
   );
 
   const toggleTheme = useCallback(() => {
-    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
-  }, [resolvedTheme]);
+    const next: ThemeMode = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    recordGlobalHistory({
+      label: `Settings: ${next === 'dark' ? 'Dark' : 'Light'} Mode`,
+      kind: 'settings',
+      nextSettings: { theme: next },
+    });
+  }, [recordGlobalHistory, resolvedTheme]);
+
+  const setPlatformModeTracked = useCallback(
+    (m: WorkspacePlatformMode) => {
+      if (m === settingsRef.current.platformMode) return;
+      setPlatformMode(m);
+      recordGlobalHistory({
+        label: `Settings: Layout (${m})`,
+        kind: 'settings',
+        nextSettings: { platformMode: m },
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setComparisonModeTracked = useCallback(
+    (m: ComparisonMode) => {
+      if (m === settingsRef.current.comparisonMode) return;
+      setComparisonMode(m);
+      recordGlobalHistory({
+        label: `Settings: View (${m})`,
+        kind: 'settings',
+        nextSettings: { comparisonMode: m },
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setCropAspectRatioTracked = useCallback(
+    (r: 'free' | '1:1' | '4:5' | '16:9' | '3:4') => {
+      if (r === settingsRef.current.cropAspectRatio) return;
+      setCropAspectRatio(r);
+      recordGlobalHistory({
+        label: `Settings: Crop Aspect (${r})`,
+        kind: 'settings',
+        nextSettings: { cropAspectRatio: r },
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setBrushSizeTracked = useCallback(
+    (s: number) => {
+      const clamped = Math.max(1, Math.min(150, s));
+      if (clamped === settingsRef.current.brushSize) return;
+      setBrushSize(clamped);
+      recordGlobalHistory({
+        label: 'Settings: Brush Size',
+        kind: 'settings',
+        nextSettings: { brushSize: clamped },
+        coalesceMs: 450,
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setBrushColorTracked = useCallback(
+    (c: string) => {
+      if (c === settingsRef.current.brushColor) return;
+      setBrushColor(c);
+      recordGlobalHistory({
+        label: `Settings: Brush Color (${c})`,
+        kind: 'settings',
+        nextSettings: { brushColor: c },
+        coalesceMs: 350,
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setBrushOpacityTracked = useCallback(
+    (o: number) => {
+      const clamped = Math.max(1, Math.min(100, o));
+      if (clamped === settingsRef.current.brushOpacity) return;
+      setBrushOpacity(clamped);
+      recordGlobalHistory({
+        label: 'Settings: Brush Opacity',
+        kind: 'settings',
+        nextSettings: { brushOpacity: clamped },
+        coalesceMs: 450,
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setToolToleranceTracked = useCallback(
+    (t: number) => {
+      if (t === settingsRef.current.toolTolerance) return;
+      setToolTolerance(t);
+      recordGlobalHistory({
+        label: 'Settings: Selection Tolerance',
+        kind: 'settings',
+        nextSettings: { toolTolerance: t },
+        coalesceMs: 450,
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setShowBottomFilmstripTracked = useCallback(
+    (v: boolean) => {
+      if (v === settingsRef.current.showBottomFilmstrip) return;
+      setShowBottomFilmstrip(v);
+      recordGlobalHistory({
+        label: `Settings: ${v ? 'Show' : 'Hide'} Filmstrip`,
+        kind: 'settings',
+        nextSettings: { showBottomFilmstrip: v },
+      });
+    },
+    [recordGlobalHistory]
+  );
+
+  const setShowLeftToolbarTracked = useCallback(
+    (v: boolean) => {
+      if (v === settingsRef.current.showLeftToolbar) return;
+      setShowLeftToolbar(v);
+      recordGlobalHistory({
+        label: `Settings: ${v ? 'Show' : 'Hide'} Toolbar`,
+        kind: 'settings',
+        nextSettings: { showLeftToolbar: v },
+      });
+    },
+    [recordGlobalHistory]
+  );
 
   // Responsive viewport listener
   useEffect(() => {
@@ -462,8 +830,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (defaultSample.exif) {
           doc.exif = { ...defaultSample.exif };
         }
+        documentsRef.current = [doc];
+        activeDocIdRef.current = doc.id;
         setDocuments([doc]);
         setActiveDocId(doc.id);
+        const initState = createInitialGlobalHistoryState(settingsRef.current, doc);
+        globalHistoryRef.current = initState;
+        setGlobalHistoryState(initState);
       } catch {
         // Fallback if sample fails
       }
@@ -546,33 +919,43 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updater: (doc: PhotoDocument) => PhotoDocument,
       historyLabel?: string
     ) => {
-      setDocuments((prev) =>
-        prev.map((doc) => {
-          if (doc.id !== (activeDocId ?? prev[0]?.id)) return doc;
-          const updated = updater(doc);
-          updated.updatedAt = Date.now();
-          if (historyLabel) {
-            const entry: HistoryEntry = {
-              id: makeId('hist'),
-              label: historyLabel,
-              timestamp: Date.now(),
-              presetId: updated.activePresetId,
-              presetIntensity: updated.presetIntensity,
-              manualAdjustments: structuredClone(updated.manualAdjustments),
-              layers: structuredClone(updated.layers),
-              crop: updated.crop ? { ...updated.crop } : null,
-              transform: updated.transform ? { ...updated.transform } : { ...DEFAULT_TRANSFORM },
-            };
-            const truncated = updated.history.slice(0, updated.historyIndex + 1);
-            const nextHistory = [...truncated, entry].slice(-30);
-            updated.history = nextHistory;
-            updated.historyIndex = nextHistory.length - 1;
-          }
-          return updated;
-        })
-      );
+      const targetId = activeDocIdRef.current ?? documentsRef.current[0]?.id;
+      let mutatedTarget: PhotoDocument | null = null;
+      const nextDocs = documentsRef.current.map((doc) => {
+        if (doc.id !== targetId) return doc;
+        const updated = updater(doc);
+        updated.updatedAt = Date.now();
+        if (historyLabel) {
+          const entry: HistoryEntry = {
+            id: makeId('hist'),
+            label: historyLabel,
+            timestamp: Date.now(),
+            presetId: updated.activePresetId,
+            presetIntensity: updated.presetIntensity,
+            manualAdjustments: structuredClone(updated.manualAdjustments),
+            layers: structuredClone(updated.layers),
+            crop: updated.crop ? { ...updated.crop } : null,
+            transform: updated.transform ? { ...updated.transform } : { ...DEFAULT_TRANSFORM },
+          };
+          const truncated = updated.history.slice(0, updated.historyIndex + 1);
+          const nextHistory = [...truncated, entry].slice(-30);
+          updated.history = nextHistory;
+          updated.historyIndex = nextHistory.length - 1;
+        }
+        mutatedTarget = updated;
+        return updated;
+      });
+      documentsRef.current = nextDocs;
+      setDocuments(nextDocs);
+      if (historyLabel && mutatedTarget) {
+        recordGlobalHistory({
+          label: historyLabel,
+          kind: 'image',
+          doc: mutatedTarget,
+        });
+      }
     },
-    [activeDocId]
+    [recordGlobalHistory]
   );
 
   const openSamplePhoto = useCallback(async (url: string, name: string) => {
@@ -582,8 +965,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (sampleMeta?.exif) {
       doc.exif = { ...sampleMeta.exif };
     }
-    setDocuments((prev) => [...prev, doc]);
+    const nextDocs = [...documentsRef.current, doc];
+    documentsRef.current = nextDocs;
+    activeDocIdRef.current = doc.id;
+    setDocuments(nextDocs);
     setActiveDocId(doc.id);
+    recordGlobalHistory({ label: `Open ${name}`, kind: 'image', doc });
     setRecommendations([]);
     setRecommendationSummary(null);
     setAutoCropSuggestions([]);
@@ -591,7 +978,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setZoom(1);
     setPan({ x: 0, y: 0 });
     showToast(`Opened ${name}`);
-  }, [showToast]);
+  }, [recordGlobalHistory, showToast]);
 
   const openCapturedPhoto = useCallback(
     async (dataUrl: string, width: number, height: number, name: string) => {
@@ -602,8 +989,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       await saveProjectToDb(doc);
       setSavedProjects((prev) => [doc, ...prev]);
-      setDocuments((prev) => [...prev, doc]);
+      const nextDocs = [...documentsRef.current, doc];
+      documentsRef.current = nextDocs;
+      activeDocIdRef.current = doc.id;
+      setDocuments(nextDocs);
       setActiveDocId(doc.id);
+      recordGlobalHistory({ label: `Open ${name}`, kind: 'image', doc });
       setRecommendations([]);
       setRecommendationSummary(null);
       setAutoCropSuggestions([]);
@@ -613,7 +1004,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setAndroidEditorOpen(true);
       showToast(`Captured "${name}" — ready to edit`);
     },
-    [showToast]
+    [recordGlobalHistory, showToast]
   );
 
   const importImageFiles = useCallback(async (files: FileList | File[]) => {
@@ -628,8 +1019,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           history: parsed.document.history ?? [],
           historyIndex: Math.max(0, (parsed.document.history?.length ?? 1) - 1),
         };
-        setDocuments((prev) => [...prev, restored]);
+        const nextDocs = [...documentsRef.current, restored];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = restored.id;
+        setDocuments(nextDocs);
         setActiveDocId(restored.id);
+        recordGlobalHistory({ label: `Open ${restored.name}`, kind: 'image', doc: restored });
         showToast(`Opened project ${restored.name}`);
         continue;
       }
@@ -638,8 +1033,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (loaded.exif) {
         doc.exif = loaded.exif;
       }
-      setDocuments((prev) => [...prev, doc]);
+      const nextDocs = [...documentsRef.current, doc];
+      documentsRef.current = nextDocs;
+      activeDocIdRef.current = doc.id;
+      setDocuments(nextDocs);
       setActiveDocId(doc.id);
+      recordGlobalHistory({ label: `Import ${loaded.name}`, kind: 'image', doc });
       setRecommendations([]);
       setRecommendationSummary(null);
       setZoom(1);
@@ -650,7 +1049,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : `Imported ${loaded.name}`
       );
     }
-  }, [showToast]);
+  }, [recordGlobalHistory, showToast]);
 
   const closeDocument = useCallback((id: string) => {
     setDocuments((prev) => {
@@ -736,6 +1135,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         preset ? `Preset: ${preset.name}` : 'Clear Preset'
       );
+      if (isRecordingActionRef.current && presetId) {
+        setRecordedSteps((prev) => [
+          ...prev,
+          {
+            kind: 'preset',
+            label: preset ? `Apply ${preset.name}` : 'Apply Preset',
+            payload: { presetId, intensity },
+          },
+        ]);
+      }
       if (presetId) {
         setRecentPresetIds((prev) => {
           const next = [presetId, ...prev.filter((id) => id !== presetId)].slice(0, 14);
@@ -758,14 +1167,20 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const resetAllEdits = useCallback(() => {
-    setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id !== (activeDocId ?? prev[0]?.id)) return doc;
-        return buildResetAllDocument(doc);
-      })
-    );
+    const targetId = activeDocIdRef.current ?? documentsRef.current[0]?.id;
+    let resetDoc: PhotoDocument | null = null;
+    const nextDocs = documentsRef.current.map((doc) => {
+      if (doc.id !== targetId) return doc;
+      resetDoc = buildResetAllDocument(doc);
+      return resetDoc;
+    });
+    documentsRef.current = nextDocs;
+    setDocuments(nextDocs);
+    if (resetDoc) {
+      recordGlobalHistory({ label: 'Reset All Adjustments', kind: 'image', doc: resetDoc });
+    }
     showToast('Reset all adjustments to original (history preserved)');
-  }, [activeDocId, showToast]);
+  }, [recordGlobalHistory, showToast]);
 
   const toggleFavoritePreset = useCallback((presetId: string) => {
     setFavoritePresetIds((prev) => {
@@ -1028,6 +1443,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }),
           `Auto Enhance (${mode})`
         );
+        if (isRecordingActionRef.current) {
+          setRecordedSteps((prev) => [
+            ...prev,
+            { kind: 'auto-enhance', label: `Auto-Enhance (${mode})`, payload: { mode } },
+          ]);
+        }
         showToast(`Applied ${mode} Auto Enhance`);
       } catch (err) {
         setAiError(err instanceof Error ? err.message : 'Auto Enhance failed');
@@ -1064,6 +1485,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         label
       );
+      if (isRecordingActionRef.current) {
+        setRecordedSteps((prev) => [
+          ...prev,
+          {
+            kind: 'adjustment',
+            label: label || 'Adjust Parameters',
+            payload: patch as Record<string, unknown>,
+          },
+        ]);
+      }
     },
     [mutateActiveDoc]
   );
@@ -1177,6 +1608,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const [item] = next.splice(idx, 1);
         next.splice(targetIdx, 0, item);
         return { ...doc, layers: next };
+      }, 'Reorder Layers');
+    },
+    [mutateActiveDoc]
+  );
+
+  const reorderLayer = useCallback(
+    (sourceLayerId: string, targetLayerId: string) => {
+      if (sourceLayerId === targetLayerId) return;
+      mutateActiveDoc((doc) => {
+        const fromIdx = doc.layers.findIndex((l) => l.id === sourceLayerId);
+        const toIdx = doc.layers.findIndex((l) => l.id === targetLayerId);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return doc;
+        const next = [...doc.layers];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return { ...doc, layers: next, selectedLayerId: sourceLayerId };
       }, 'Reorder Layers');
     },
     [mutateActiveDoc]
@@ -1325,43 +1772,67 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc, activePreset, showToast]
   );
 
-  const importImageAsLayer = useCallback(
-    async (file: File) => {
+  const importImagesAsLayers = useCallback(
+    async (files: FileList | File[]) => {
       if (!activeDoc) return;
+      const list = Array.from(files).filter(
+        (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name)
+      );
+      if (list.length === 0) {
+        showToast('Select valid image files to stack as layers');
+        return;
+      }
       try {
-        const loaded = await fileToDataUrl(file, 2400);
-        const layerId = makeId('layer');
-        const cleanName = loaded.name.replace(/\.[^.]+$/, '') || 'Stacked Image';
+        const createdLayers: LayerItem[] = [];
+        for (let i = 0; i < list.length; i += 1) {
+          const file = list[i];
+          const loaded = await fileToDataUrl(file, 2400);
+          const layerId = makeId('layer');
+          const cleanName = loaded.name.replace(/\.[^.]+$/, '') || `Stacked Image ${i + 1}`;
+          const offset = (i % 4) * 0.03;
+          createdLayers.unshift({
+            id: layerId,
+            name: cleanName,
+            type: 'image',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            fillOpacity: 100,
+            blendMode: 'source-over',
+            rasterDataUrl: loaded.dataUrl,
+            x: 0.08 + offset,
+            y: 0.08 + offset,
+            width: 0.82,
+            height: 0.82,
+          });
+        }
         mutateActiveDoc(
           (doc) => ({
             ...doc,
-            layers: [
-              {
-                id: layerId,
-                name: cleanName,
-                type: 'image',
-                visible: true,
-                locked: false,
-                opacity: 100,
-                blendMode: 'source-over',
-                rasterDataUrl: loaded.dataUrl,
-                x: 0.1,
-                y: 0.1,
-                width: 0.8,
-                height: 0.8,
-              },
-              ...doc.layers,
-            ],
-            selectedLayerId: layerId,
+            layers: [...createdLayers, ...doc.layers],
+            selectedLayerId: createdLayers[0].id,
           }),
-          `Add Layer: ${cleanName}`
+          createdLayers.length === 1
+            ? `Add Layer: ${createdLayers[0].name}`
+            : `Stack ${createdLayers.length} Image Layers`
         );
-        showToast(`Added "${cleanName}" as stacked layer`);
+        showToast(
+          createdLayers.length === 1
+            ? `Added "${createdLayers[0].name}" as stacked layer`
+            : `Stacked ${createdLayers.length} images onto canvas`
+        );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Could not import image layer');
+        showToast(err instanceof Error ? err.message : 'Could not stack image layers');
       }
     },
     [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const importImageAsLayer = useCallback(
+    async (file: File) => {
+      await importImagesAsLayers([file]);
+    },
+    [importImagesAsLayers]
   );
 
   const applyCropRect = useCallback(
@@ -1384,8 +1855,693 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         historyLabel
       );
+      if (isRecordingActionRef.current && patch.rotation90 !== undefined) {
+        setRecordedSteps((prev) => [
+          ...prev,
+          {
+            kind: 'rotate',
+            label: historyLabel || `Rotate ${patch.rotation90}°`,
+            payload: { rotation90: patch.rotation90 },
+          },
+        ]);
+      }
     },
     [mutateActiveDoc]
+  );
+
+  // Photoshop Layer Styles, Clipping Mask, Merge Down & Flatten Image
+  const updateLayerEffects = useCallback(
+    (layerId: string, effects: LayerEffects, pushHist = true) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) => (l.id === layerId ? { ...l, effects } : l)),
+        }),
+        pushHist ? 'Update Layer Effects (fx)' : undefined
+      );
+    },
+    [mutateActiveDoc]
+  );
+
+  const toggleClippingMask = useCallback(
+    (layerId: string) => {
+      mutateActiveDoc((doc) => {
+        const target = doc.layers.find((l) => l.id === layerId);
+        if (!target) return doc;
+        return {
+          ...doc,
+          layers: doc.layers.map((l) =>
+            l.id === layerId ? { ...l, clippingMask: !l.clippingMask } : l
+          ),
+        };
+      }, 'Toggle Clipping Mask');
+    },
+    [mutateActiveDoc]
+  );
+
+  const mergeDownLayer = useCallback(
+    async (layerId: string) => {
+      if (!activeDoc) return;
+      const idx = activeDoc.layers.findIndex((l) => l.id === layerId);
+      if (idx === -1 || idx >= activeDoc.layers.length - 1) {
+        showToast('Select a layer above another layer to Merge Down');
+        return;
+      }
+      const upper = activeDoc.layers[idx];
+      const lower = activeDoc.layers[idx + 1];
+      const tempDoc: PhotoDocument = {
+        ...activeDoc,
+        activePresetId: null,
+        presetIntensity: 0,
+        manualAdjustments: {},
+        crop: null,
+        transform: { ...DEFAULT_TRANSFORM },
+        layers: [
+          { ...upper, visible: true },
+          lower.type === 'image' && !lower.rasterDataUrl
+            ? { ...lower, visible: true, rasterDataUrl: activeDoc.originalDataUrl }
+            : { ...lower, visible: true },
+        ],
+      };
+      const mergedCanvas = document.createElement('canvas');
+      await renderDocumentToCanvas(mergedCanvas, {
+        originalDataUrl: tempDoc.originalDataUrl,
+        width: tempDoc.width,
+        height: tempDoc.height,
+        activePreset: null,
+        presetIntensity: 0,
+        manualAdjustments: {},
+        layers: tempDoc.layers,
+        crop: null,
+        transform: { ...DEFAULT_TRANSFORM },
+        maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
+        applyEdits: true,
+      });
+      const mergedUrl = mergedCanvas.toDataURL('image/png');
+      const isBaseTarget = lower.type === 'image' && !lower.rasterDataUrl;
+      mutateActiveDoc((doc) => {
+        const nextLayers = doc.layers
+          .filter((l) => l.id !== upper.id)
+          .map((l) =>
+            l.id === lower.id
+              ? {
+                  ...l,
+                  name: `${lower.name} + ${upper.name}`,
+                  type: isBaseTarget ? ('image' as const) : ('paint' as const),
+                  rasterDataUrl: isBaseTarget ? undefined : mergedUrl,
+                  x: 0,
+                  y: 0,
+                  width: 1,
+                  height: 1,
+                }
+              : l
+          );
+        return {
+          ...doc,
+          originalDataUrl: isBaseTarget ? mergedUrl : doc.originalDataUrl,
+          layers: nextLayers,
+          selectedLayerId: lower.id,
+        };
+      }, `Merge Down: ${upper.name}`);
+      showToast(`Merged "${upper.name}" into "${lower.name}"`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const flattenAllLayers = useCallback(async () => {
+    if (!activeDoc) return;
+    const flatCanvas = document.createElement('canvas');
+    await renderDocumentToCanvas(flatCanvas, {
+      originalDataUrl: activeDoc.originalDataUrl,
+      width: activeDoc.width,
+      height: activeDoc.height,
+      activePreset,
+      presetIntensity: activeDoc.presetIntensity,
+      manualAdjustments: activeDoc.manualAdjustments,
+      layers: activeDoc.layers,
+      crop: activeDoc.crop,
+      transform: activeDoc.transform,
+      maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
+      applyEdits: true,
+    });
+    const flatUrl = flatCanvas.toDataURL('image/png');
+    const baseId = makeId('layer');
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        originalDataUrl: flatUrl,
+        width: flatCanvas.width,
+        height: flatCanvas.height,
+        activePresetId: null,
+        presetIntensity: 100,
+        manualAdjustments: {},
+        crop: null,
+        transform: { ...DEFAULT_TRANSFORM },
+        layers: [
+          {
+            id: baseId,
+            name: 'Flattened Background',
+            type: 'image',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+          },
+        ],
+        selectedLayerId: baseId,
+      }),
+      'Flatten Image'
+    );
+    showToast('Flattened all visible layers into Background');
+  }, [activeDoc, activePreset, mutateActiveDoc, showToast]);
+
+  // Foreground / Background swatches & Brush actions
+  const swapFgBgColors = useCallback(() => {
+    setBrushColor(backgroundColor);
+    setBackgroundColor(brushColor);
+    showToast('Swapped Foreground / Background colors');
+  }, [backgroundColor, brushColor, showToast]);
+
+  const resetFgBgColors = useCallback(() => {
+    setBrushColor('#000000');
+    setBackgroundColor('#ffffff');
+    showToast('Reset colors to Black / White');
+  }, [showToast]);
+
+  // New Document, Image Size & Canvas Size
+  const createNewDocument = useCallback(
+    (
+      name: string,
+      width: number,
+      height: number,
+      fillMode: 'white' | 'dark' | 'transparent' | 'custom',
+      customColor = '#ffffff'
+    ) => {
+      const cleanW = Math.max(64, Math.min(4800, Math.round(width)));
+      const cleanH = Math.max(64, Math.min(4800, Math.round(height)));
+      const dataUrl = createBlankDocumentDataUrl(cleanW, cleanH, fillMode, customColor);
+      const doc = createDocumentFromData(name.trim() || 'Untitled.pmaster', dataUrl, cleanW, cleanH);
+      const nextDocs = [...documentsRef.current, doc];
+      documentsRef.current = nextDocs;
+      activeDocIdRef.current = doc.id;
+      setDocuments(nextDocs);
+      setActiveDocId(doc.id);
+      recordGlobalHistory({ label: `New Document (${cleanW}×${cleanH})`, kind: 'image', doc });
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      showToast(`Created ${doc.name} (${cleanW}×${cleanH})`);
+    },
+    [recordGlobalHistory, showToast]
+  );
+
+  const resizeActiveDocument = useCallback(
+    async (width: number, height: number) => {
+      if (!activeDoc) return;
+      const w = Math.max(16, Math.min(4800, Math.round(width)));
+      const h = Math.max(16, Math.min(4800, Math.round(height)));
+      const resizedUrl = await resizeDataUrlImage(activeDoc.originalDataUrl, w, h);
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          originalDataUrl: resizedUrl,
+          width: w,
+          height: h,
+        }),
+        `Image Size (${w}×${h})`
+      );
+      showToast(`Resampled image to ${w}×${h}px`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const resizeActiveCanvas = useCallback(
+    async (
+      width: number,
+      height: number,
+      anchor: CanvasAnchor9,
+      fill: string | 'transparent'
+    ) => {
+      if (!activeDoc) return;
+      const w = Math.max(16, Math.min(4800, Math.round(width)));
+      const h = Math.max(16, Math.min(4800, Math.round(height)));
+      const nextUrl = await resizeDataUrlCanvasBounds(
+        activeDoc.originalDataUrl,
+        activeDoc.width,
+        activeDoc.height,
+        w,
+        h,
+        anchor,
+        fill
+      );
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          originalDataUrl: nextUrl,
+          width: w,
+          height: h,
+        }),
+        `Canvas Size (${w}×${h})`
+      );
+      showToast(`Resized canvas to ${w}×${h}px`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  // Guides, Selections, Channels, Paths & Liquify
+  const addCanvasGuide = useCallback(
+    (axis: 'h' | 'v', position: number) => {
+      const clamped = Math.max(0.01, Math.min(0.99, position));
+      const guide: CanvasGuide = { id: makeId('guide'), axis, position: clamped };
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        guides: [...(doc.guides ?? []), guide],
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const updateCanvasGuide = useCallback(
+    (id: string, position: number) => {
+      const clamped = Math.max(0.005, Math.min(0.995, position));
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        guides: (doc.guides ?? []).map((g) => (g.id === id ? { ...g, position: clamped } : g)),
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const removeCanvasGuide = useCallback(
+    (id: string) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        guides: (doc.guides ?? []).filter((g) => g.id !== id),
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const clearCanvasGuides = useCallback(() => {
+    mutateActiveDoc((doc) => ({ ...doc, guides: [] }));
+    showToast('Cleared canvas guides');
+  }, [mutateActiveDoc, showToast]);
+
+  const invertActiveSelection = useCallback(() => {
+    if (!selection) {
+      setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' });
+      showToast('Selected All');
+      return;
+    }
+    const inverted = invertSelectionMask(selection);
+    setSelection(inverted);
+    showToast(inverted ? 'Inverted selection' : 'Cleared selection');
+  }, [selection, showToast]);
+
+  const modifyActiveSelection = useCallback(
+    (deltaPx: number) => {
+      if (!selection || !activeDoc) return;
+      const modified = modifySelectionBounds(selection, deltaPx, activeDoc.width, activeDoc.height);
+      setSelection(modified);
+      showToast(`${deltaPx >= 0 ? 'Expanded' : 'Contracted'} selection by ${Math.abs(deltaPx)}px`);
+    },
+    [activeDoc, selection, showToast]
+  );
+
+  const saveActiveSelectionChannel = useCallback(
+    (name?: string) => {
+      if (!selection) {
+        showToast('Create a selection first to save as Alpha Channel');
+        return;
+      }
+      const ch: SavedSelectionChannel = {
+        id: makeId('alpha'),
+        name: name?.trim() || `Alpha ${(activeDoc?.savedChannels?.length ?? 0) + 1}`,
+        selection: structuredClone(selection),
+        createdAt: Date.now(),
+      };
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        savedChannels: [ch, ...(doc.savedChannels ?? [])],
+      }));
+      showToast(`Saved selection to ${ch.name}`);
+    },
+    [activeDoc?.savedChannels?.length, mutateActiveDoc, selection, showToast]
+  );
+
+  const loadSavedSelectionChannel = useCallback(
+    (channelId: string) => {
+      const ch = activeDoc?.savedChannels?.find((c) => c.id === channelId);
+      if (!ch) return;
+      setSelection(structuredClone(ch.selection));
+      showToast(`Loaded selection from ${ch.name}`);
+    },
+    [activeDoc?.savedChannels, showToast]
+  );
+
+  const deleteSavedSelectionChannel = useCallback(
+    (channelId: string) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        savedChannels: (doc.savedChannels ?? []).filter((c) => c.id !== channelId),
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const copySelectionToLayer = useCallback(async () => {
+    if (!activeDoc) return;
+    const flat = document.createElement('canvas');
+    await renderDocumentToCanvas(flat, {
+      originalDataUrl: activeDoc.originalDataUrl,
+      width: activeDoc.width,
+      height: activeDoc.height,
+      activePreset,
+      presetIntensity: activeDoc.presetIntensity,
+      manualAdjustments: activeDoc.manualAdjustments,
+      layers: activeDoc.layers,
+      crop: null,
+      transform: activeDoc.transform,
+      maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
+      applyEdits: true,
+    });
+    const out = document.createElement('canvas');
+    out.width = flat.width;
+    out.height = flat.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+
+    if (selection) {
+      ctx.save();
+      ctx.beginPath();
+      if (selection.shape === 'ellipse') {
+        const rx = Math.max(1, (selection.width * out.width) / 2);
+        const ry = Math.max(1, (selection.height * out.height) / 2);
+        ctx.ellipse(
+          selection.x * out.width + rx,
+          selection.y * out.height + ry,
+          rx,
+          ry,
+          0,
+          0,
+          Math.PI * 2
+        );
+      } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
+        selection.points.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x * out.width, p.y * out.height);
+          else ctx.lineTo(p.x * out.width, p.y * out.height);
+        });
+        ctx.closePath();
+      } else {
+        ctx.rect(
+          selection.x * out.width,
+          selection.y * out.height,
+          selection.width * out.width,
+          selection.height * out.height
+        );
+      }
+      ctx.clip();
+      ctx.drawImage(flat, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.drawImage(flat, 0, 0);
+    }
+
+    const layerId = makeId('layer');
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        layers: [
+          {
+            id: layerId,
+            name: selection ? 'Selection Copy' : 'Stamped Visible Layer',
+            type: 'paint',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+            rasterDataUrl: out.toDataURL('image/png'),
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+          },
+          ...doc.layers,
+        ],
+        selectedLayerId: layerId,
+      }),
+      selection ? 'Layer via Copy (Ctrl+J)' : 'Duplicate Visible to Layer'
+    );
+    showToast(selection ? 'Copied selection to new layer' : 'Created duplicate visible layer');
+  }, [activeDoc, activePreset, mutateActiveDoc, selection, showToast]);
+
+  const cutSelectionToLayer = useCallback(async () => {
+    if (!activeDoc || !selection) {
+      showToast('Make a selection first to cut to layer');
+      return;
+    }
+    await copySelectionToLayer();
+    // Punch hole in base canvas inside selection
+    const img = await loadImageElement(activeDoc.originalDataUrl);
+    const c = document.createElement('canvas');
+    c.width = activeDoc.width;
+    c.height = activeDoc.height;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    if (selection.shape === 'ellipse') {
+      const rx = Math.max(1, (selection.width * c.width) / 2);
+      const ry = Math.max(1, (selection.height * c.height) / 2);
+      ctx.ellipse(
+        selection.x * c.width + rx,
+        selection.y * c.height + ry,
+        rx,
+        ry,
+        0,
+        0,
+        Math.PI * 2
+      );
+    } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
+      selection.points.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(p.x * c.width, p.y * c.height);
+        else ctx.lineTo(p.x * c.width, p.y * c.height);
+      });
+      ctx.closePath();
+    } else {
+      ctx.rect(
+        selection.x * c.width,
+        selection.y * c.height,
+        selection.width * c.width,
+        selection.height * c.height
+      );
+    }
+    ctx.fill();
+    ctx.restore();
+    mutateActiveDoc((doc) => ({
+      ...doc,
+      originalDataUrl: c.toDataURL('image/png'),
+    }), 'Layer via Cut');
+    showToast('Cut selection to new layer');
+  }, [activeDoc, copySelectionToLayer, mutateActiveDoc, selection, showToast]);
+
+  const savePenPath = useCallback(
+    (points: Array<{ x: number; y: number }>, closed: boolean, name?: string) => {
+      if (points.length < 2) return;
+      const item: VectorPathItem = {
+        id: makeId('path'),
+        name: name?.trim() || `Work Path ${(activeDoc?.savedPaths?.length ?? 0) + 1}`,
+        points,
+        closed,
+        createdAt: Date.now(),
+      };
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        savedPaths: [item, ...(doc.savedPaths ?? [])],
+      }), 'Save Pen Path');
+      showToast(`Saved "${item.name}" to Paths panel`);
+    },
+    [activeDoc?.savedPaths?.length, mutateActiveDoc, showToast]
+  );
+
+  const strokeSavedPath = useCallback(
+    async (pathId: string) => {
+      if (!activeDoc) return;
+      const p = activeDoc.savedPaths?.find((item) => item.id === pathId);
+      if (!p || p.points.length < 2) return;
+      const c = document.createElement('canvas');
+      c.width = activeDoc.width;
+      c.height = activeDoc.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.strokeStyle = brushColor;
+      ctx.lineWidth = Math.max(2, brushSize * 0.35);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = brushOpacity / 100;
+      ctx.beginPath();
+      p.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x * c.width, pt.y * c.height);
+        else ctx.lineTo(pt.x * c.width, pt.y * c.height);
+      });
+      if (p.closed) ctx.closePath();
+      ctx.stroke();
+
+      const layerId = makeId('layer');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            {
+              id: layerId,
+              name: `Stroke: ${p.name}`,
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              blendMode: 'source-over',
+              rasterDataUrl: c.toDataURL('image/png'),
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+            },
+            ...doc.layers,
+          ],
+          selectedLayerId: layerId,
+        }),
+        `Stroke Path: ${p.name}`
+      );
+      showToast(`Stroked "${p.name}" onto new layer`);
+    },
+    [activeDoc, brushColor, brushOpacity, brushSize, mutateActiveDoc, showToast]
+  );
+
+  const selectionFromSavedPath = useCallback(
+    (pathId: string) => {
+      const p = activeDoc?.savedPaths?.find((item) => item.id === pathId);
+      if (!p || p.points.length < 3) return;
+      let minX = 1;
+      let maxX = 0;
+      let minY = 1;
+      let maxY = 0;
+      for (const pt of p.points) {
+        minX = Math.min(minX, pt.x);
+        maxX = Math.max(maxX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxY = Math.max(maxY, pt.y);
+      }
+      const nextMask = new Uint8Array(160 * 160);
+      const resSel = selectionFromBinaryMask(nextMask, 160, 160);
+      void resSel;
+      setSelection({
+        x: minX,
+        y: minY,
+        width: Math.max(0.02, maxX - minX),
+        height: Math.max(0.02, maxY - minY),
+        shape: 'lasso',
+        points: p.points,
+        maskDataUrl: createWandHighlightDataUrl(nextMask, 160, 160),
+      });
+      showToast(`Loaded selection from "${p.name}"`);
+    },
+    [activeDoc?.savedPaths, showToast]
+  );
+
+  const deleteSavedPath = useCallback(
+    (pathId: string) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        savedPaths: (doc.savedPaths ?? []).filter((item) => item.id !== pathId),
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const applyLiquifyResult = useCallback(
+    (dataUrl: string) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          originalDataUrl: dataUrl,
+        }),
+        'Filter: Liquify Warp'
+      );
+      showToast('Applied Liquify mesh warp');
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  // Actions / Macros
+  const actionMacros = useMemo(
+    () => [...customActionMacros, ...BUILTIN_ACTION_MACROS],
+    [customActionMacros]
+  );
+
+  const startRecordingAction = useCallback(() => {
+    setRecordedSteps([]);
+    setIsRecordingAction(true);
+    showToast('Recording Action steps — make edits then click Stop');
+  }, [showToast]);
+
+  const stopRecordingAction = useCallback(
+    (name: string) => {
+      setIsRecordingAction(false);
+      if (recordedSteps.length === 0) {
+        showToast('No steps recorded');
+        return;
+      }
+      const macro: ActionMacro = {
+        id: makeId('macro'),
+        name: name.trim() || `Custom Action ${customActionMacros.length + 1}`,
+        isBuiltin: false,
+        steps: recordedSteps,
+      };
+      setCustomActionMacros((prev) => {
+        const next = [macro, ...prev];
+        saveMetaValue('custom_action_macros', next);
+        return next;
+      });
+      setRecordedSteps([]);
+      showToast(`Saved Action "${macro.name}" (${macro.steps.length} steps)`);
+    },
+    [customActionMacros.length, recordedSteps, showToast]
+  );
+
+  const playActionMacro = useCallback(
+    async (macroId: string) => {
+      const macro = actionMacros.find((m) => m.id === macroId);
+      if (!macro || !activeDoc) return;
+      for (const step of macro.steps) {
+        if (step.kind === 'preset' && typeof step.payload.presetId === 'string') {
+          applyPreset(
+            step.payload.presetId,
+            typeof step.payload.intensity === 'number' ? step.payload.intensity : 100
+          );
+        } else if (step.kind === 'auto-enhance') {
+          const mode = (step.payload.mode as AutoEnhanceMode) || 'balanced';
+          await runAutoEnhance(mode, false);
+        } else if (step.kind === 'adjustment') {
+          updateManualAdjustmentsBatch(step.payload as Partial<PresetParameters>, step.label);
+        } else if (step.kind === 'rotate' && typeof step.payload.rotation90 === 'number') {
+          updateTransform({ rotation90: step.payload.rotation90 as 0 | 90 | 180 | 270 }, step.label);
+        }
+      }
+      showToast(`Executed Action "${macro.name}"`);
+    },
+    [actionMacros, activeDoc, applyPreset, runAutoEnhance, showToast, updateManualAdjustmentsBatch, updateTransform]
+  );
+
+  const deleteActionMacro = useCallback(
+    (macroId: string) => {
+      setCustomActionMacros((prev) => {
+        const next = prev.filter((m) => m.id !== macroId);
+        saveMetaValue('custom_action_macros', next);
+        return next;
+      });
+    },
+    []
   );
 
   const runAutoCropAnalysis = useCallback(async (): Promise<AutoCropSuggestion[]> => {
@@ -1439,71 +2595,170 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc, showToast]
   );
 
-  // Undo / Redo
-  const canUndo = (activeDoc?.historyIndex ?? 0) > 0;
-  const canRedo = Boolean(activeDoc && activeDoc.historyIndex < activeDoc.history.length - 1);
+  const applyGlobalHistorySnapshot = useCallback((targetEntry: GlobalHistoryEntry) => {
+    const s = targetEntry.settings;
+    settingsRef.current = { ...s };
+    setTheme(s.theme);
+    setPlatformMode(s.platformMode);
+    setComparisonMode(s.comparisonMode);
+    setCropAspectRatio(s.cropAspectRatio);
+    setBrushSize(s.brushSize);
+    setBrushColor(s.brushColor);
+    setBrushOpacity(s.brushOpacity);
+    setToolTolerance(s.toolTolerance);
+    setShowBottomFilmstrip(s.showBottomFilmstrip);
+    setShowLeftToolbar(s.showLeftToolbar);
+    setRightPanelTab(s.rightPanelTab);
 
-  const undo = useCallback(() => {
-    setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id !== activeDocId || doc.historyIndex <= 0) return doc;
-        const targetIdx = doc.historyIndex - 1;
-        const snap = doc.history[targetIdx];
-        return {
-          ...doc,
-          activePresetId: snap.presetId,
-          presetIntensity: snap.presetIntensity,
-          manualAdjustments: structuredClone(snap.manualAdjustments),
-          layers: structuredClone(snap.layers),
-          crop: snap.crop ? { ...snap.crop } : null,
-          transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
-          historyIndex: targetIdx,
-        };
-      })
-    );
-  }, [activeDocId]);
-
-  const redo = useCallback(() => {
-    setDocuments((prev) =>
-      prev.map((doc) => {
-        if (doc.id !== activeDocId || doc.historyIndex >= doc.history.length - 1) return doc;
-        const targetIdx = doc.historyIndex + 1;
-        const snap = doc.history[targetIdx];
-        return {
-          ...doc,
-          activePresetId: snap.presetId,
-          presetIntensity: snap.presetIntensity,
-          manualAdjustments: structuredClone(snap.manualAdjustments),
-          layers: structuredClone(snap.layers),
-          crop: snap.crop ? { ...snap.crop } : null,
-          transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
-          historyIndex: targetIdx,
-        };
-      })
-    );
-  }, [activeDocId]);
-
-  const jumpToHistory = useCallback(
-    (index: number) => {
-      setDocuments((prev) =>
-        prev.map((doc) => {
-          if (doc.id !== activeDocId || index < 0 || index >= doc.history.length) return doc;
-          const snap = doc.history[index];
+    if (targetEntry.documentSnapshot) {
+      const snap = targetEntry.documentSnapshot;
+      const docExists = documentsRef.current.some((d) => d.id === snap.docId);
+      if (docExists) {
+        activeDocIdRef.current = snap.docId;
+        setActiveDocId(snap.docId);
+        const nextDocs = documentsRef.current.map((doc) => {
+          if (doc.id !== snap.docId) return doc;
           return {
             ...doc,
-            activePresetId: snap.presetId,
+            activePresetId: snap.activePresetId,
             presetIntensity: snap.presetIntensity,
             manualAdjustments: structuredClone(snap.manualAdjustments),
             layers: structuredClone(snap.layers),
             crop: snap.crop ? { ...snap.crop } : null,
             transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
-            historyIndex: index,
+            historyIndex: Math.max(0, Math.min(doc.history.length - 1, snap.docHistoryIndex)),
           };
-        })
-      );
+        });
+        documentsRef.current = nextDocs;
+        setDocuments(nextDocs);
+      }
+    }
+  }, []);
+
+  // Global Undo / Redo across Images & Settings
+  const canUndo =
+    canGlobalUndo(globalHistoryState) || (activeDoc?.historyIndex ?? 0) > 0;
+  const canRedo =
+    canGlobalRedo(globalHistoryState) ||
+    Boolean(activeDoc && activeDoc.historyIndex < activeDoc.history.length - 1);
+
+  const undo = useCallback(() => {
+    if (canGlobalUndo(globalHistoryRef.current)) {
+      const { nextState, targetEntry, steppedEntry } = stepGlobalHistory(globalHistoryRef.current, 'undo');
+      if (targetEntry) {
+        globalHistoryRef.current = nextState;
+        setGlobalHistoryState(nextState);
+        applyGlobalHistorySnapshot(targetEntry);
+        if (steppedEntry) {
+          showToast(`Undo: ${steppedEntry.label}`);
+        }
+        return;
+      }
+    }
+    // Fallback to document-local history if global stack has no prior step
+    const nextDocs = documentsRef.current.map((doc) => {
+      if (doc.id !== activeDocIdRef.current || doc.historyIndex <= 0) return doc;
+      const targetIdx = doc.historyIndex - 1;
+      const snap = doc.history[targetIdx];
+      return {
+        ...doc,
+        activePresetId: snap.presetId,
+        presetIntensity: snap.presetIntensity,
+        manualAdjustments: structuredClone(snap.manualAdjustments),
+        layers: structuredClone(snap.layers),
+        crop: snap.crop ? { ...snap.crop } : null,
+        transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
+        historyIndex: targetIdx,
+      };
+    });
+    documentsRef.current = nextDocs;
+    setDocuments(nextDocs);
+    showToast('Undo');
+  }, [applyGlobalHistorySnapshot, showToast]);
+
+  const redo = useCallback(() => {
+    if (canGlobalRedo(globalHistoryRef.current)) {
+      const { nextState, targetEntry, steppedEntry } = stepGlobalHistory(globalHistoryRef.current, 'redo');
+      if (targetEntry) {
+        globalHistoryRef.current = nextState;
+        setGlobalHistoryState(nextState);
+        applyGlobalHistorySnapshot(targetEntry);
+        if (steppedEntry) {
+          showToast(`Redo: ${steppedEntry.label}`);
+        }
+        return;
+      }
+    }
+    const nextDocs = documentsRef.current.map((doc) => {
+      if (doc.id !== activeDocIdRef.current || doc.historyIndex >= doc.history.length - 1) return doc;
+      const targetIdx = doc.historyIndex + 1;
+      const snap = doc.history[targetIdx];
+      return {
+        ...doc,
+        activePresetId: snap.presetId,
+        presetIntensity: snap.presetIntensity,
+        manualAdjustments: structuredClone(snap.manualAdjustments),
+        layers: structuredClone(snap.layers),
+        crop: snap.crop ? { ...snap.crop } : null,
+        transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
+        historyIndex: targetIdx,
+      };
+    });
+    documentsRef.current = nextDocs;
+    setDocuments(nextDocs);
+    showToast('Redo');
+  }, [applyGlobalHistorySnapshot, showToast]);
+
+  const jumpToHistory = useCallback(
+    (index: number) => {
+      let targetDoc: PhotoDocument | null = null;
+      let targetLabel = 'Restore History Step';
+      const nextDocs = documentsRef.current.map((doc) => {
+        if (doc.id !== activeDocIdRef.current || index < 0 || index >= doc.history.length) return doc;
+        const snap = doc.history[index];
+        targetLabel = snap.label;
+        targetDoc = {
+          ...doc,
+          activePresetId: snap.presetId,
+          presetIntensity: snap.presetIntensity,
+          manualAdjustments: structuredClone(snap.manualAdjustments),
+          layers: structuredClone(snap.layers),
+          crop: snap.crop ? { ...snap.crop } : null,
+          transform: snap.transform ? { ...snap.transform } : { ...DEFAULT_TRANSFORM },
+          historyIndex: index,
+        };
+        return targetDoc;
+      });
+      documentsRef.current = nextDocs;
+      setDocuments(nextDocs);
+      if (targetDoc) {
+        recordGlobalHistory({ label: `Jump: ${targetLabel}`, kind: 'image', doc: targetDoc });
+      }
     },
-    [activeDocId]
+    [recordGlobalHistory]
   );
+
+  const jumpToGlobalHistory = useCallback(
+    (index: number) => {
+      const { nextState, targetEntry } = jumpToGlobalHistoryIndex(globalHistoryRef.current, index);
+      if (!targetEntry) return;
+      globalHistoryRef.current = nextState;
+      setGlobalHistoryState(nextState);
+      applyGlobalHistorySnapshot(targetEntry);
+      showToast(`Restored "${targetEntry.label}"`);
+    },
+    [applyGlobalHistorySnapshot, showToast]
+  );
+
+  const truncateGlobalFutureHistory = useCallback(() => {
+    const truncated = {
+      entries: globalHistoryRef.current.entries.slice(0, globalHistoryRef.current.index + 1),
+      index: globalHistoryRef.current.index,
+    };
+    globalHistoryRef.current = truncated;
+    setGlobalHistoryState(truncated);
+    showToast('Cleared global redo branch');
+  }, [showToast]);
 
   const createHistorySnapshot = useCallback(
     (label?: string) => {
@@ -2082,8 +3337,17 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setShowBottomFilmstrip(found.showBottomFilmstrip);
       setShowLeftToolbar(found.showLeftToolbar);
       setSavedWorkspacePreset(found.name);
+      recordGlobalHistory({
+        label: `Settings: Workspace (${found.name})`,
+        kind: 'settings',
+        nextSettings: {
+          rightPanelTab: found.rightPanelTab,
+          showBottomFilmstrip: found.showBottomFilmstrip,
+          showLeftToolbar: found.showLeftToolbar,
+        },
+      });
     },
-    [savedLayouts]
+    [recordGlobalHistory, savedLayouts]
   );
 
   const openBatchModal = useCallback(
@@ -2122,7 +3386,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setThemeMode,
     toggleTheme,
     platformMode,
-    setPlatformMode,
+    setPlatformMode: setPlatformModeTracked,
     isAndroidLayout,
     androidTab,
     setAndroidTab,
@@ -2189,9 +3453,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteLayer,
     renameLayer,
     moveLayerOrder,
+    reorderLayer,
     toggleLayerVisibility,
     toggleLayerLock,
     updateLayerProps,
+    updateLayerEffects,
+    toggleClippingMask,
+    mergeDownLayer,
+    flattenAllLayers,
     groupSelectedLayer,
     toggleLayerMask,
     isPaintingMask,
@@ -2201,32 +3470,95 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     autoBlendLayers,
     flattenAndExportLayer,
     importImageAsLayer,
+    importImagesAsLayers,
     activeTool,
     setActiveTool,
     brushSize,
-    setBrushSize,
+    setBrushSize: setBrushSizeTracked,
     brushColor,
-    setBrushColor,
+    setBrushColor: setBrushColorTracked,
+    backgroundColor,
+    setBackgroundColor,
+    swapFgBgColors,
+    resetFgBgColors,
     brushOpacity,
-    setBrushOpacity,
+    setBrushOpacity: setBrushOpacityTracked,
+    brushHardness,
+    setBrushHardness,
+    brushFlow,
+    setBrushFlow,
+    dodgeBurnMode,
+    setDodgeBurnMode,
+    quickMaskMode,
+    setQuickMaskMode,
     shapeKindChoice,
     setShapeKindChoice,
     toolTolerance,
-    setToolTolerance,
+    setToolTolerance: setToolToleranceTracked,
+    wandContiguous,
+    setWandContiguous,
+    gradientType,
+    setGradientType,
+    clonePickMode,
+    setClonePickMode,
+    selectionMode,
+    setSelectionMode,
+    selectionFeather,
+    setSelectionFeather,
     cropAspectRatio,
-    setCropAspectRatio,
+    setCropAspectRatio: setCropAspectRatioTracked,
     zoom,
     setZoom,
     pan,
     setPan,
     comparisonMode,
-    setComparisonMode,
+    setComparisonMode: setComparisonModeTracked,
     splitPosition,
     setSplitPosition,
     selection,
     setSelection,
+    invertActiveSelection,
+    modifyActiveSelection,
+    saveActiveSelectionChannel,
+    loadSavedSelectionChannel,
+    deleteSavedSelectionChannel,
+    copySelectionToLayer,
+    cutSelectionToLayer,
     applyCropRect,
     updateTransform,
+    freeTransformActive,
+    setFreeTransformActive,
+    showRulers,
+    setShowRulers,
+    showGrid,
+    setShowGrid,
+    snapToGuides,
+    setSnapToGuides,
+    addCanvasGuide,
+    updateCanvasGuide,
+    removeCanvasGuide,
+    clearCanvasGuides,
+    channelVisibility,
+    setChannelVisibility,
+    screenMode,
+    setScreenMode,
+    workspaceArrangement,
+    setWorkspaceArrangement,
+    createNewDocument,
+    resizeActiveDocument,
+    resizeActiveCanvas,
+    savePenPath,
+    strokeSavedPath,
+    selectionFromSavedPath,
+    deleteSavedPath,
+    applyLiquifyResult,
+    actionMacros,
+    isRecordingAction,
+    recordedSteps,
+    startRecordingAction,
+    stopRecordingAction,
+    playActionMacro,
+    deleteActionMacro,
     undo,
     redo,
     canUndo,
@@ -2234,6 +3566,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     jumpToHistory,
     createHistorySnapshot,
     truncateFutureHistory,
+    globalHistory: globalHistoryState.entries,
+    globalHistoryIndex: globalHistoryState.index,
+    jumpToGlobalHistory,
+    truncateGlobalFutureHistory,
     sampledColor,
     setSampledColor,
     isProcessingAi,
@@ -2253,14 +3589,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     applyTemplateToDocument,
     rightPanelTab,
     setRightPanelTab,
+    secondaryRightPanelTab,
+    setSecondaryRightPanelTab,
+    rightPanelCollapsed,
+    setRightPanelCollapsed,
     savedWorkspacePreset,
     saveWorkspaceLayout,
     savedLayouts,
     loadWorkspaceLayout,
     showBottomFilmstrip,
-    setShowBottomFilmstrip,
+    setShowBottomFilmstrip: setShowBottomFilmstripTracked,
     showLeftToolbar,
-    setShowLeftToolbar,
+    setShowLeftToolbar: setShowLeftToolbarTracked,
     exportModalOpen,
     setExportModalOpen,
     batchModalOpen,
@@ -2279,6 +3619,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSettingsModalOpen,
     cameraModalOpen,
     setCameraModalOpen,
+    newDocModalOpen,
+    setNewDocModalOpen,
+    imageSizeModalOpen,
+    setImageSizeModalOpen,
+    canvasSizeModalOpen,
+    setCanvasSizeModalOpen,
+    liquifyModalOpen,
+    setLiquifyModalOpen,
     toastMessage,
     showToast,
   };

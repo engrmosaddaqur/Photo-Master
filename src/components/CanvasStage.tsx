@@ -15,28 +15,117 @@ import {
   RotateCw,
   Sparkles,
   SplitSquareHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
-import { computeFloodFillRegion } from '../services/pixelTools';
+import {
+  computeFloodFillRegion,
+  createWandHighlightDataUrl,
+  isPointInPolygon,
+  mapDisplayNormPointsToDocNorm,
+  synthesizeHealingLayerBuffer,
+  synthesizeRetouchLayerBuffer,
+  synthesizeSharpenLayerBuffer,
+  synthesizeSmudgeLayerBuffer,
+} from '../services/pixelTools';
+import {
+  applyDodgeBurnStrokeBuffer,
+  combineSelections,
+  computeSmartSnapGuides,
+} from '../services/photoshopOps';
 
 function isOverlayMovableLayer(layer: LayerItem): boolean {
   return (
     layer.type === 'text' ||
     layer.type === 'shape' ||
-    (layer.type === 'image' && Boolean(layer.rasterDataUrl))
+    (layer.type === 'image' && Boolean(layer.rasterDataUrl)) ||
+    (layer.type === 'paint' && Boolean(layer.rasterDataUrl))
   );
 }
 
+function getLayerBoundingBox(layer: LayerItem): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  if (layer.type === 'text') {
+    const estW = Math.max(0.22, Math.min(0.75, ((layer.textContent?.length ?? 8) * (layer.fontSize ?? 48)) / 1800));
+    const estH = Math.max(0.08, Math.min(0.35, (layer.fontSize ?? 48) / 420));
+    return {
+      left: Math.max(0, (layer.x ?? 0.5) - estW / 2),
+      top: Math.max(0, (layer.y ?? 0.8) - estH / 2),
+      width: estW,
+      height: estH,
+    };
+  }
+  return {
+    left: layer.x ?? 0,
+    top: layer.y ?? 0,
+    width: layer.width ?? (layer.type === 'paint' ? 1 : 0.8),
+    height: layer.height ?? (layer.type === 'paint' ? 1 : 0.8),
+  };
+}
+
+function findHitOverlayLayer(
+  layers: LayerItem[],
+  nx: number,
+  ny: number,
+  preferredTypes?: Array<LayerItem['type']>
+): LayerItem | null {
+  for (const layer of layers) {
+    if (!layer.visible || layer.locked || !isOverlayMovableLayer(layer)) continue;
+    if (preferredTypes && !preferredTypes.includes(layer.type)) continue;
+    // Skip full-canvas base paint/background layers unless preferred
+    if (layer.type === 'paint' && (layer.x ?? 0) === 0 && (layer.y ?? 0) === 0 && (layer.width ?? 1) >= 0.99) {
+      continue;
+    }
+    const box = getLayerBoundingBox(layer);
+    if (
+      nx >= box.left &&
+      nx <= box.left + box.width &&
+      ny >= box.top &&
+      ny <= box.top + box.height
+    ) {
+      return layer;
+    }
+  }
+  return null;
+}
+
+function clampCropRect(rect: CropRect): CropRect {
+  const width = Math.max(0.05, Math.min(1, rect.width));
+  const height = Math.max(0.05, Math.min(1, rect.height));
+  const x = Math.max(0, Math.min(1 - width, rect.x));
+  const y = Math.max(0, Math.min(1 - height, rect.y));
+  return { x, y, width, height };
+}
+
+type CropHandleKind = 'move' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
 export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const {
+    documents,
     activeDoc,
+    setActiveDocId,
     activePreset,
+    allPresets,
     activeTool,
     brushSize,
     brushColor,
+    setBrushColor,
     brushOpacity,
+    brushHardness,
+    brushFlow,
+    dodgeBurnMode,
+    quickMaskMode,
     shapeKindChoice,
     toolTolerance,
+    wandContiguous,
+    gradientType,
+    clonePickMode,
+    setClonePickMode,
+    selectionMode,
     cropAspectRatio,
     zoom,
     setZoom,
@@ -49,6 +138,17 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     setSelection,
     applyCropRect,
     updateTransform,
+    freeTransformActive,
+    setFreeTransformActive,
+    showRulers,
+    showGrid,
+    snapToGuides,
+    addCanvasGuide,
+    updateCanvasGuide,
+    removeCanvasGuide,
+    channelVisibility,
+    workspaceArrangement,
+    savePenPath,
     autoCropSuggestions,
     autoCropSubject,
     runAutoCropAnalysis,
@@ -73,6 +173,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
   const afterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const secondaryDocCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -81,8 +182,21 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [draftCrop, setDraftCrop] = useState<CropRect | null>(null);
+  const [draftShapePreview, setDraftShapePreview] = useState<{
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+  } | null>(null);
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
+  const [hoverPos, setHoverPos] = useState<{ nx: number; ny: number } | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [modifierAltOrShift, setModifierAltOrShift] = useState(false);
   const [isDragOverFile, setIsDragOverFile] = useState(false);
+  const [activeSnapLines, setActiveSnapLines] = useState<Array<{ axis: 'h' | 'v'; position: number }>>([]);
+  const [rulerMeasure, setRulerMeasure] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [inlineTextEdit, setInlineTextEdit] = useState<{ layerId: string; value: string; x: number; y: number } | null>(null);
+  const preSelectionRef = useRef<typeof selection>(null);
 
   const dragOrigin = useRef<{
     x: number;
@@ -92,12 +206,190 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     startW?: number;
     startH?: number;
     startFontSize?: number;
-    mode?: 'pan' | 'move-layer' | 'resize-layer' | 'drag-mask';
+    startRotation?: number;
+    startCrop?: CropRect;
+    cropHandle?: CropHandleKind;
+    mode?: 'pan' | 'move-layer' | 'resize-layer' | 'rotate-layer' | 'drag-mask' | 'adjust-crop' | 'drag-guide';
     targetId?: string;
     moved?: boolean;
   } | null>(null);
   const drawPoints = useRef<Array<{ x: number; y: number }>>([]);
   const [renderSize, setRenderSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+
+  // Track Spacebar temporary pan and Alt/Shift cursor hints
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (!isInput && e.code === 'Space' && !e.repeat) {
+        setSpacePressed(true);
+      }
+      if (e.altKey || e.shiftKey) setModifierAltOrShift(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+      if (!e.altKey && !e.shiftKey) setModifierAltOrShift(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Support pressing Enter in Crop tool to confirm draft crop
+  useEffect(() => {
+    const handleApplyCropEvent = () => {
+      if ((activeTool === 'crop' || activeTool === 'perspective-crop') && draftCrop) {
+        applyCropRect(clampCropRect(draftCrop));
+        setDraftCrop(null);
+      }
+    };
+    window.addEventListener('photomaster-apply-crop', handleApplyCropEvent);
+    return () => window.removeEventListener('photomaster-apply-crop', handleApplyCropEvent);
+  }, [activeTool, applyCropRect, draftCrop]);
+
+  // Universal ESC cancellation for any active transient canvas command
+  useEffect(() => {
+    const handleCancelCommand = (e: Event) => {
+      const detail = (e as CustomEvent<{ cancelled?: string[] }>).detail;
+      const pushCancelled = (label: string) => {
+        if (detail && Array.isArray(detail.cancelled)) {
+          detail.cancelled.push(label);
+        }
+      };
+
+      if (inlineTextEdit) {
+        setInlineTextEdit(null);
+        pushCancelled('Inline Text');
+      }
+      if (isDrawing) {
+        setIsDrawing(false);
+        drawPoints.current = [];
+        if (paintOverlayRef.current) {
+          const ctx = paintOverlayRef.current.getContext('2d');
+          ctx?.clearRect(0, 0, paintOverlayRef.current.width, paintOverlayRef.current.height);
+        }
+        if (activeTool === 'marquee' || activeTool === 'elliptical-marquee' || activeTool === 'lasso') {
+          setSelection(preSelectionRef.current ?? null);
+        }
+        pushCancelled('Active Stroke');
+      }
+      if (isDraggingCanvas || isDraggingSplit || isPreviewDragging || dragOrigin.current) {
+        dragOrigin.current = null;
+        setIsDraggingCanvas(false);
+        setIsDraggingSplit(false);
+        setIsPreviewDragging(false);
+        setActiveSnapLines([]);
+        pushCancelled('Drag');
+      }
+      if (draftCrop) {
+        setDraftCrop(null);
+        pushCancelled('Crop Box');
+      }
+      if (draftShapePreview) {
+        setDraftShapePreview(null);
+        pushCancelled('Shape Preview');
+      }
+      if (rulerMeasure) {
+        setRulerMeasure(null);
+        pushCancelled('Ruler');
+      }
+    };
+
+    const handleStraightenFromRuler = () => {
+      if (!rulerMeasure || !activeDoc) {
+        showToast('Drag across horizon with Ruler tool first');
+        return;
+      }
+      const dx = (rulerMeasure.x2 - rulerMeasure.x1) * activeDoc.width;
+      const dy = (rulerMeasure.y2 - rulerMeasure.y1) * activeDoc.height;
+      if (Math.hypot(dx, dy) < 4) {
+        showToast('Drag a longer reference line to straighten horizon');
+        return;
+      }
+      let corr = -((Math.atan2(dy, dx) * 180) / Math.PI);
+      while (corr > 45) corr -= 90;
+      while (corr < -45) corr += 90;
+      const nextStraighten = Math.max(
+        -45,
+        Math.min(45, Number(((activeDoc.transform?.straighten ?? 0) + corr).toFixed(1)))
+      );
+      updateTransform({ straighten: nextStraighten }, 'Straighten Horizon (Ruler)');
+      setRulerMeasure(null);
+      showToast(`Straightened horizon by ${corr >= 0 ? '+' : ''}${corr.toFixed(1)}°`);
+    };
+
+    const handleClearRuler = () => setRulerMeasure(null);
+
+    window.addEventListener('photomaster-cancel-command', handleCancelCommand);
+    window.addEventListener('photomaster-straighten-from-ruler', handleStraightenFromRuler);
+    window.addEventListener('photomaster-clear-ruler', handleClearRuler);
+    return () => {
+      window.removeEventListener('photomaster-cancel-command', handleCancelCommand);
+      window.removeEventListener('photomaster-straighten-from-ruler', handleStraightenFromRuler);
+      window.removeEventListener('photomaster-clear-ruler', handleClearRuler);
+    };
+  }, [
+    activeDoc,
+    activeTool,
+    draftCrop,
+    draftShapePreview,
+    inlineTextEdit,
+    isDraggingCanvas,
+    isDraggingSplit,
+    isDrawing,
+    isPreviewDragging,
+    rulerMeasure,
+    setIsPreviewDragging,
+    setSelection,
+    showToast,
+    updateTransform,
+  ]);
+
+  // Initialize or adapt draftCrop when switching to crop tool or changing aspect ratio
+  useEffect(() => {
+    if (activeTool !== 'crop' && activeTool !== 'perspective-crop') {
+      setDraftCrop(null);
+      return;
+    }
+    if (activeDoc?.crop && !draftCrop) {
+      setDraftCrop(activeDoc.crop);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, activeDoc?.id]);
+
+  useEffect(() => {
+    if ((activeTool !== 'crop' && activeTool !== 'perspective-crop') || cropAspectRatio === 'free') return;
+    if (renderSize.w <= 0 || renderSize.h <= 0) return;
+    const ratioMap: Record<string, number> = {
+      '1:1': 1,
+      '4:5': 4 / 5,
+      '16:9': 16 / 9,
+      '3:4': 3 / 4,
+    };
+    const targetAspect = ratioMap[cropAspectRatio] ?? 1;
+    const imgAspect = renderSize.w / renderSize.h;
+    const baseW = draftCrop?.width ?? 0.8;
+    const cx = draftCrop ? draftCrop.x + draftCrop.width / 2 : 0.5;
+    const cy = draftCrop ? draftCrop.y + draftCrop.height / 2 : 0.5;
+    let w = baseW;
+    let h = (w * imgAspect) / targetAspect;
+    if (h > 0.92) {
+      h = 0.92;
+      w = (h * targetAspect) / imgAspect;
+    }
+    setDraftCrop(
+      clampCropRect({
+        x: cx - w / 2,
+        y: cy - h / 2,
+        width: w,
+        height: h,
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cropAspectRatio]);
 
   // Render After & Before canvases whenever document, preset, intensity, adjustments, layers, crop, or transform change
   useEffect(() => {
@@ -116,6 +408,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         layers: activeDoc.layers,
         crop: activeDoc.crop,
         transform: activeDoc.transform,
+        channelVisibility,
         maxPreviewDim: maxDim,
         applyEdits: true,
       });
@@ -140,6 +433,28 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           applyEdits: false,
         });
       }
+
+      if (workspaceArrangement === 'split-vertical' && secondaryDocCanvasRef.current) {
+        const secondDoc = documents.find((d) => d.id !== activeDoc.id) ?? null;
+        if (secondDoc) {
+          const secondPreset = secondDoc.activePresetId
+            ? allPresets.find((p) => p.id === secondDoc.activePresetId) ?? null
+            : null;
+          await renderDocumentToCanvas(secondaryDocCanvasRef.current, {
+            originalDataUrl: secondDoc.originalDataUrl,
+            width: secondDoc.width,
+            height: secondDoc.height,
+            activePreset: secondPreset,
+            presetIntensity: secondDoc.presetIntensity,
+            manualAdjustments: secondDoc.manualAdjustments,
+            layers: secondDoc.layers,
+            crop: secondDoc.crop,
+            transform: secondDoc.transform,
+            maxPreviewDim: 680,
+            applyEdits: true,
+          });
+        }
+      }
     })();
 
     return () => {
@@ -155,8 +470,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     activeDoc?.crop,
     activeDoc?.transform,
     activePreset,
+    allPresets,
+    channelVisibility,
     compact,
+    documents,
     isPreviewDragging,
+    workspaceArrangement,
   ]);
 
   const getNormalizedCoords = (clientX: number, clientY: number) => {
@@ -168,11 +487,89 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     return { nx, ny };
   };
 
-  const commitPaintStroke = (
-    points: Array<{ x: number; y: number }>,
-    mode: 'brush' | 'pencil' | 'eraser' | 'healing' | 'clone-stamp' | 'retouch' | 'gradient' | 'pen'
+  const paintSelectionMaskToContext = (
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    fillStyle: string,
+    alpha: number
   ) => {
-    if (!activeDoc || points.length === 0) return;
+    if (!selection) return;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, alpha));
+    if (selection.shape === 'wand' && selection.wandMask) {
+      const mw = selection.wandMask.width;
+      const mh = selection.wandMask.height;
+      const mask = selection.wandMask.mask;
+      const tmp = document.createElement('canvas');
+      tmp.width = mw;
+      tmp.height = mh;
+      const tCtx = tmp.getContext('2d');
+      if (tCtx) {
+        const cleanHex = fillStyle.replace('#', '');
+        const num = parseInt(cleanHex, 16) || 0;
+        const fr = (num >> 16) & 255;
+        const fg = (num >> 8) & 255;
+        const fb = num & 255;
+        const fa = Math.round(ctx.globalAlpha * 255);
+        const imgData = tCtx.createImageData(mw, mh);
+        for (let i = 0; i < mask.length; i++) {
+          if (mask[i]) {
+            const p = i * 4;
+            imgData.data[p] = fr;
+            imgData.data[p + 1] = fg;
+            imgData.data[p + 2] = fb;
+            imgData.data[p + 3] = fa;
+          }
+        }
+        tCtx.putImageData(imgData, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.drawImage(tmp, 0, 0, w, h);
+      }
+    } else if (selection.shape === 'ellipse') {
+      const rx = Math.max(1, (selection.width * w) / 2);
+      const ry = Math.max(1, (selection.height * h) / 2);
+      ctx.fillStyle = fillStyle;
+      ctx.beginPath();
+      ctx.ellipse(selection.x * w + rx, selection.y * h + ry, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (selection.shape === 'lasso' && selection.points && selection.points.length >= 3) {
+      ctx.fillStyle = fillStyle;
+      ctx.beginPath();
+      ctx.moveTo(selection.points[0].x * w, selection.points[0].y * h);
+      for (let i = 1; i < selection.points.length; i++) {
+        ctx.lineTo(selection.points[i].x * w, selection.points[i].y * h);
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillStyle = fillStyle;
+      ctx.fillRect(
+        selection.x * w,
+        selection.y * h,
+        selection.width * w,
+        selection.height * h
+      );
+    }
+    ctx.restore();
+  };
+
+  const commitPaintStroke = (
+    displayPoints: Array<{ x: number; y: number }>,
+    mode:
+      | 'brush'
+      | 'pencil'
+      | 'eraser'
+      | 'healing'
+      | 'clone-stamp'
+      | 'retouch'
+      | 'sharpen'
+      | 'smudge'
+      | 'dodge-burn'
+      | 'gradient'
+      | 'pen'
+  ) => {
+    if (!activeDoc || displayPoints.length === 0) return;
     const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
     if (selectedLayer?.locked) {
       showToast('Selected layer is locked');
@@ -184,34 +581,48 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const ctx = c.getContext('2d');
+    const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
-    // Interactive Layer Mask Painting Mode (Reveal = white alpha, Hide = erase alpha)
-    if (isPaintingMask && selectedLayer && (mode === 'brush' || mode === 'eraser')) {
+    // Map strokes into document coordinates when painting directly onto doc-space masks/layers
+    const docPoints = mapDisplayNormPointsToDocNorm(displayPoints, activeDoc.crop, activeDoc.transform);
+
+    // Interactive Layer Mask Painting OR Non-destructive Image Layer Eraser
+    const shouldPaintMask =
+      selectedLayer &&
+      ((isPaintingMask && (mode === 'brush' || mode === 'eraser')) ||
+        (mode === 'eraser' && selectedLayer.type === 'image'));
+
+    if (shouldPaintMask && selectedLayer) {
+      const effectiveHide =
+        mode === 'eraser' ? true : maskPaintMode === 'hide';
       const paintMaskStrokes = () => {
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.lineWidth = brushSize;
         ctx.globalAlpha = Math.max(0.08, brushOpacity / 100);
-        const effectiveHide = maskPaintMode === 'hide' || mode === 'eraser';
         if (effectiveHide) {
           ctx.globalCompositeOperation = 'destination-out';
           ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.fillStyle = 'rgba(0,0,0,1)';
         } else {
           ctx.globalCompositeOperation = 'source-over';
           ctx.strokeStyle = '#ffffff';
+          ctx.fillStyle = '#ffffff';
         }
-        ctx.beginPath();
-        ctx.moveTo(points[0].x * w, points[0].y * h);
-        for (let i = 1; i < points.length; i++) {
-          ctx.lineTo(points[i].x * w, points[i].y * h);
+        if (docPoints.length === 1) {
+          ctx.beginPath();
+          ctx.arc(docPoints[0].x * w, docPoints[0].y * h, Math.max(1, brushSize / 2), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(docPoints[0].x * w, docPoints[0].y * h);
+          for (let i = 1; i < docPoints.length; i++) {
+            ctx.lineTo(docPoints[i].x * w, docPoints[i].y * h);
+          }
+          ctx.stroke();
         }
-        if (points.length === 1) {
-          ctx.lineTo(points[0].x * w + 0.5, points[0].y * h + 0.5);
-        }
-        ctx.stroke();
         ctx.restore();
         updateLayerProps(
           selectedLayer.id,
@@ -239,7 +650,45 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       return;
     }
 
-    const finalize = (targetLayerIsImageErase = false) => {
+    // Use doc-space points when updating full-canvas paint layer or creating one cleanly
+    const useCropAlignedBox =
+      Boolean(activeDoc.crop) &&
+      (!activeDoc.transform ||
+        (activeDoc.transform.rotation90 === 0 &&
+          !activeDoc.transform.flipH &&
+          !activeDoc.transform.flipV &&
+          Math.abs(activeDoc.transform.straighten) < 0.05));
+
+    const pts = useCropAlignedBox ? displayPoints : docPoints;
+
+    const drawDotOrPath = (targetCtx: CanvasRenderingContext2D, strokeW: number, smoothBezier = false) => {
+      targetCtx.lineWidth = strokeW;
+      if (pts.length === 1) {
+        targetCtx.beginPath();
+        targetCtx.arc(pts[0].x * w, pts[0].y * h, Math.max(0.75, strokeW / 2), 0, Math.PI * 2);
+        targetCtx.fillStyle = targetCtx.strokeStyle;
+        targetCtx.fill();
+        return;
+      }
+      targetCtx.beginPath();
+      targetCtx.moveTo(pts[0].x * w, pts[0].y * h);
+      if (smoothBezier && pts.length > 2) {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = ((pts[i].x + pts[i + 1].x) * 0.5) * w;
+          const midY = ((pts[i].y + pts[i + 1].y) * 0.5) * h;
+          targetCtx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        targetCtx.lineTo(last.x * w, last.y * h);
+      } else {
+        for (let i = 1; i < pts.length; i++) {
+          targetCtx.lineTo(pts[i].x * w, pts[i].y * h);
+        }
+      }
+      targetCtx.stroke();
+    };
+
+    const finalize = () => {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -248,122 +697,284 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       if (mode === 'eraser') {
         ctx.globalCompositeOperation = 'destination-out';
         ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.lineWidth = brushSize;
-      } else if (mode === 'gradient' && points.length >= 2) {
-        const p0 = points[0];
-        const p1 = points[points.length - 1];
-        const grad = ctx.createLinearGradient(p0.x * w, p0.y * h, p1.x * w, p1.y * h);
-        grad.addColorStop(0, brushColor);
-        grad.addColorStop(1, 'transparent');
-        ctx.fillStyle = grad;
+        drawDotOrPath(ctx, brushSize);
+      } else if (mode === 'gradient') {
+        const p0 = pts[0];
+        const p1 =
+          pts.length >= 2 &&
+          (Math.abs(pts[pts.length - 1].x - p0.x) > 0.01 || Math.abs(pts[pts.length - 1].y - p0.y) > 0.01)
+            ? pts[pts.length - 1]
+            : { x: Math.min(1, p0.x + 0.35), y: Math.min(1, p0.y + 0.35) };
+
+        if (gradientType === 'radial') {
+          const radius = Math.max(
+            24,
+            Math.hypot((p1.x - p0.x) * w, (p1.y - p0.y) * h)
+          );
+          const grad = ctx.createRadialGradient(p0.x * w, p0.y * h, 2, p0.x * w, p0.y * h, radius);
+          grad.addColorStop(0, brushColor);
+          grad.addColorStop(1, 'transparent');
+          ctx.fillStyle = grad;
+        } else {
+          const grad = ctx.createLinearGradient(p0.x * w, p0.y * h, p1.x * w, p1.y * h);
+          grad.addColorStop(0, brushColor);
+          grad.addColorStop(1, 'transparent');
+          ctx.fillStyle = grad;
+        }
         ctx.fillRect(0, 0, w, h);
       } else if (mode === 'clone-stamp' && afterCanvasRef.current) {
         const srcNorm = cloneSource ?? {
-          x: Math.max(0.05, points[0].x - 0.12),
-          y: Math.max(0.05, points[0].y - 0.08),
+          x: Math.max(0.05, displayPoints[0].x - 0.12),
+          y: Math.max(0.05, displayPoints[0].y - 0.08),
         };
-        const dxNorm = srcNorm.x - points[0].x;
-        const dyNorm = srcNorm.y - points[0].y;
+        const dxNorm = srcNorm.x - displayPoints[0].x;
+        const dyNorm = srcNorm.y - displayPoints[0].y;
         const r = Math.max(4, Math.round(brushSize / 2));
-        for (let i = 0; i < points.length; i++) {
-          const sx = Math.max(r, Math.min(w - r, Math.round((points[i].x + dxNorm) * w)));
-          const sy = Math.max(r, Math.min(h - r, Math.round((points[i].y + dyNorm) * h)));
-          const tx = Math.round(points[i].x * w);
-          const ty = Math.round(points[i].y * h);
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(tx, ty, r, 0, Math.PI * 2);
-          ctx.clip();
-          ctx.drawImage(afterCanvasRef.current, sx - r, sy - r, r * 2, r * 2, tx - r, ty - r, r * 2, r * 2);
-          ctx.restore();
+        const stamp = document.createElement('canvas');
+        stamp.width = r * 2;
+        stamp.height = r * 2;
+        const sCtx = stamp.getContext('2d');
+        if (sCtx) {
+          for (let i = 0; i < displayPoints.length; i++) {
+            const sx = Math.max(r, Math.min(w - r, Math.round((displayPoints[i].x + dxNorm) * w)));
+            const sy = Math.max(r, Math.min(h - r, Math.round((displayPoints[i].y + dyNorm) * h)));
+            const tx = Math.round(pts[i].x * w);
+            const ty = Math.round(pts[i].y * h);
+            sCtx.clearRect(0, 0, r * 2, r * 2);
+            sCtx.globalCompositeOperation = 'source-over';
+            sCtx.drawImage(afterCanvasRef.current, sx - r, sy - r, r * 2, r * 2, 0, 0, r * 2, r * 2);
+            // Soft feathered radial brush falloff
+            sCtx.globalCompositeOperation = 'destination-in';
+            const maskGrad = sCtx.createRadialGradient(r, r, r * 0.25, r, r, r);
+            maskGrad.addColorStop(0, 'rgba(0,0,0,1)');
+            maskGrad.addColorStop(1, 'rgba(0,0,0,0)');
+            sCtx.fillStyle = maskGrad;
+            sCtx.fillRect(0, 0, r * 2, r * 2);
+            ctx.drawImage(stamp, tx - r, ty - r);
+          }
         }
-      } else if ((mode === 'healing' || mode === 'retouch') && afterCanvasRef.current) {
+      } else if (mode === 'healing' && afterCanvasRef.current) {
         const aCtx = afterCanvasRef.current.getContext('2d');
-        const sx = Math.max(0, Math.min(w - 1, Math.round(points[0].x * w)));
-        const sy = Math.max(0, Math.min(h - 1, Math.round(points[0].y * h)));
-        const pix = aCtx ? aCtx.getImageData(sx, sy, 1, 1).data : [215, 200, 190];
-        const alpha = mode === 'retouch' ? 0.25 : 0.55;
-        const tone = `rgba(${pix[0]}, ${pix[1]}, ${pix[2]}, ${alpha})`;
-        ctx.strokeStyle = tone;
-        ctx.lineWidth = brushSize * 1.1;
-        ctx.shadowColor = tone;
-        ctx.shadowBlur = 10;
+        if (aCtx) {
+          const srcData = aCtx.getImageData(0, 0, w, h);
+          const healed = synthesizeHealingLayerBuffer(
+            srcData.data,
+            w,
+            h,
+            displayPoints,
+            brushSize,
+            brushOpacity,
+            cloneSource
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = w;
+          tmp.height = h;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(healed), w, h), 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.drawImage(tmp, 0, 0);
+          }
+        }
+      } else if (mode === 'retouch' && afterCanvasRef.current) {
+        const aCtx = afterCanvasRef.current.getContext('2d');
+        if (aCtx) {
+          const srcData = aCtx.getImageData(0, 0, w, h);
+          const softened = synthesizeRetouchLayerBuffer(
+            srcData.data,
+            w,
+            h,
+            displayPoints,
+            brushSize,
+            brushOpacity
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = w;
+          tmp.height = h;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(softened), w, h), 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.drawImage(tmp, 0, 0);
+          }
+        }
+      } else if (mode === 'sharpen' && afterCanvasRef.current) {
+        const aCtx = afterCanvasRef.current.getContext('2d');
+        if (aCtx) {
+          const srcData = aCtx.getImageData(0, 0, w, h);
+          const sharpened = synthesizeSharpenLayerBuffer(
+            srcData.data,
+            w,
+            h,
+            displayPoints,
+            brushSize,
+            brushOpacity
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = w;
+          tmp.height = h;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(sharpened), w, h), 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.drawImage(tmp, 0, 0);
+          }
+        }
+      } else if (mode === 'smudge' && afterCanvasRef.current) {
+        const aCtx = afterCanvasRef.current.getContext('2d');
+        if (aCtx) {
+          const srcData = aCtx.getImageData(0, 0, w, h);
+          const smudged = synthesizeSmudgeLayerBuffer(
+            srcData.data,
+            w,
+            h,
+            displayPoints,
+            brushSize,
+            brushOpacity
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = w;
+          tmp.height = h;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(smudged), w, h), 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.drawImage(tmp, 0, 0);
+          }
+        }
+      } else if (mode === 'dodge-burn' && afterCanvasRef.current) {
+        const aCtx = afterCanvasRef.current.getContext('2d');
+        if (aCtx) {
+          const srcData = aCtx.getImageData(0, 0, w, h);
+          const adjusted = applyDodgeBurnStrokeBuffer(
+            srcData.data,
+            w,
+            h,
+            displayPoints,
+            brushSize,
+            (brushOpacity * brushFlow) / 100,
+            dodgeBurnMode
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = w;
+          tmp.height = h;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(adjusted), w, h), 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.drawImage(tmp, 0, 0);
+          }
+        }
+      } else if (mode === 'pencil') {
+        ctx.strokeStyle = brushColor;
+        ctx.lineCap = 'square';
+        ctx.lineJoin = 'miter';
+        drawDotOrPath(ctx, Math.max(1, Math.round(brushSize * 0.3)), false);
+      } else if (mode === 'pen') {
+        ctx.strokeStyle = brushColor;
+        drawDotOrPath(ctx, Math.max(1.5, Math.round(brushSize * 0.3)), true);
+        savePenPath(pts, false);
       } else {
         ctx.strokeStyle = brushColor;
-        ctx.lineWidth = mode === 'pencil' ? Math.max(1, Math.round(brushSize * 0.25)) : mode === 'pen' ? 3 : brushSize;
-      }
-
-      if (mode !== 'gradient' && mode !== 'clone-stamp') {
-        ctx.beginPath();
-        ctx.moveTo(points[0].x * w, points[0].y * h);
-        for (let i = 1; i < points.length; i++) {
-          ctx.lineTo(points[i].x * w, points[i].y * h);
+        ctx.globalAlpha = Math.max(0.05, ((brushOpacity / 100) * brushFlow) / 100);
+        if (brushHardness < 95) {
+          ctx.shadowColor = brushColor;
+          ctx.shadowBlur = Math.round(((100 - brushHardness) / 100) * Math.max(2, brushSize * 0.45));
         }
-        ctx.stroke();
+        drawDotOrPath(ctx, brushSize, true);
+        ctx.shadowBlur = 0;
       }
       ctx.restore();
 
       const dataUrl = c.toDataURL('image/png');
-      if (targetLayerIsImageErase && selectedLayer) {
-        updateLayerProps(selectedLayer.id, { rasterDataUrl: dataUrl }, true);
-      } else if (selectedLayer && selectedLayer.type === 'paint') {
+      const canMergeIntoSelectedPaint =
+        selectedLayer &&
+        selectedLayer.type === 'paint' &&
+        !useCropAlignedBox &&
+        (selectedLayer.x ?? 0) === 0 &&
+        (selectedLayer.y ?? 0) === 0;
+
+      if (canMergeIntoSelectedPaint && selectedLayer) {
         updateLayerProps(selectedLayer.id, { rasterDataUrl: dataUrl }, true);
       } else {
         addLayer('paint', {
           name:
             mode === 'gradient'
-              ? 'Gradient Fill'
+              ? `${gradientType === 'radial' ? 'Radial' : 'Linear'} Gradient`
               : mode === 'pen'
-                ? 'Vector Pen Stroke'
+                ? 'Vector Pen Path'
                 : mode === 'clone-stamp'
-                  ? 'Clone Stamp Layer'
-                  : `Brush (${mode})`,
+                  ? 'Clone Stamp'
+                  : mode === 'healing'
+                    ? 'Spot Healing'
+                    : mode === 'dodge-burn'
+                      ? `${dodgeBurnMode[0].toUpperCase()}${dodgeBurnMode.slice(1)} Brush`
+                      : mode === 'retouch'
+                        ? 'Retouch Soften'
+                        : mode === 'sharpen'
+                          ? 'Sharpen Detail'
+                          : mode === 'smudge'
+                            ? 'Smudge Push'
+                            : mode === 'pencil'
+                              ? 'Pencil Sketch'
+                              : 'Brush Stroke',
           rasterDataUrl: dataUrl,
+          ...(useCropAlignedBox && activeDoc.crop
+            ? {
+                x: activeDoc.crop.x,
+                y: activeDoc.crop.y,
+                width: activeDoc.crop.width,
+                height: activeDoc.crop.height,
+              }
+            : {}),
         });
       }
     };
 
-    if (mode === 'eraser' && selectedLayer?.type === 'image') {
-      const srcImg = new Image();
-      srcImg.onload = () => {
-        ctx.drawImage(srcImg, 0, 0, w, h);
-        finalize(true);
-      };
-      srcImg.src = selectedLayer.rasterDataUrl ?? activeDoc.originalDataUrl;
-    } else if (selectedLayer?.type === 'paint' && selectedLayer.rasterDataUrl) {
+    if (
+      selectedLayer?.type === 'paint' &&
+      selectedLayer.rasterDataUrl &&
+      !useCropAlignedBox &&
+      (selectedLayer.x ?? 0) === 0 &&
+      (selectedLayer.y ?? 0) === 0
+    ) {
       const img = new Image();
       img.onload = () => {
         ctx.drawImage(img, 0, 0, w, h);
-        finalize(false);
+        finalize();
       };
       img.src = selectedLayer.rasterDataUrl;
     } else {
-      finalize(false);
+      finalize();
     }
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!activeDoc) return;
 
-    if (activeTool === 'hand') {
+    // Temporary Spacebar pan OR explicit Hand tool
+    if (spacePressed || activeTool === 'hand') {
       setIsDraggingCanvas(true);
       dragOrigin.current = { x: e.clientX, y: e.clientY, startX: pan.x, startY: pan.y, mode: 'pan' };
       return;
     }
 
     if (activeTool === 'zoom') {
-      setZoom(e.shiftKey ? Math.max(0.25, zoom - 0.25) : Math.min(4, zoom + 0.25));
+      const zoomOut = e.altKey || e.shiftKey;
+      setZoom(zoomOut ? Math.max(0.25, zoom - 0.25) : Math.min(4, zoom + 0.25));
       return;
     }
 
     const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
 
-    if (activeTool === 'clone-stamp' && e.altKey && afterCanvasRef.current) {
+    if ((activeTool === 'clone-stamp' || activeTool === 'healing') && (e.altKey || clonePickMode)) {
       setCloneSource({ x: nx, y: ny });
-      showToast('Clone Stamp source point set');
+      setClonePickMode(false);
+      showToast(activeTool === 'healing' ? 'Healing sample source set' : 'Clone Stamp source point set');
       return;
     }
 
+    // Update sampled pixel swatch for Color panel & bottom bar
     if (afterCanvasRef.current) {
       const ctx = afterCanvasRef.current.getContext('2d');
       if (ctx) {
@@ -372,67 +983,80 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         const pix = ctx.getImageData(px, py, 1, 1).data;
         const hex = `#${[pix[0], pix[1], pix[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
         setSampledColor(hex);
+        if (activeTool === 'eyedropper') {
+          setBrushColor(hex);
+          setIsDrawing(true);
+          showToast(`Sampled foreground color ${hex.toUpperCase()}`);
+          return;
+        }
       }
     }
 
+    if (activeTool === 'ruler') {
+      setIsDrawing(true);
+      setRulerMeasure({ x1: nx, y1: ny, x2: nx, y2: ny });
+      return;
+    }
+
     if (activeTool === 'move') {
+      const hit = findHitOverlayLayer(activeDoc.layers, nx, ny);
       const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
-      if (selectedLayer && !selectedLayer.locked && isOverlayMovableLayer(selectedLayer)) {
+      const target =
+        hit ??
+        (selectedLayer && !selectedLayer.locked && isOverlayMovableLayer(selectedLayer)
+          ? selectedLayer
+          : activeDoc.layers.find((l) => l.visible && !l.locked && isOverlayMovableLayer(l)));
+
+      if (target) {
+        if (target.id !== activeDoc.selectedLayerId) {
+          selectLayer(target.id);
+        }
         setIsDraggingCanvas(true);
         dragOrigin.current = {
           x: nx,
           y: ny,
-          startX: selectedLayer.x ?? (selectedLayer.type === 'text' ? 0.5 : 0.1),
-          startY: selectedLayer.y ?? (selectedLayer.type === 'text' ? 0.8 : 0.1),
+          startX: target.x ?? (target.type === 'text' ? 0.5 : 0.1),
+          startY: target.y ?? (target.type === 'text' ? 0.8 : 0.1),
           mode: 'move-layer',
-          targetId: selectedLayer.id,
+          targetId: target.id,
           moved: false,
         };
-      } else {
-        const movable = activeDoc.layers.find((l) => l.visible && !l.locked && isOverlayMovableLayer(l));
-        if (movable) {
-          selectLayer(movable.id);
-          setIsDraggingCanvas(true);
-          dragOrigin.current = {
-            x: nx,
-            y: ny,
-            startX: movable.x ?? (movable.type === 'text' ? 0.5 : 0.1),
-            startY: movable.y ?? (movable.type === 'text' ? 0.8 : 0.1),
-            mode: 'move-layer',
-            targetId: movable.id,
-            moved: false,
-          };
-        }
       }
       return;
     }
 
     if (activeTool === 'text') {
+      const hitText = findHitOverlayLayer(activeDoc.layers, nx, ny, ['text']);
+      if (hitText) {
+        selectLayer(hitText.id);
+        setIsDraggingCanvas(true);
+        dragOrigin.current = {
+          x: nx,
+          y: ny,
+          startX: hitText.x ?? 0.5,
+          startY: hitText.y ?? 0.5,
+          mode: 'move-layer',
+          targetId: hitText.id,
+          moved: false,
+        };
+        return;
+      }
       addLayer('text', {
-        name: 'Headline Text',
+        name: 'Text Layer',
         textContent: 'PHOTO MASTER',
         textColor: brushColor,
-        fontSize: Math.round(activeDoc.width * 0.055),
+        fontSize: Math.max(24, Math.round(activeDoc.width * 0.055)),
         x: nx,
         y: ny,
       });
-      showToast('Added text layer — edit text in Top Bar or Properties');
+      showToast('Added text layer — edit text in Top Bar or drag to position');
       return;
     }
 
     if (activeTool === 'shape') {
-      addLayer('shape', {
-        name: `Shape (${shapeKindChoice})`,
-        shapeKind: shapeKindChoice,
-        fillColor: brushColor,
-        strokeColor: '#ffffff',
-        strokeWidth: 2,
-        x: Math.max(0, nx - 0.12),
-        y: Math.max(0, ny - 0.08),
-        width: 0.24,
-        height: shapeKindChoice === 'circle' ? 0.24 : 0.16,
-      });
-      showToast(`Added ${shapeKindChoice} shape layer`);
+      setIsDrawing(true);
+      drawPoints.current = [{ x: nx, y: ny }];
+      setDraftShapePreview({ x: nx, y: ny, dx: 0, dy: 0 });
       return;
     }
 
@@ -442,7 +1066,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       const w = afterCanvasRef.current.width;
       const h = afterCanvasRef.current.height;
       const imgData = aCtx.getImageData(0, 0, w, h);
-      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance);
+      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance, wandContiguous);
 
       const c = document.createElement('canvas');
       c.width = w;
@@ -458,6 +1082,35 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         const fa = Math.round((brushOpacity / 100) * 255);
         for (let p = 0; p < region.mask.length; p++) {
           if (region.mask[p]) {
+            if (selection) {
+              const py = Math.floor(p / w) / h;
+              const px = (p % w) / w;
+              if (
+                px < selection.x ||
+                px > selection.x + selection.width ||
+                py < selection.y ||
+                py > selection.y + selection.height
+              ) {
+                continue;
+              }
+              if (selection.shape === 'ellipse') {
+                const rx = Math.max(0.0005, selection.width * 0.5);
+                const ry = Math.max(0.0005, selection.height * 0.5);
+                const cx = selection.x + rx;
+                const cy = selection.y + ry;
+                if (((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 > 1) {
+                  continue;
+                }
+              }
+              if (selection.shape === 'lasso' && selection.points && !isPointInPolygon(px, py, selection.points)) {
+                continue;
+              }
+              if (selection.shape === 'wand' && selection.wandMask) {
+                const mx = Math.floor(px * selection.wandMask.width);
+                const my = Math.floor(py * selection.wandMask.height);
+                if (!selection.wandMask.mask[my * selection.wandMask.width + mx]) continue;
+              }
+            }
             const idx = p * 4;
             out.data[idx] = fr;
             out.data[idx + 1] = fg;
@@ -469,10 +1122,18 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         addLayer('paint', {
           name: 'Flood Fill Layer',
           rasterDataUrl: c.toDataURL('image/png'),
-          opacity: 75,
+          opacity: 100,
           blendMode: 'source-over',
+          ...(activeDoc.crop
+            ? {
+                x: activeDoc.crop.x,
+                y: activeDoc.crop.y,
+                width: activeDoc.crop.width,
+                height: activeDoc.crop.height,
+              }
+            : {}),
         });
-        showToast(`Filled ${region.pixelCount.toLocaleString()} connected pixels`);
+        showToast(`Filled ${region.pixelCount.toLocaleString()} pixels`);
       }
       return;
     }
@@ -483,19 +1144,40 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       const w = afterCanvasRef.current.width;
       const h = afterCanvasRef.current.height;
       const imgData = aCtx.getImageData(0, 0, w, h);
-      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance);
-      setSelection({
+      const region = computeFloodFillRegion(imgData.data, w, h, nx * w, ny * h, toolTolerance, wandContiguous);
+      const maskDataUrl = createWandHighlightDataUrl(region.mask, w, h);
+      const incoming = {
         ...region.bounds,
-        shape: 'wand',
-      });
-      showToast(`Magic Wand selected ${region.pixelCount.toLocaleString()} px`);
+        shape: 'wand' as const,
+        wandMask: { width: w, height: h, mask: region.mask },
+        maskDataUrl,
+      };
+      const merged = combineSelections(selection, incoming, selectionMode);
+      setSelection(merged);
+      showToast(`Magic Wand (${selectionMode}) selected ${region.pixelCount.toLocaleString()} px`);
       return;
     }
 
-    if (activeTool === 'marquee' || activeTool === 'lasso') {
+    if (activeTool === 'marquee' || activeTool === 'elliptical-marquee' || activeTool === 'lasso') {
+      preSelectionRef.current = selection;
       setIsDrawing(true);
       drawPoints.current = [{ x: nx, y: ny }];
-      setSelection({ x: nx, y: ny, width: 0.01, height: 0.01, shape: activeTool === 'lasso' ? 'lasso' : 'rect' });
+      const initSel = {
+        x: nx,
+        y: ny,
+        width: 0.01,
+        height: 0.01,
+        shape:
+          activeTool === 'lasso'
+            ? ('lasso' as const)
+            : activeTool === 'elliptical-marquee'
+              ? ('ellipse' as const)
+              : ('rect' as const),
+        points: activeTool === 'lasso' ? [{ x: nx, y: ny }] : undefined,
+      };
+      if (selectionMode === 'new') {
+        setSelection(initSel);
+      }
       return;
     }
 
@@ -513,6 +1195,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'healing' ||
       activeTool === 'clone-stamp' ||
       activeTool === 'retouch' ||
+      activeTool === 'sharpen' ||
+      activeTool === 'smudge' ||
+      activeTool === 'dodge-burn' ||
       activeTool === 'gradient' ||
       activeTool === 'pen'
     ) {
@@ -522,6 +1207,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    setHoverPos({ nx, ny });
+
     if (isDraggingSplit && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const pct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
@@ -536,17 +1224,56 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           x: origin.startX + (e.clientX - origin.x),
           y: origin.startY + (e.clientY - origin.y),
         });
+      } else if (origin.mode === 'drag-guide' && origin.targetId) {
+        const targetGuide = activeDoc?.guides?.find((g) => g.id === origin.targetId);
+        if (targetGuide) {
+          updateCanvasGuide(origin.targetId, targetGuide.axis === 'v' ? nx : ny);
+        }
+      } else if (origin.mode === 'rotate-layer' && activeDoc && origin.targetId) {
+        const target = activeDoc.layers.find((l) => l.id === origin.targetId);
+        if (target) {
+          const box = getLayerBoundingBox(target);
+          const cx = box.left + box.width / 2;
+          const cy = box.top + box.height / 2;
+          const deg = Math.round((Math.atan2(ny - cy, nx - cx) * 180) / Math.PI + 90);
+          origin.moved = true;
+          updateLayerProps(origin.targetId, { rotation: deg });
+        }
       } else if (origin.mode === 'move-layer' && activeDoc && origin.targetId) {
-        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
         const dx = nx - origin.x;
         const dy = ny - origin.y;
         origin.moved = true;
+        const movingLayer = activeDoc.layers.find((l) => l.id === origin.targetId);
+        let nextX = Math.max(-0.5, Math.min(0.98, origin.startX + dx));
+        let nextY = Math.max(-0.5, Math.min(0.98, origin.startY + dy));
+
+        if (snapToGuides && movingLayer) {
+          const box = getLayerBoundingBox(movingLayer);
+          const candidateLeft = movingLayer.type === 'text' ? nextX - box.width / 2 : nextX;
+          const candidateTop = movingLayer.type === 'text' ? nextY - box.height / 2 : nextY;
+          const siblings = activeDoc.layers
+            .filter((l) => l.id !== movingLayer.id && l.visible && isOverlayMovableLayer(l))
+            .map((l) => getLayerBoundingBox(l));
+          const snapped = computeSmartSnapGuides(
+            { left: candidateLeft, top: candidateTop, width: box.width, height: box.height },
+            siblings,
+            activeDoc.guides ?? []
+          );
+          if (movingLayer.type === 'text') {
+            nextX = snapped.x + box.width / 2;
+            nextY = snapped.y + box.height / 2;
+          } else {
+            nextX = snapped.x;
+            nextY = snapped.y;
+          }
+          setActiveSnapLines(snapped.activeGuides);
+        }
+
         updateLayerProps(origin.targetId, {
-          x: Math.max(0.02, Math.min(0.95, origin.startX + dx)),
-          y: Math.max(0.02, Math.min(0.95, origin.startY + dy)),
+          x: nextX,
+          y: nextY,
         });
       } else if (origin.mode === 'resize-layer' && activeDoc && origin.targetId) {
-        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
         const dx = nx - origin.x;
         const dy = ny - origin.y;
         origin.moved = true;
@@ -556,12 +1283,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           updateLayerProps(origin.targetId, { fontSize: nextSize });
         } else if (target) {
           updateLayerProps(origin.targetId, {
-            width: Math.max(0.06, Math.min(1, (origin.startW ?? 0.3) + dx)),
-            height: Math.max(0.06, Math.min(1, (origin.startH ?? 0.3) + dy)),
+            width: Math.max(0.06, Math.min(1.5, (origin.startW ?? 0.3) + dx)),
+            height: Math.max(0.06, Math.min(1.5, (origin.startH ?? 0.3) + dy)),
           });
         }
       } else if (origin.mode === 'drag-mask' && activeDoc && origin.targetId) {
-        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
         const dx = nx - origin.x;
         const dy = ny - origin.y;
         origin.moved = true;
@@ -578,30 +1304,109 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               : m
           )
         );
+      } else if (origin.mode === 'adjust-crop' && origin.startCrop && origin.cropHandle) {
+        const dx = nx - origin.x;
+        const dy = ny - origin.y;
+        const s = origin.startCrop;
+        let next = { ...s };
+        const handle = origin.cropHandle;
+
+        if (handle === 'move') {
+          next.x = Math.max(0, Math.min(1 - s.width, s.x + dx));
+          next.y = Math.max(0, Math.min(1 - s.height, s.y + dy));
+        } else {
+          if (handle.includes('w')) {
+            const newX = Math.max(0, Math.min(s.x + s.width - 0.06, s.x + dx));
+            next.width = s.width + (s.x - newX);
+            next.x = newX;
+          }
+          if (handle.includes('e')) {
+            next.width = Math.max(0.06, Math.min(1 - s.x, s.width + dx));
+          }
+          if (handle.includes('n')) {
+            const newY = Math.max(0, Math.min(s.y + s.height - 0.06, s.y + dy));
+            next.height = s.height + (s.y - newY);
+            next.y = newY;
+          }
+          if (handle.includes('s')) {
+            next.height = Math.max(0.06, Math.min(1 - s.y, s.height + dy));
+          }
+          if (cropAspectRatio !== 'free' && renderSize.w > 0 && renderSize.h > 0) {
+            const ratioMap: Record<string, number> = {
+              '1:1': 1,
+              '4:5': 4 / 5,
+              '16:9': 16 / 9,
+              '3:4': 3 / 4,
+            };
+            const targetAspect = ratioMap[cropAspectRatio] ?? 1;
+            const imgAspect = renderSize.w / renderSize.h;
+            next.height = Math.min(1 - next.y, Math.max(0.06, (next.width * imgAspect) / targetAspect));
+            next.width = Math.min(1 - next.x, (next.height * targetAspect) / imgAspect);
+          }
+        }
+        setDraftCrop(clampCropRect(next));
       }
       return;
     }
 
     if (!isDrawing) return;
-    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+
+    if (activeTool === 'eyedropper' && afterCanvasRef.current) {
+      const ctx = afterCanvasRef.current.getContext('2d');
+      if (ctx) {
+        const px = Math.floor(nx * (afterCanvasRef.current.width - 1));
+        const py = Math.floor(ny * (afterCanvasRef.current.height - 1));
+        const pix = ctx.getImageData(px, py, 1, 1).data;
+        const hex = `#${[pix[0], pix[1], pix[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+        setSampledColor(hex);
+        setBrushColor(hex);
+      }
+      return;
+    }
+
+    if (activeTool === 'ruler') {
+      setRulerMeasure((prev) => (prev ? { ...prev, x2: nx, y2: ny } : null));
+      return;
+    }
+
     const start = drawPoints.current[0];
 
-    if (activeTool === 'marquee' || activeTool === 'lasso') {
+    if (activeTool === 'marquee' || activeTool === 'elliptical-marquee' || activeTool === 'lasso') {
       drawPoints.current.push({ x: nx, y: ny });
-      setSelection({
+      const draftSel = {
         x: Math.min(start.x, nx),
         y: Math.min(start.y, ny),
         width: Math.max(0.02, Math.abs(nx - start.x)),
         height: Math.max(0.02, Math.abs(ny - start.y)),
-        shape: activeTool === 'lasso' ? 'lasso' : 'rect',
+        shape:
+          activeTool === 'lasso'
+            ? ('lasso' as const)
+            : activeTool === 'elliptical-marquee'
+              ? ('ellipse' as const)
+              : ('rect' as const),
         points: activeTool === 'lasso' ? [...drawPoints.current] : undefined,
+      };
+      if (selectionMode === 'new') {
+        setSelection(draftSel);
+      }
+      return;
+    }
+
+    if (activeTool === 'shape') {
+      setDraftShapePreview({
+        x: start.x,
+        y: start.y,
+        dx: nx - start.x,
+        dy: ny - start.y,
       });
       return;
     }
 
     if (activeTool === 'crop' || activeTool === 'perspective-crop') {
-      let cw = Math.max(0.08, Math.abs(nx - start.x));
-      let ch = Math.max(0.08, Math.abs(ny - start.y));
+      const minX = Math.min(start.x, nx);
+      const minY = Math.min(start.y, ny);
+      let cw = Math.max(0.06, Math.min(1 - minX, Math.abs(nx - start.x)));
+      let ch = Math.max(0.06, Math.min(1 - minY, Math.abs(ny - start.y)));
       if (cropAspectRatio !== 'free' && renderSize.w > 0 && renderSize.h > 0) {
         const ratioMap: Record<string, number> = {
           '1:1': 1,
@@ -611,40 +1416,87 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         };
         const targetAspect = ratioMap[cropAspectRatio] ?? 1;
         const imgAspect = renderSize.w / renderSize.h;
-        ch = Math.max(0.08, Math.min(1 - Math.min(start.y, ny), (cw * imgAspect) / targetAspect));
+        ch = Math.max(0.06, Math.min(1 - minY, (cw * imgAspect) / targetAspect));
+        cw = Math.max(0.06, Math.min(1 - minX, (ch * targetAspect) / imgAspect));
       }
-      setDraftCrop({
-        x: Math.min(start.x, nx),
-        y: Math.min(start.y, ny),
-        width: cw,
-        height: ch,
-      });
+      setDraftCrop(clampCropRect({ x: minX, y: minY, width: cw, height: ch }));
       return;
     }
 
     drawPoints.current.push({ x: nx, y: ny });
-    // Live stroke preview on overlay canvas
+    // WYSIWYG Live Stroke / Gradient / Vector Preview Overlay
     const overlay = paintOverlayRef.current;
-    if (overlay && drawPoints.current.length > 1) {
+    if (overlay && drawPoints.current.length >= 1) {
       const ctx = overlay.getContext('2d');
       if (ctx) {
         ctx.clearRect(0, 0, overlay.width, overlay.height);
-        ctx.strokeStyle = isPaintingMask
-          ? maskPaintMode === 'reveal'
-            ? '#22c55e'
-            : '#ef4444'
-          : activeTool === 'eraser'
-            ? '#ef4444'
-            : brushColor;
-        ctx.lineWidth = Math.max(2, brushSize * (overlay.width / Math.max(1, renderSize.w)));
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(drawPoints.current[0].x * overlay.width, drawPoints.current[0].y * overlay.height);
-        for (const p of drawPoints.current) {
-          ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.15, brushOpacity / 100);
+
+        if (activeTool === 'gradient') {
+          const p0 = drawPoints.current[0];
+          const p1 = drawPoints.current[drawPoints.current.length - 1];
+          if (gradientType === 'radial') {
+            const rad = Math.max(12, Math.hypot((p1.x - p0.x) * overlay.width, (p1.y - p0.y) * overlay.height));
+            const grad = ctx.createRadialGradient(p0.x * overlay.width, p0.y * overlay.height, 2, p0.x * overlay.width, p0.y * overlay.height, rad);
+            grad.addColorStop(0, brushColor);
+            grad.addColorStop(1, 'transparent');
+            ctx.fillStyle = grad;
+          } else {
+            const grad = ctx.createLinearGradient(p0.x * overlay.width, p0.y * overlay.height, p1.x * overlay.width, p1.y * overlay.height);
+            grad.addColorStop(0, brushColor);
+            grad.addColorStop(1, 'transparent');
+            ctx.fillStyle = grad;
+          }
+          ctx.fillRect(0, 0, overlay.width, overlay.height);
+
+          // Vector direction indicator line
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(p0.x * overlay.width, p0.y * overlay.height);
+          ctx.lineTo(p1.x * overlay.width, p1.y * overlay.height);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(p0.x * overlay.width, p0.y * overlay.height, 4, 0, Math.PI * 2);
+          ctx.arc(p1.x * overlay.width, p1.y * overlay.height, 4, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const widthScale = overlay.width / Math.max(1, renderSize.w);
+          const effectiveW =
+            activeTool === 'pencil' || activeTool === 'pen'
+              ? Math.max(1.5, Math.round(brushSize * 0.3))
+              : brushSize;
+          ctx.strokeStyle = isPaintingMask
+            ? maskPaintMode === 'reveal'
+              ? '#22c55e'
+              : '#ef4444'
+            : activeTool === 'eraser'
+              ? '#ef4444'
+              : activeTool === 'healing'
+                ? '#38bdf8'
+                : activeTool === 'retouch'
+                  ? '#e4e4e7'
+                  : activeTool === 'sharpen'
+                    ? '#34d399'
+                    : activeTool === 'smudge'
+                      ? '#c084fc'
+                      : brushColor;
+          ctx.lineWidth = Math.max(1.5, effectiveW * widthScale);
+          ctx.lineCap = activeTool === 'pencil' ? 'square' : 'round';
+          ctx.lineJoin = activeTool === 'pencil' ? 'miter' : 'round';
+          ctx.beginPath();
+          ctx.moveTo(drawPoints.current[0].x * overlay.width, drawPoints.current[0].y * overlay.height);
+          for (const p of drawPoints.current) {
+            ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
+        ctx.restore();
       }
     }
   };
@@ -654,19 +1506,18 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     dragOrigin.current = null;
     setIsDraggingSplit(false);
     setIsDraggingCanvas(false);
+    setActiveSnapLines([]);
     if (finishedOrigin?.moved) {
       if (finishedOrigin.mode === 'drag-mask') {
         setIsPreviewDragging(false);
         commitAdjustmentHistory('Move Local Mask');
       } else if (
-        (finishedOrigin.mode === 'move-layer' || finishedOrigin.mode === 'resize-layer') &&
+        (finishedOrigin.mode === 'move-layer' ||
+          finishedOrigin.mode === 'resize-layer' ||
+          finishedOrigin.mode === 'rotate-layer') &&
         finishedOrigin.targetId
       ) {
-        updateLayerProps(
-          finishedOrigin.targetId,
-          {},
-          true
-        );
+        updateLayerProps(finishedOrigin.targetId, {}, true);
       }
     }
     if (!isDrawing) return;
@@ -677,6 +1528,66 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       ctx?.clearRect(0, 0, paintOverlayRef.current.width, paintOverlayRef.current.height);
     }
 
+    if ((activeTool === 'marquee' || activeTool === 'elliptical-marquee' || activeTool === 'lasso') && selectionMode !== 'new' && drawPoints.current.length > 0) {
+      const start = drawPoints.current[0];
+      const end = drawPoints.current[drawPoints.current.length - 1];
+      const incoming = {
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.max(0.02, Math.abs(end.x - start.x)),
+        height: Math.max(0.02, Math.abs(end.y - start.y)),
+        shape:
+          activeTool === 'lasso'
+            ? ('lasso' as const)
+            : activeTool === 'elliptical-marquee'
+              ? ('ellipse' as const)
+              : ('rect' as const),
+        points: activeTool === 'lasso' ? [...drawPoints.current] : undefined,
+      };
+      const merged = combineSelections(preSelectionRef.current, incoming, selectionMode);
+      setSelection(merged);
+      drawPoints.current = [];
+      return;
+    }
+
+    if (activeTool === 'shape' && draftShapePreview) {
+      const { x, y, dx, dy } = draftShapePreview;
+      setDraftShapePreview(null);
+      const hasDragged = Math.hypot(dx, dy) > 0.025;
+      if (hasDragged) {
+        const bx = shapeKindChoice === 'line' ? x : Math.min(x, x + dx);
+        const by = shapeKindChoice === 'line' ? y : Math.min(y, y + dy);
+        const bw = shapeKindChoice === 'line' ? dx : Math.max(0.04, Math.abs(dx));
+        const bh = shapeKindChoice === 'line' ? dy : Math.max(0.04, Math.abs(dy));
+        addLayer('shape', {
+          name: `Shape (${shapeKindChoice})`,
+          shapeKind: shapeKindChoice,
+          fillColor: brushColor,
+          strokeColor: '#ffffff',
+          strokeWidth: shapeKindChoice === 'line' ? Math.max(3, Math.round(brushSize * 0.25)) : 2,
+          x: bx,
+          y: by,
+          width: bw,
+          height: shapeKindChoice === 'circle' ? bw : bh,
+        });
+      } else {
+        addLayer('shape', {
+          name: `Shape (${shapeKindChoice})`,
+          shapeKind: shapeKindChoice,
+          fillColor: brushColor,
+          strokeColor: '#ffffff',
+          strokeWidth: shapeKindChoice === 'line' ? Math.max(3, Math.round(brushSize * 0.25)) : 2,
+          x: Math.max(0, x - 0.12),
+          y: Math.max(0, y - 0.08),
+          width: 0.24,
+          height: shapeKindChoice === 'circle' || shapeKindChoice === 'line' ? 0.24 : 0.16,
+        });
+      }
+      showToast(`Added ${shapeKindChoice} shape layer`);
+      drawPoints.current = [];
+      return;
+    }
+
     if (
       activeTool === 'brush' ||
       activeTool === 'pencil' ||
@@ -684,6 +1595,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'healing' ||
       activeTool === 'clone-stamp' ||
       activeTool === 'retouch' ||
+      activeTool === 'sharpen' ||
+      activeTool === 'smudge' ||
+      activeTool === 'dodge-burn' ||
       activeTool === 'gradient' ||
       activeTool === 'pen'
     ) {
@@ -708,6 +1622,63 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
   };
 
+  const handleClearSelectionArea = () => {
+    if (!activeDoc || !selection) return;
+    const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+    if (!selectedLayer || selectedLayer.locked) {
+      showToast('Select an unlocked layer to clear pixels');
+      return;
+    }
+
+    const w = renderSize.w;
+    const h = renderSize.h;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+
+    const applyEraseToCanvas = (targetLayerMaskMode: boolean) => {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      paintSelectionMaskToContext(ctx, w, h, '#000000', 1);
+      ctx.restore();
+      if (targetLayerMaskMode) {
+        updateLayerProps(
+          selectedLayer.id,
+          { hasMask: true, maskEnabled: true, maskDataUrl: c.toDataURL('image/png') },
+          true
+        );
+      } else {
+        updateLayerProps(selectedLayer.id, { rasterDataUrl: c.toDataURL('image/png') }, true);
+      }
+      setSelection(null);
+      showToast('Cleared selected region');
+    };
+
+    if (selectedLayer.type === 'image') {
+      if (selectedLayer.maskDataUrl) {
+        const mImg = new Image();
+        mImg.onload = () => {
+          ctx.drawImage(mImg, 0, 0, w, h);
+          applyEraseToCanvas(true);
+        };
+        mImg.src = selectedLayer.maskDataUrl;
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        applyEraseToCanvas(true);
+      }
+    } else if (selectedLayer.type === 'paint' && selectedLayer.rasterDataUrl) {
+      const pImg = new Image();
+      pImg.onload = () => {
+        ctx.drawImage(pImg, 0, 0, w, h);
+        applyEraseToCanvas(false);
+      };
+      pImg.src = selectedLayer.rasterDataUrl;
+    }
+  };
+
   if (!activeDoc) {
     return (
       <div className="flex-1 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 text-zinc-500 text-sm">
@@ -715,6 +1686,48 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       </div>
     );
   }
+
+  const isBrushLikeTool =
+    activeTool === 'brush' ||
+    activeTool === 'pencil' ||
+    activeTool === 'eraser' ||
+    activeTool === 'healing' ||
+    activeTool === 'clone-stamp' ||
+    activeTool === 'retouch' ||
+    activeTool === 'sharpen' ||
+    activeTool === 'smudge' ||
+    activeTool === 'dodge-burn' ||
+    activeTool === 'pen';
+
+  const effectiveCursor =
+    spacePressed || activeTool === 'hand'
+      ? isDraggingCanvas
+        ? 'grabbing'
+        : 'grab'
+      : activeTool === 'zoom'
+        ? modifierAltOrShift
+          ? 'zoom-out'
+          : 'zoom-in'
+        : activeTool === 'move'
+          ? 'default'
+          : 'crosshair';
+
+  const startCropAdjust = (e: React.PointerEvent, handle: CropHandleKind) => {
+    if (!draftCrop) return;
+    e.stopPropagation();
+    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+    setIsDraggingCanvas(true);
+    dragOrigin.current = {
+      x: nx,
+      y: ny,
+      startX: draftCrop.x,
+      startY: draftCrop.y,
+      startCrop: { ...draftCrop },
+      cropHandle: handle,
+      mode: 'adjust-crop',
+      moved: true,
+    };
+  };
 
   return (
     <div
@@ -756,145 +1769,440 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           </div>
         </div>
       ) : (
-        /* Single Interactive Canvas + Split Slider / Hold Comparison */
+        /* Single Interactive Canvas (or 2-Up Vertical Split) + Rulers, Guides, Free Transform */
         <div
-          className="relative flex items-center justify-center transition-transform duration-75"
-          style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          }}
+          className={`relative flex items-center justify-center ${
+            workspaceArrangement === 'split-vertical' && documents.length > 1 ? 'gap-4' : ''
+          }`}
         >
+          {showRulers && !compact && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pos = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                  addCanvasGuide('h', pos > 0.5 ? 0.5 : pos);
+                  showToast('Added horizontal guide — drag on canvas or double-click to remove');
+                }}
+                title="Click top ruler to drop a horizontal guide"
+                className="absolute -top-5 left-0 right-0 h-4 bg-zinc-100/90 dark:bg-zinc-900/90 border border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex items-center justify-between px-2 cursor-s-resize z-20"
+              >
+                <span>0</span>
+                <span>{Math.round(activeDoc.width * 0.25)}</span>
+                <span>{Math.round(activeDoc.width * 0.5)}</span>
+                <span>{Math.round(activeDoc.width * 0.75)}</span>
+                <span>{activeDoc.width}px</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pos = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / Math.max(1, rect.height)));
+                  addCanvasGuide('v', pos);
+                  showToast('Added vertical guide — drag on canvas or double-click to remove');
+                }}
+                title="Click left ruler to drop a vertical guide"
+                className="absolute -left-5 top-0 bottom-0 w-4 bg-zinc-100/90 dark:bg-zinc-900/90 border border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex flex-col items-center justify-between py-2 cursor-e-resize z-20"
+              >
+                <span>0</span>
+                <span>{Math.round(activeDoc.height / 2)}</span>
+                <span>{activeDoc.height}</span>
+              </button>
+            </>
+          )}
+
           <div
-            className="relative shadow-2xl rounded-sm overflow-hidden alpha-checkerboard"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={handlePointerUp}
+            className="relative flex items-center justify-center transition-transform duration-75"
             style={{
-              cursor:
-                activeTool === 'hand'
-                  ? 'grab'
-                  : activeTool === 'zoom'
-                    ? 'zoom-in'
-                    : activeTool === 'move'
-                      ? 'default'
-                      : 'crosshair',
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             }}
           >
-            {/* Edited (After) Canvas */}
-            <canvas
-              ref={afterCanvasRef}
-              className={`block max-w-[82vw] ${compact ? 'max-h-[46vh]' : 'max-h-[70vh]'} w-auto h-auto`}
-            />
-
-            {/* Original (Before) Canvas — shown during Split or Hold-to-Compare */}
-            <canvas
-              ref={beforeCanvasRef}
-              className="absolute inset-0 w-full h-full pointer-events-none"
-              style={{
-                opacity: isHoldingOriginal || comparisonMode === 'split' ? 1 : 0,
-                clipPath:
-                  comparisonMode === 'split' && !isHoldingOriginal
-                    ? `inset(0 ${100 - splitPosition}% 0 0)`
-                    : 'none',
+            <div
+              className="relative shadow-2xl rounded-sm overflow-hidden alpha-checkerboard"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerLeave={() => {
+                setHoverPos(null);
+                handlePointerUp();
               }}
-            />
+              onDoubleClick={(e) => {
+                if (activeTool === 'hand' || activeTool === 'zoom') {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                  return;
+                }
+                const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                const hitText = findHitOverlayLayer(activeDoc.layers, nx, ny, ['text']);
+                if (hitText) {
+                  setInlineTextEdit({
+                    layerId: hitText.id,
+                    value: hitText.textContent ?? 'PHOTO MASTER',
+                    x: hitText.x ?? 0.5,
+                    y: hitText.y ?? 0.5,
+                  });
+                }
+              }}
+              style={{ cursor: effectiveCursor }}
+            >
+              {/* Edited (After) Canvas */}
+              <canvas
+                ref={afterCanvasRef}
+                className={`block max-w-[82vw] ${compact ? 'max-h-[46vh]' : 'max-h-[70vh]'} w-auto h-auto`}
+              />
 
-            {/* Live Brush Stroke Preview Overlay */}
-            <canvas
-              ref={paintOverlayRef}
-              width={renderSize.w}
-              height={renderSize.h}
-              className="absolute inset-0 w-full h-full pointer-events-none"
-            />
-
-            {/* Selection Marquee Overlay */}
-            {selection && (
-              <div
-                className="absolute border border-dashed border-amber-400 bg-amber-400/10 pointer-events-none"
+              {/* Original (Before) Canvas — shown during Split or Hold-to-Compare */}
+              <canvas
+                ref={beforeCanvasRef}
+                className="absolute inset-0 w-full h-full pointer-events-none"
                 style={{
-                  left: `${selection.x * 100}%`,
-                  top: `${selection.y * 100}%`,
-                  width: `${selection.width * 100}%`,
-                  height: `${selection.height * 100}%`,
-                  borderRadius: selection.shape === 'lasso' ? '999px' : '2px',
+                  opacity: isHoldingOriginal || comparisonMode === 'split' ? 1 : 0,
+                  clipPath:
+                    comparisonMode === 'split' && !isHoldingOriginal
+                      ? `inset(0 ${100 - splitPosition}% 0 0)`
+                      : 'none',
                 }}
               />
-            )}
 
-            {/* Draft Crop Overlay */}
-            {draftCrop && (
-              <div
-                className="absolute border-2 border-amber-400 bg-black/25 pointer-events-none"
-                style={{
-                  left: `${draftCrop.x * 100}%`,
-                  top: `${draftCrop.y * 100}%`,
-                  width: `${draftCrop.width * 100}%`,
-                  height: `${draftCrop.height * 100}%`,
-                }}
+              {/* Live Brush / Vector / Gradient Preview Overlay */}
+              <canvas
+                ref={paintOverlayRef}
+                width={renderSize.w}
+                height={renderSize.h}
+                className="absolute inset-0 w-full h-full pointer-events-none"
               />
-            )}
 
-            {/* Clone Stamp Source Marker */}
-            {cloneSource && activeTool === 'clone-stamp' && (
-              <div
-                className="absolute w-4 h-4 -ml-2 -mt-2 rounded-full border-2 border-amber-400 pointer-events-none"
-                style={{ left: `${cloneSource.x * 100}%`, top: `${cloneSource.y * 100}%` }}
-              />
-            )}
+              {/* Grid Overlay */}
+              {(showGrid || zoom >= 3) && (
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    backgroundImage:
+                      'linear-gradient(to right, rgba(255,255,255,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.16) 1px, transparent 1px)',
+                    backgroundSize: zoom >= 3 ? '12px 12px' : '32px 32px',
+                  }}
+                />
+              )}
 
-            {/* Interactive Layer Bounding Box & Resize Handle (Move Tool) */}
-            {activeTool === 'move' &&
-              (() => {
-                const sel = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
-                if (!sel || sel.locked || !sel.visible || !isOverlayMovableLayer(sel)) return null;
-                const box =
-                  sel.type === 'text'
-                    ? {
-                        left: Math.max(0.02, (sel.x ?? 0.5) - 0.18),
-                        top: Math.max(0.02, (sel.y ?? 0.8) - 0.08),
-                        width: 0.36,
-                        height: 0.14,
-                      }
-                    : {
-                        left: sel.x ?? 0.1,
-                        top: sel.y ?? 0.1,
-                        width: sel.width ?? 0.8,
-                        height: sel.height ?? 0.8,
-                      };
-                return (
-                  <div
-                    className="absolute border-2 border-dashed border-amber-400 pointer-events-none z-20"
-                    style={{
-                      left: `${box.left * 100}%`,
-                      top: `${box.top * 100}%`,
-                      width: `${box.width * 100}%`,
-                      height: `${box.height * 100}%`,
-                    }}
-                  >
-                    <div
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
-                        setIsDraggingCanvas(true);
-                        dragOrigin.current = {
-                          x: nx,
-                          y: ny,
-                          startX: sel.x ?? 0.1,
-                          startY: sel.y ?? 0.1,
-                          startW: sel.width ?? box.width,
-                          startH: sel.height ?? box.height,
-                          startFontSize: sel.fontSize ?? 48,
-                          mode: 'resize-layer',
-                          targetId: sel.id,
-                          moved: false,
-                        };
-                      }}
-                      title="Drag corner to resize layer"
-                      className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-amber-500 border border-zinc-950 pointer-events-auto cursor-nwse-resize shadow"
+              {/* Quick Mask Rubylith Overlay */}
+              {quickMaskMode && (
+                <div className="absolute inset-0 pointer-events-none bg-rose-600/30 mix-blend-multiply" />
+              )}
+
+              {/* User Draggable Canvas Guides */}
+              {(activeDoc.guides ?? []).map((g) => (
+                <div
+                  key={g.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                    setIsDraggingCanvas(true);
+                    dragOrigin.current = {
+                      x: nx,
+                      y: ny,
+                      startX: g.position,
+                      startY: g.position,
+                      mode: 'drag-guide',
+                      targetId: g.id,
+                    };
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    removeCanvasGuide(g.id);
+                  }}
+                  title="Drag guide to reposition · Double-click to delete"
+                  className={`absolute z-20 ${
+                    g.axis === 'v'
+                      ? 'top-0 bottom-0 w-0.5 bg-cyan-400 cursor-ew-resize'
+                      : 'left-0 right-0 h-0.5 bg-cyan-400 cursor-ns-resize'
+                  }`}
+                  style={
+                    g.axis === 'v'
+                      ? { left: `${g.position * 100}%` }
+                      : { top: `${g.position * 100}%` }
+                  }
+                />
+              ))}
+
+              {/* Smart Snap Magenta Guides */}
+              {activeSnapLines.map((line, i) => (
+                <div
+                  key={i}
+                  className={`absolute pointer-events-none z-20 ${
+                    line.axis === 'v'
+                      ? 'top-0 bottom-0 w-px bg-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.9)]'
+                      : 'left-0 right-0 h-px bg-fuchsia-400 shadow-[0_0_6px_rgba(232,121,249,0.9)]'
+                  }`}
+                  style={
+                    line.axis === 'v'
+                      ? { left: `${line.position * 100}%` }
+                      : { top: `${line.position * 100}%` }
+                  }
+                />
+              ))}
+
+              {/* Ruler Measure Vector Overlay */}
+              {rulerMeasure && (
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none z-20"
+                >
+                  <line
+                    x1={rulerMeasure.x1 * 100}
+                    y1={rulerMeasure.y1 * 100}
+                    x2={rulerMeasure.x2 * 100}
+                    y2={rulerMeasure.y2 * 100}
+                    stroke="#38bdf8"
+                    strokeWidth="0.6"
+                  />
+                </svg>
+              )}
+
+              {/* Live Interactive Shape Drag Preview */}
+              {draftShapePreview && (
+                <div
+                  className="absolute border-2 border-dashed border-amber-400 bg-amber-400/15 pointer-events-none"
+                  style={{
+                    left: `${Math.min(draftShapePreview.x, draftShapePreview.x + draftShapePreview.dx) * 100}%`,
+                    top: `${Math.min(draftShapePreview.y, draftShapePreview.y + draftShapePreview.dy) * 100}%`,
+                    width: `${Math.max(0.01, Math.abs(draftShapePreview.dx)) * 100}%`,
+                    height: `${Math.max(0.01, Math.abs(draftShapePreview.dy)) * 100}%`,
+                    borderRadius:
+                      shapeKindChoice === 'circle'
+                        ? '999px'
+                        : shapeKindChoice === 'rounded' || shapeKindChoice === 'badge'
+                          ? '12px'
+                          : '0px',
+                  }}
+                />
+              )}
+
+              {/* Magic Wand Non-Rectangular Pixel Highlight Overlay */}
+              {selection?.shape === 'wand' && selection.maskDataUrl && (
+                <img
+                  src={selection.maskDataUrl}
+                  alt="Magic Wand Selection"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                />
+              )}
+
+              {/* Lasso True Freehand SVG Polygon Overlay */}
+              {selection?.shape === 'lasso' && selection.points && selection.points.length >= 2 && (
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                >
+                  {isDrawing ? (
+                    <polyline
+                      fill="rgba(245, 158, 11, 0.14)"
+                      stroke="#fbbf24"
+                      strokeWidth="0.6"
+                      strokeDasharray="2 1.5"
+                      points={selection.points.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
                     />
+                  ) : (
+                    <polygon
+                      fill="rgba(245, 158, 11, 0.14)"
+                      stroke="#fbbf24"
+                      strokeWidth="0.6"
+                      strokeDasharray="2 1.5"
+                      points={selection.points.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+                    />
+                  )}
+                </svg>
+              )}
+
+              {/* Marquee Rectangular / Elliptical Selection Overlay */}
+              {selection && (selection.shape === 'rect' || selection.shape === 'ellipse') && (
+                <div
+                  className={`absolute border border-dashed border-amber-400 bg-amber-400/12 pointer-events-none ${
+                    selection.shape === 'ellipse' ? 'rounded-full' : ''
+                  }`}
+                  style={{
+                    left: `${selection.x * 100}%`,
+                    top: `${selection.y * 100}%`,
+                    width: `${selection.width * 100}%`,
+                    height: `${selection.height * 100}%`,
+                  }}
+                />
+              )}
+
+              {/* Interactive Draft Crop Frame + Rule-of-Thirds + 8 Resize Handles */}
+              {draftCrop && (activeTool === 'crop' || activeTool === 'perspective-crop') && (
+                <div
+                  onPointerDown={(e) => startCropAdjust(e, 'move')}
+                  className="absolute border-2 border-amber-400 z-20 cursor-move"
+                  style={{
+                    left: `${draftCrop.x * 100}%`,
+                    top: `${draftCrop.y * 100}%`,
+                    width: `${draftCrop.width * 100}%`,
+                    height: `${draftCrop.height * 100}%`,
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)',
+                  }}
+                >
+                  {/* Rule-of-Thirds Grid */}
+                  <div className="absolute inset-0 pointer-events-none">
+                    <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/35" />
+                    <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/35" />
+                    <div className="absolute top-1/3 left-0 right-0 h-px bg-white/35" />
+                    <div className="absolute top-2/3 left-0 right-0 h-px bg-white/35" />
+                    {activeTool === 'perspective-crop' && (
+                      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full opacity-45">
+                        <line x1="0" y1="0" x2="100" y2="100" stroke="#fbbf24" strokeWidth="0.6" strokeDasharray="3 2" />
+                        <line x1="100" y1="0" x2="0" y2="100" stroke="#fbbf24" strokeWidth="0.6" strokeDasharray="3 2" />
+                      </svg>
+                    )}
                   </div>
-                );
-              })()}
+
+                  {/* 8 Resize Handles */}
+                  {(['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as CropHandleKind[]).map((handle) => {
+                    const posClass =
+                      handle === 'nw'
+                        ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                        : handle === 'ne'
+                          ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                          : handle === 'sw'
+                            ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                            : handle === 'se'
+                              ? '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                              : handle === 'n'
+                                ? '-top-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'
+                                : handle === 's'
+                                  ? '-bottom-1.5 left-1/2 -translate-x-1/2 cursor-ns-resize'
+                                  : handle === 'w'
+                                    ? 'top-1/2 -left-1.5 -translate-y-1/2 cursor-ew-resize'
+                                    : 'top-1/2 -right-1.5 -translate-y-1/2 cursor-ew-resize';
+                    return (
+                      <div
+                        key={handle}
+                        onPointerDown={(e) => startCropAdjust(e, handle)}
+                        className={`absolute w-3 h-3 rounded-sm bg-amber-400 border border-zinc-950 shadow pointer-events-auto ${posClass}`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Clone Stamp / Healing Source Marker */}
+              {cloneSource && (activeTool === 'clone-stamp' || activeTool === 'healing') && (
+                <div
+                  className="absolute w-4 h-4 -ml-2 -mt-2 rounded-full border-2 border-amber-400 pointer-events-none flex items-center justify-center"
+                  style={{ left: `${cloneSource.x * 100}%`, top: `${cloneSource.y * 100}%` }}
+                >
+                  <span className="w-1 h-1 rounded-full bg-amber-400" />
+                </div>
+              )}
+
+              {/* Live Brush Diameter Cursor Ring */}
+              {hoverPos && isBrushLikeTool && !spacePressed && (
+                <div
+                  className="absolute rounded-full border border-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] pointer-events-none z-10 -translate-x-1/2 -translate-y-1/2"
+                  style={{
+                    left: `${hoverPos.nx * 100}%`,
+                    top: `${hoverPos.ny * 100}%`,
+                    width: `${Math.max(6, activeTool === 'pencil' || activeTool === 'pen' ? brushSize * 0.3 : brushSize)}px`,
+                    height: `${Math.max(6, activeTool === 'pencil' || activeTool === 'pen' ? brushSize * 0.3 : brushSize)}px`,
+                  }}
+                />
+              )}
+
+              {/* Interactive Layer Bounding Box, Resize + Rotation Free Transform Box */}
+              {(activeTool === 'move' || freeTransformActive) &&
+                (() => {
+                  const sel = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+                  if (!sel || sel.locked || !sel.visible || !isOverlayMovableLayer(sel)) return null;
+                  if (sel.type === 'paint' && (sel.x ?? 0) === 0 && (sel.y ?? 0) === 0 && (sel.width ?? 1) >= 0.99) {
+                    return null;
+                  }
+                  const box = getLayerBoundingBox(sel);
+                  return (
+                    <div
+                      className={`absolute border-2 ${freeTransformActive ? 'border-cyan-400' : 'border-dashed border-amber-400'} pointer-events-none z-20`}
+                      style={{
+                        left: `${box.left * 100}%`,
+                        top: `${box.top * 100}%`,
+                        width: `${box.width * 100}%`,
+                        height: `${box.height * 100}%`,
+                        transform: sel.rotation ? `rotate(${sel.rotation}deg)` : undefined,
+                      }}
+                    >
+                      {freeTransformActive && (
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                            setIsDraggingCanvas(true);
+                            dragOrigin.current = {
+                              x: nx,
+                              y: ny,
+                              startX: sel.x ?? 0.5,
+                              startY: sel.y ?? 0.5,
+                              startRotation: sel.rotation ?? 0,
+                              mode: 'rotate-layer',
+                              targetId: sel.id,
+                              moved: false,
+                            };
+                          }}
+                          title="Drag rotation handle"
+                          className="absolute -top-6 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-cyan-400 border border-zinc-950 pointer-events-auto cursor-grab shadow"
+                        />
+                      )}
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                          setIsDraggingCanvas(true);
+                          dragOrigin.current = {
+                            x: nx,
+                            y: ny,
+                            startX: sel.x ?? 0.1,
+                            startY: sel.y ?? 0.1,
+                            startW: sel.width ?? box.width,
+                            startH: sel.height ?? box.height,
+                            startFontSize: sel.fontSize ?? 48,
+                            mode: 'resize-layer',
+                            targetId: sel.id,
+                            moved: false,
+                          };
+                        }}
+                        title="Drag corner to resize layer"
+                        className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-amber-500 border border-zinc-950 pointer-events-auto cursor-nwse-resize shadow"
+                      />
+                    </div>
+                  );
+                })()}
+
+              {/* On-Canvas Inline Text Editor */}
+              {inlineTextEdit && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute z-30 -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: `${inlineTextEdit.x * 100}%`, top: `${inlineTextEdit.y * 100}%` }}
+                >
+                  <input
+                    autoFocus
+                    type="text"
+                    value={inlineTextEdit.value}
+                    onChange={(e) => setInlineTextEdit({ ...inlineTextEdit, value: e.target.value })}
+                    onBlur={() => {
+                      updateLayerProps(inlineTextEdit.layerId, { textContent: inlineTextEdit.value }, true);
+                      setInlineTextEdit(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        updateLayerProps(inlineTextEdit.layerId, { textContent: inlineTextEdit.value }, true);
+                        setInlineTextEdit(null);
+                      } else if (e.key === 'Escape') {
+                        setInlineTextEdit(null);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-zinc-950/90 text-white border-2 border-amber-500 text-sm shadow-2xl min-w-[180px]"
+                  />
+                </div>
+              )}
 
             {/* Draggable Local Adjustment Mask Handle */}
             {(() => {
@@ -962,7 +2270,62 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             )}
           </div>
         </div>
+
+          {/* 2-Up Secondary Open Document View */}
+          {workspaceArrangement === 'split-vertical' && documents.length > 1 && (() => {
+            const secondDoc = documents.find((d) => d.id !== activeDoc.id);
+            if (!secondDoc) return null;
+            return (
+              <div
+                onClick={() => setActiveDocId(secondDoc.id)}
+                title={`Click to switch active document to ${secondDoc.name}`}
+                className="hidden lg:flex flex-col items-center gap-1.5 cursor-pointer opacity-80 hover:opacity-100 transition-opacity"
+              >
+                <span className="text-[11px] font-medium text-zinc-400 px-2 py-0.5 rounded bg-zinc-900/80 border border-zinc-700">
+                  2-Up Reference · {secondDoc.name}
+                </span>
+                <canvas
+                  ref={secondaryDocCanvasRef}
+                  className="max-w-[34vw] max-h-[64vh] rounded-sm shadow-2xl alpha-checkerboard border border-zinc-700"
+                />
+              </div>
+            );
+          })()}
+        </div>
       )}
+
+      {/* Ruler Measure Floating HUD */}
+      {rulerMeasure && (activeTool === 'ruler' || Math.hypot(rulerMeasure.x2 - rulerMeasure.x1, rulerMeasure.y2 - rulerMeasure.y1) > 0.005) && (() => {
+        const dx = Math.round((rulerMeasure.x2 - rulerMeasure.x1) * activeDoc.width);
+        const dy = Math.round((rulerMeasure.y2 - rulerMeasure.y1) * activeDoc.height);
+        const len = Math.round(Math.hypot(dx, dy));
+        const angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        return (
+          <div className="absolute bottom-3 left-3 z-30 flex items-center gap-2 px-3 py-1 rounded-md bg-zinc-900/90 text-xs text-sky-300 border border-sky-500/40 font-mono-nums shadow-lg">
+            <span>ΔX {dx}px</span>
+            <span>ΔY {dy}px</span>
+            <span className="text-white font-semibold">L {len}px</span>
+            <span>{angle}°</span>
+            {len >= 4 && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('photomaster-straighten-from-ruler'))}
+                className="px-1.5 py-0.5 rounded bg-sky-500 hover:bg-sky-400 text-zinc-950 font-sans font-semibold text-[11px]"
+              >
+                Straighten
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setRulerMeasure(null)}
+              title="Clear Ruler (Esc)"
+              className="text-zinc-400 hover:text-white ml-1"
+            >
+              ×
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Active Layer Mask Painting Indicator Bar */}
       {isPaintingMask && (
@@ -1011,7 +2374,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[95%] flex flex-col items-center gap-1.5">
             <div className="flex items-center flex-wrap gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
               <span className="text-zinc-300 whitespace-nowrap mr-1">
-                {autoCropSubject ? `Subject: ${autoCropSubject}` : 'Crop & Transform'}
+                {autoCropSubject
+                  ? `Subject: ${autoCropSubject}`
+                  : activeTool === 'perspective-crop'
+                    ? 'Perspective Crop'
+                    : 'Crop & Transform'}
               </span>
               <button
                 type="button"
@@ -1126,7 +2493,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                 <button
                   type="button"
                   onClick={() => {
-                    applyCropRect(draftCrop);
+                    applyCropRect(clampCropRect(draftCrop));
                     setDraftCrop(null);
                   }}
                   className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-medium hover:bg-amber-400 whitespace-nowrap"
@@ -1155,7 +2522,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                   <button
                     key={sug.id}
                     type="button"
-                    onClick={() => applyAutoCropSuggestion(sug)}
+                    onClick={() => {
+                      applyAutoCropSuggestion(sug);
+                      setDraftCrop(null);
+                    }}
                     title={sug.reason}
                     className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] text-zinc-200 transition-colors whitespace-nowrap flex items-center gap-1.5"
                   >
@@ -1170,7 +2540,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         );
       })()}
 
-      {/* Contextual Selection Action Bar */}
+      {/* Contextual Selection Action Bar (Mask-Aware for Rect, Lasso, and Magic Wand) */}
       {selection && !isDrawing && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900/95 border border-zinc-700 text-xs text-zinc-100 shadow-xl">
           <button
@@ -1186,17 +2556,18 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               c.height = renderSize.h;
               const ctx = c.getContext('2d');
               if (ctx) {
-                ctx.fillStyle = brushColor;
-                ctx.globalAlpha = brushOpacity / 100;
-                ctx.fillRect(
-                  selection.x * c.width,
-                  selection.y * c.height,
-                  selection.width * c.width,
-                  selection.height * c.height
-                );
+                paintSelectionMaskToContext(ctx, c.width, c.height, brushColor, brushOpacity / 100);
                 addLayer('paint', {
                   name: 'Selection Fill',
                   rasterDataUrl: c.toDataURL('image/png'),
+                  ...(activeDoc.crop
+                    ? {
+                        x: activeDoc.crop.x,
+                        y: activeDoc.crop.y,
+                        width: activeDoc.crop.width,
+                        height: activeDoc.crop.height,
+                      }
+                    : {}),
                 });
               }
               setSelection(null);
@@ -1204,6 +2575,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 whitespace-nowrap"
           >
             <PaintBucket className="w-3.5 h-3.5" /> Fill
+          </button>
+          <button
+            onClick={handleClearSelectionArea}
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Clear
           </button>
           <button
             onClick={() => {

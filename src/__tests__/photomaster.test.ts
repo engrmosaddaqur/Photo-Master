@@ -30,7 +30,15 @@ import {
 import { LayerItem, PhotoDocument } from '../types/editor';
 import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import { filterShortcuts } from '../components/ShortcutsModal';
-import { computeFloodFillRegion } from '../services/pixelTools';
+import {
+  computeFloodFillRegion,
+  isPointInSelection,
+  mapDisplayNormToDocNorm,
+  synthesizeHealingLayerBuffer,
+  synthesizeRetouchLayerBuffer,
+  synthesizeSharpenLayerBuffer,
+  synthesizeSmudgeLayerBuffer,
+} from '../services/pixelTools';
 import { buildBatchDocument, formatBatchFilename } from '../services/batchProcessor';
 import { extractExifFromJpegBytes, formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
 import { summarizeHistoryEntry } from '../panels/HistoryPanel';
@@ -47,6 +55,26 @@ import {
   analyzeLowLightNoiseProfile,
   computeExifLensCorrection,
 } from '../services/lensCorrection';
+import {
+  canGlobalRedo,
+  canGlobalUndo,
+  captureDocumentSnapshot,
+  createInitialGlobalHistoryState,
+  EditorSettingsSnapshot,
+  jumpToGlobalHistoryIndex,
+  pushGlobalHistoryEntry,
+  stepGlobalHistory,
+} from '../state/historyManager';
+import {
+  applyDodgeBurnStrokeBuffer,
+  applyLiquifyWarpBuffer,
+  BUILTIN_ACTION_MACROS,
+  combineSelections,
+  computeCanvasAnchorOffset,
+  computeSmartSnapGuides,
+  invertSelectionMask,
+  modifySelectionBounds,
+} from '../services/photoshopOps';
 
 function makeSyntheticBuffer(
   width: number,
@@ -1026,3 +1054,390 @@ describe('Pro Studio Upgrades: EXIF Parser, HSL, Tone Curve, Local Masks, 3D LUT
     expect(reset.history[0].label).toBe('Reset All Adjustments');
   });
 });
+
+describe('Workspace Rotate/Crop/Filter Shortcuts & Global Undo/Redo History Manager', () => {
+  it('resolves direct workspace shortcuts for rotating, flipping, auto-crop, filters, and reset', () => {
+    expect(
+      resolveKeyboardShortcut({ key: 'R', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'rotate-cw' });
+    expect(
+      resolveKeyboardShortcut({ key: 'L', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'rotate-ccw' });
+    expect(
+      resolveKeyboardShortcut({ key: 'H', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'flip-h' });
+    expect(
+      resolveKeyboardShortcut({ key: 'V', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'flip-v' });
+    expect(
+      resolveKeyboardShortcut({ key: 'A', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'auto-crop' });
+    expect(
+      resolveKeyboardShortcut({ key: 'X', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'reset-crop-transform' });
+    expect(
+      resolveKeyboardShortcut({ key: 'a', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'auto-enhance' });
+    expect(
+      resolveKeyboardShortcut({ key: 'f', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'filter-next' });
+    expect(
+      resolveKeyboardShortcut({ key: 'F', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'filter-prev' });
+    expect(
+      resolveKeyboardShortcut({ key: '2', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'quick-filter', quickPresetIndex: 1 });
+    expect(
+      resolveKeyboardShortcut({ key: '0', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'clear-filter' });
+
+    expect(filterShortcuts('rotate').length).toBeGreaterThanOrEqual(2);
+    expect(filterShortcuts('filter').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('tracks, steps back/forward, and jumps across both image and settings history entries', () => {
+    const baseSettings: EditorSettingsSnapshot = {
+      theme: 'dark',
+      platformMode: 'auto',
+      comparisonMode: 'none',
+      cropAspectRatio: 'free',
+      brushSize: 24,
+      brushColor: '#f59e0b',
+      brushOpacity: 85,
+      toolTolerance: 32,
+      showBottomFilmstrip: true,
+      showLeftToolbar: true,
+      rightPanelTab: 'presets',
+      activeTool: 'move',
+    };
+
+    const doc: PhotoDocument = {
+      id: 'doc-gh',
+      name: 'studio.jpg',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1200,
+      height: 800,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: [],
+      selectedLayerId: 'l-1',
+      crop: null,
+      transform: { ...DEFAULT_TRANSFORM },
+      history: [],
+      historyIndex: 0,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    let state = createInitialGlobalHistoryState(baseSettings, doc);
+    expect(canGlobalUndo(state)).toBe(false);
+    expect(canGlobalRedo(state)).toBe(false);
+
+    // Step 1: Image edit (Rotate +90)
+    const rotatedDoc: PhotoDocument = {
+      ...doc,
+      transform: { ...DEFAULT_TRANSFORM, rotation90: 90 },
+      historyIndex: 1,
+    };
+    state = pushGlobalHistoryEntry(state, {
+      label: 'Rotate +90°',
+      kind: 'image',
+      documentSnapshot: captureDocumentSnapshot(rotatedDoc),
+      settings: baseSettings,
+    });
+
+    // Step 2: Settings change (Theme -> light, Aspect -> 4:5)
+    const lightSettings: EditorSettingsSnapshot = {
+      ...baseSettings,
+      theme: 'light',
+      cropAspectRatio: '4:5',
+    };
+    state = pushGlobalHistoryEntry(state, {
+      label: 'Settings: Light Mode',
+      kind: 'settings',
+      documentSnapshot: captureDocumentSnapshot(rotatedDoc),
+      settings: lightSettings,
+    });
+
+    expect(state.entries).toHaveLength(3);
+    expect(canGlobalUndo(state)).toBe(true);
+
+    // Undo Settings step -> reverts theme back to dark, preserves rotation90=90
+    const undo1 = stepGlobalHistory(state, 'undo');
+    state = undo1.nextState;
+    expect(undo1.steppedEntry?.label).toBe('Settings: Light Mode');
+    expect(undo1.targetEntry?.settings.theme).toBe('dark');
+    expect(undo1.targetEntry?.documentSnapshot?.transform.rotation90).toBe(90);
+    expect(canGlobalRedo(state)).toBe(true);
+
+    // Undo Image step -> reverts rotation90 back to 0
+    const undo2 = stepGlobalHistory(state, 'undo');
+    state = undo2.nextState;
+    expect(undo2.steppedEntry?.label).toBe('Rotate +90°');
+    expect(undo2.targetEntry?.documentSnapshot?.transform.rotation90).toBe(0);
+
+    // Redo Image + Jump directly to Light Mode settings step
+    const redo1 = stepGlobalHistory(state, 'redo');
+    state = redo1.nextState;
+    expect(redo1.targetEntry?.documentSnapshot?.transform.rotation90).toBe(90);
+
+    const jumped = jumpToGlobalHistoryIndex(state, 2);
+    expect(jumped.targetEntry?.settings.theme).toBe('light');
+    expect(jumped.targetEntry?.settings.cropAspectRatio).toBe('4:5');
+  });
+
+  it('maps cropped and rotated display coordinates accurately back to document space', () => {
+    const mappedCrop = mapDisplayNormToDocNorm(0.5, 0.5, { x: 0.2, y: 0.1, width: 0.4, height: 0.5 });
+    expect(mappedCrop.x).toBeCloseTo(0.4, 4);
+    expect(mappedCrop.y).toBeCloseTo(0.35, 4);
+
+    // 90° clockwise rotation: display top-center (0.5, 0) comes from doc left-center (0, 0.5)
+    const mappedRot = mapDisplayNormToDocNorm(0.5, 0, null, {
+      ...DEFAULT_TRANSFORM,
+      rotation90: 90,
+    });
+    expect(mappedRot.x).toBeCloseTo(0, 3);
+    expect(mappedRot.y).toBeCloseTo(0.5, 3);
+
+    // Horizontal flip: display x=0.2 maps to doc x=0.8
+    const mappedFlip = mapDisplayNormToDocNorm(0.2, 0.4, null, {
+      ...DEFAULT_TRANSFORM,
+      flipH: true,
+    });
+    expect(mappedFlip.x).toBeCloseTo(0.8, 4);
+    expect(mappedFlip.y).toBeCloseTo(0.4, 4);
+  });
+
+  it('supports contiguous and global color-range flood selection plus lasso/wand hit-testing', () => {
+    // 6x2 buffer: two disconnected red regions separated by blue middle columns
+    const w = 6;
+    const h = 2;
+    const buf = makeSyntheticBuffer(w, h, [220, 40, 40, 255]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 2; x <= 3; x++) {
+        const idx = (y * w + x) * 4;
+        buf[idx] = 20;
+        buf[idx + 1] = 80;
+        buf[idx + 2] = 230;
+      }
+    }
+
+    const contiguousOnly = computeFloodFillRegion(buf, w, h, 0, 0, 20, true);
+    expect(contiguousOnly.pixelCount).toBe(4); // only left 2x2 red block
+
+    const globalRange = computeFloodFillRegion(buf, w, h, 0, 0, 20, false);
+    expect(globalRange.pixelCount).toBe(8); // both left & right 2x2 red blocks
+
+    // Lasso polygon hit test (triangle covering top-left corner area)
+    const lassoSel = {
+      x: 0.1,
+      y: 0.1,
+      width: 0.5,
+      height: 0.5,
+      shape: 'lasso' as const,
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.6, y: 0.1 },
+        { x: 0.1, y: 0.6 },
+      ],
+    };
+    expect(isPointInSelection(0.2, 0.2, lassoSel)).toBe(true);
+    expect(isPointInSelection(0.55, 0.55, lassoSel)).toBe(false);
+
+    // Magic Wand mask hit test
+    const wandSel = {
+      ...contiguousOnly.bounds,
+      shape: 'wand' as const,
+      wandMask: { width: w, height: h, mask: contiguousOnly.mask },
+    };
+    expect(isPointInSelection(0.1, 0.5, wandSel)).toBe(true);
+    expect(isPointInSelection(0.5, 0.5, wandSel)).toBe(false);
+  });
+
+  it('synthesizes real outer-ring healing textures and surface-preserving bilateral retouching', () => {
+    const w = 40;
+    const h = 40;
+    // Uniform skin tone [210, 170, 145] with dark blemish [30, 20, 20] at center (20,20)
+    const img = makeSyntheticBuffer(w, h, [210, 170, 145, 255]);
+    for (let y = 18; y <= 22; y++) {
+      for (let x = 18; x <= 22; x++) {
+        const i = (y * w + x) * 4;
+        img[i] = 30;
+        img[i + 1] = 20;
+        img[i + 2] = 20;
+      }
+    }
+
+    const healed = synthesizeHealingLayerBuffer(img, w, h, [{ x: 0.5, y: 0.5 }], 12, 100);
+    const centerIdx = (20 * w + 20) * 4;
+    expect(healed[centerIdx + 3]).toBeGreaterThan(200);
+    // Outer ring averages ~210 skin tone instead of keeping dark [30,20,20]
+    expect(healed[centerIdx]).toBeGreaterThan(180);
+    expect(healed[centerIdx + 1]).toBeGreaterThan(140);
+
+    // Retouch bilateral softening smooths mild sensor/skin noise
+    const noisy = makeSyntheticBuffer(w, h, [180, 150, 130, 255]);
+    for (let y = 14; y < 26; y++) {
+      for (let x = 14; x < 26; x++) {
+        const i = (y * w + x) * 4;
+        const delta = (x + y) % 2 === 0 ? 18 : -18;
+        noisy[i] = 180 + delta;
+        noisy[i + 1] = 150 + delta;
+        noisy[i + 2] = 130 + delta;
+      }
+    }
+    const retouched = synthesizeRetouchLayerBuffer(noisy, w, h, [{ x: 0.5, y: 0.5 }], 18, 90);
+    const pEven = (20 * w + 20) * 4;
+    const pOdd = (20 * w + 21) * 4;
+    // Variance between adjacent noisy pixels is significantly reduced
+    expect(Math.abs(retouched[pEven] - retouched[pOdd])).toBeLessThan(12);
+    expect(retouched[pEven + 3]).toBeGreaterThan(150);
+
+    // Enter & Arrow key tool shortcut resolution
+    expect(
+      resolveKeyboardShortcut({ key: 'Enter', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'apply-crop' });
+    expect(
+      resolveKeyboardShortcut({ key: 'ArrowRight', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'nudge-layer', nudgeDelta: { dx: 0.025, dy: 0 } });
+  });
+});
+
+describe('Photoshop-Grade Engine: Anchors, Boolean Selections, Smart Snapping, Dodge/Burn, Liquify & Shortcuts', () => {
+  it('computes 9-anchor canvas offsets and smart snap guides accurately', () => {
+    expect(computeCanvasAnchorOffset(800, 600, 1200, 1000, 'tl')).toEqual({ dx: 0, dy: 0 });
+    expect(computeCanvasAnchorOffset(800, 600, 1200, 1000, 'mc')).toEqual({ dx: 200, dy: 200 });
+    expect(computeCanvasAnchorOffset(800, 600, 1200, 1000, 'br')).toEqual({ dx: 400, dy: 400 });
+
+    const snap = computeSmartSnapGuides(
+      { left: 0.494, top: 0.242, width: 0.2, height: 0.2 },
+      [{ left: 0.1, top: 0.25, width: 0.2, height: 0.1 }],
+      [{ id: 'g-1', axis: 'v', position: 0.5 }],
+      0.015
+    );
+    expect(snap.x).toBeCloseTo(0.5, 4);
+    expect(snap.y).toBeCloseTo(0.25, 4);
+    expect(snap.activeGuides).toHaveLength(2);
+  });
+
+  it('inverts, expands/contracts, and performs boolean Add/Subtract/Intersect on selections', () => {
+    const leftRect = { x: 0.1, y: 0.1, width: 0.4, height: 0.4, shape: 'rect' as const };
+    const rightRect = { x: 0.3, y: 0.1, width: 0.4, height: 0.4, shape: 'rect' as const };
+
+    const unionSel = combineSelections(leftRect, rightRect, 'add', 50, 50)!;
+    expect(isPointInSelection(0.15, 0.2, unionSel)).toBe(true);
+    expect(isPointInSelection(0.65, 0.2, unionSel)).toBe(true);
+
+    const subSel = combineSelections(leftRect, rightRect, 'subtract', 50, 50)!;
+    expect(isPointInSelection(0.15, 0.2, subSel)).toBe(true);
+    expect(isPointInSelection(0.4, 0.2, subSel)).toBe(false);
+
+    const interSel = combineSelections(leftRect, rightRect, 'intersect', 50, 50)!;
+    expect(isPointInSelection(0.4, 0.2, interSel)).toBe(true);
+    expect(isPointInSelection(0.15, 0.2, interSel)).toBe(false);
+
+    const inv = invertSelectionMask(leftRect, 40, 40)!;
+    expect(isPointInSelection(0.25, 0.25, inv)).toBe(false);
+    expect(isPointInSelection(0.85, 0.85, inv)).toBe(true);
+
+    const expanded = modifySelectionBounds(leftRect, 10, 100, 100)!;
+    expect(expanded.width).toBeGreaterThan(leftRect.width);
+  });
+
+  it('applies Dodge, Burn, Sponge strokes and Liquify Push/Bloat/Pucker pixel warps', () => {
+    const w = 24;
+    const h = 24;
+    const base = makeSyntheticBuffer(w, h, [140, 110, 90, 255]);
+
+    const dodged = applyDodgeBurnStrokeBuffer(base, w, h, [{ x: 0.5, y: 0.5 }], 14, 90, 'dodge');
+    const centerIdx = (12 * w + 12) * 4;
+    expect(dodged[centerIdx + 3]).toBeGreaterThan(150);
+    expect(dodged[centerIdx]).toBeGreaterThan(base[centerIdx]);
+
+    const burned = applyDodgeBurnStrokeBuffer(base, w, h, [{ x: 0.5, y: 0.5 }], 14, 90, 'burn');
+    expect(burned[centerIdx]).toBeLessThan(base[centerIdx]);
+
+    const sponged = applyDodgeBurnStrokeBuffer(base, w, h, [{ x: 0.5, y: 0.5 }], 14, 90, 'sponge');
+    expect(sponged[centerIdx] - sponged[centerIdx + 2]).toBeGreaterThan(base[centerIdx] - base[centerIdx + 2]);
+
+    // Liquify test: checkerboard pattern displaced by Push op
+    const checker = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const val = x < 12 ? 240 : 20;
+        checker[i] = val;
+        checker[i + 1] = val;
+        checker[i + 2] = val;
+        checker[i + 3] = 255;
+      }
+    }
+    const warped = applyLiquifyWarpBuffer(checker, w, h, [
+      { x: 0.5, y: 0.5, dx: 0.25, dy: 0, radius: 0.3, mode: 'push', strength: 0.9 },
+    ]);
+    // Center right pixel (x=13, y=12) was originally 20, push rightward pulls bright 240 pixels across seam
+    expect(warped[(12 * w + 13) * 4]).toBeGreaterThan(120);
+    expect(BUILTIN_ACTION_MACROS.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('resolves new Photoshop shortcuts (Ctrl+N/T/A/D/J/R, Ctrl+Shift+I, I, Shift+I, O, X, D, Q, Shift+S)', () => {
+    expect(resolveKeyboardShortcut({ key: 'n', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('new-document');
+    expect(resolveKeyboardShortcut({ key: 't', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('free-transform');
+    expect(resolveKeyboardShortcut({ key: 'a', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('select-all');
+    expect(resolveKeyboardShortcut({ key: 'd', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('deselect');
+    expect(resolveKeyboardShortcut({ key: 'i', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action).toBe('invert-selection');
+    expect(resolveKeyboardShortcut({ key: 'j', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('copy-selection-layer');
+    expect(resolveKeyboardShortcut({ key: 'r', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('toggle-rulers');
+    expect(resolveKeyboardShortcut({ key: 'i', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'eyedropper' });
+    expect(resolveKeyboardShortcut({ key: 'I', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'ruler' });
+    expect(resolveKeyboardShortcut({ key: 'o', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'dodge-burn' });
+    expect(resolveKeyboardShortcut({ key: 'x', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }).action).toBe('swap-colors');
+    expect(resolveKeyboardShortcut({ key: 'd', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }).action).toBe('reset-colors');
+    expect(resolveKeyboardShortcut({ key: 'q', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }).action).toBe('toggle-quick-mask');
+    expect(resolveKeyboardShortcut({ key: 'S', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false }).action).toBe('cycle-screen-mode');
+    expect(resolveKeyboardShortcut({ key: 'M', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'elliptical-marquee' });
+    expect(resolveKeyboardShortcut({ key: 'y', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'sharpen' });
+    expect(resolveKeyboardShortcut({ key: 'Y', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })).toEqual({ handled: true, action: 'tool', tool: 'smudge' });
+  });
+
+  it('supports elliptical marquee masks and synthesizeSharpenLayerBuffer / synthesizeSmudgeLayerBuffer strokes', () => {
+    const ellipseSel = { x: 0.2, y: 0.2, width: 0.6, height: 0.6, shape: 'ellipse' as const };
+    // Center is inside; top-left bounding corner (0.21, 0.21) is outside ellipse
+    expect(isPointInSelection(0.5, 0.5, ellipseSel)).toBe(true);
+    expect(isPointInSelection(0.21, 0.21, ellipseSel)).toBe(false);
+
+    const w = 24;
+    const h = 24;
+    const edgeBuf = makeSyntheticBuffer(w, h, [40, 40, 40, 255]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 12; x < w; x++) {
+        const i = (y * w + x) * 4;
+        edgeBuf[i] = 210;
+        edgeBuf[i + 1] = 210;
+        edgeBuf[i + 2] = 210;
+      }
+    }
+    const sharpened = synthesizeSharpenLayerBuffer(edgeBuf, w, h, [{ x: 0.5, y: 0.5 }], 12, 90);
+    // Pixel just to right of seam at x=12, y=12 should sharpen above 210
+    expect(sharpened[(12 * w + 12) * 4 + 3]).toBeGreaterThan(120);
+    expect(sharpened[(12 * w + 12) * 4]).toBeGreaterThan(210);
+
+    const smudged = synthesizeSmudgeLayerBuffer(
+      edgeBuf,
+      w,
+      h,
+      [
+        { x: 0.35, y: 0.5 },
+        { x: 0.6, y: 0.5 },
+      ],
+      14,
+      90
+    );
+    // Pushing dark pixels from left toward right side (x=13, y=12) lowers luminance below 210
+    expect(smudged[(12 * w + 13) * 4 + 3]).toBeGreaterThan(100);
+    expect(smudged[(12 * w + 13) * 4]).toBeLessThan(210);
+  });
+});
+
+
