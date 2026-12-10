@@ -54,6 +54,25 @@ export interface GlobalHistoryState {
 
 export const MAX_GLOBAL_HISTORY_ENTRIES = 50;
 
+export function cloneLayersPreservingImmutableAssets(layers: LayerItem[]): LayerItem[] {
+  return layers.map((l) => ({
+    ...l,
+    adjustmentParams: l.adjustmentParams ? structuredClone(l.adjustmentParams) : undefined,
+    effects: l.effects ? structuredClone(l.effects) : undefined,
+    // Preserve immutable data-URL strings (rasterDataUrl, maskDataUrl, smartOriginalDataUrl) by reference
+  }));
+}
+
+export function cloneDocumentSnapshot(snap: DocumentHistorySnapshot): DocumentHistorySnapshot {
+  return {
+    ...snap,
+    manualAdjustments: structuredClone(snap.manualAdjustments),
+    layers: cloneLayersPreservingImmutableAssets(snap.layers),
+    crop: snap.crop ? { ...snap.crop } : null,
+    transform: { ...snap.transform },
+  };
+}
+
 export function captureDocumentSnapshot(doc: PhotoDocument | null | undefined): DocumentHistorySnapshot | null {
   if (!doc) return null;
   return {
@@ -61,7 +80,7 @@ export function captureDocumentSnapshot(doc: PhotoDocument | null | undefined): 
     activePresetId: doc.activePresetId,
     presetIntensity: doc.presetIntensity,
     manualAdjustments: structuredClone(doc.manualAdjustments),
-    layers: structuredClone(doc.layers),
+    layers: cloneLayersPreservingImmutableAssets(doc.layers),
     crop: doc.crop ? { ...doc.crop } : null,
     transform: doc.transform ? { ...doc.transform } : { ...DEFAULT_TRANSFORM },
     docHistoryIndex: doc.historyIndex,
@@ -112,7 +131,7 @@ export function pushGlobalHistoryEntry(
     replaced[replaced.length - 1] = {
       ...current,
       timestamp: now,
-      documentSnapshot: params.documentSnapshot ? structuredClone(params.documentSnapshot) : null,
+      documentSnapshot: params.documentSnapshot ? cloneDocumentSnapshot(params.documentSnapshot) : null,
       settings: { ...params.settings },
     };
     return {
@@ -126,7 +145,7 @@ export function pushGlobalHistoryEntry(
     label: params.label,
     kind: params.kind,
     timestamp: now,
-    documentSnapshot: params.documentSnapshot ? structuredClone(params.documentSnapshot) : null,
+    documentSnapshot: params.documentSnapshot ? cloneDocumentSnapshot(params.documentSnapshot) : null,
     settings: { ...params.settings },
   };
 

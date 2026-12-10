@@ -5,8 +5,11 @@ import {
   ExportFormat,
   SOCIAL_EXPORT_PRESETS,
   exportDocumentBlob,
+  formatExportFilename,
   triggerBlobDownload,
 } from '../export/exporter';
+
+const TEMPLATE_TOKENS = ['{name}', '{preset}', '{w}', '{h}', '{date}'];
 
 export const ExportModal: React.FC = () => {
   const { activeDoc, activePreset, exportModalOpen, setExportModalOpen, exportPmasterFile, showToast } = useEditor();
@@ -17,8 +20,23 @@ export const ExportModal: React.FC = () => {
   const [customHeight, setCustomHeight] = useState<number>(0);
   const [dpi, setDpi] = useState<number>(300);
   const [transparentBg, setTransparentBg] = useState<boolean>(false);
+  const [filenameTemplate, setFilenameTemplate] = useState<string>('{name}-photomaster');
+  const [outputSharpen, setOutputSharpen] = useState<boolean>(false);
+  const [watermarkEnabled, setWatermarkEnabled] = useState<boolean>(false);
+  const [watermarkText, setWatermarkText] = useState<string>('© PHOTO MASTER');
+  const [watermarkOpacity, setWatermarkOpacity] = useState<number>(45);
+  const [watermarkPosition, setWatermarkPosition] = useState<'bottom-right' | 'bottom-left' | 'center'>('bottom-right');
   const [estimatedSizeKb, setEstimatedSizeKb] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!exportModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [exportModalOpen, setExportModalOpen]);
 
   useEffect(() => {
     if (!activeDoc) return;
@@ -50,6 +68,14 @@ export const ExportModal: React.FC = () => {
 
   if (!exportModalOpen || !activeDoc) return null;
 
+  const resolvedFilename = formatExportFilename(filenameTemplate, {
+    docName: activeDoc.name,
+    presetName: activePreset?.name,
+    width: customWidth || activeDoc.width,
+    height: customHeight || activeDoc.height,
+    format,
+  });
+
   const handleExport = async () => {
     setIsExporting(true);
     try {
@@ -59,6 +85,17 @@ export const ExportModal: React.FC = () => {
         targetWidth: customWidth,
         targetHeight: customHeight,
         transparentBackground: transparentBg,
+        filenameTemplate,
+        presetName: activePreset?.name,
+        sharpen: outputSharpen,
+        watermark: watermarkEnabled
+          ? {
+              enabled: true,
+              text: watermarkText,
+              opacity: watermarkOpacity / 100,
+              position: watermarkPosition,
+            }
+          : undefined,
       });
       triggerBlobDownload(result.blob, result.filename);
       showToast(`Exported ${result.filename} (${result.width}×${result.height})`);
@@ -81,8 +118,8 @@ export const ExportModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
           <div>
             <h2 className="text-base font-display font-semibold text-zinc-900 dark:text-zinc-100">
               Export Photograph
@@ -92,6 +129,7 @@ export const ExportModal: React.FC = () => {
             </p>
           </div>
           <button
+            type="button"
             onClick={() => setExportModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >
@@ -99,7 +137,7 @@ export const ExportModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-sm">
+        <div className="p-5 space-y-4 text-sm overflow-y-auto flex-1">
           {/* Format Grid */}
           <div>
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
@@ -108,6 +146,7 @@ export const ExportModal: React.FC = () => {
             <div className="grid grid-cols-6 gap-1.5">
               {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf'] as ExportFormat[]).map((f) => (
                 <button
+                  type="button"
                   key={f}
                   onClick={() => setFormat(f)}
                   className={`py-2 rounded-lg text-xs font-medium uppercase transition-colors ${
@@ -119,6 +158,39 @@ export const ExportModal: React.FC = () => {
                   {f === 'jpeg' ? 'JPG' : f.toUpperCase()}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Filename Token Template */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                Filename Template
+              </label>
+              <div className="flex items-center gap-1">
+                {TEMPLATE_TOKENS.map((tok) => (
+                  <button
+                    type="button"
+                    key={tok}
+                    onClick={() =>
+                      setFilenameTemplate((prev) => (prev ? `${prev}-${tok}` : tok))
+                    }
+                    className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-mono-nums text-zinc-500"
+                  >
+                    {tok}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="text"
+              aria-label="Filename Template"
+              value={filenameTemplate}
+              onChange={(e) => setFilenameTemplate(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+            />
+            <div className="text-[11px] text-zinc-500 truncate">
+              Output: <span className="font-mono-nums text-amber-500">{resolvedFilename}</span>
             </div>
           </div>
 
@@ -192,18 +264,81 @@ export const ExportModal: React.FC = () => {
             </div>
           )}
 
-          {/* Transparency toggle */}
-          {(format === 'png' || format === 'webp') && (
+          {/* Output Sharpening & Transparency */}
+          <div className="space-y-2">
             <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-              <span>Preserve Transparent Background</span>
+              <span>Output Sharpen (Screen / Print Crispness)</span>
               <input
                 type="checkbox"
-                checked={transparentBg}
-                onChange={(e) => setTransparentBg(e.target.checked)}
+                checked={outputSharpen}
+                onChange={(e) => setOutputSharpen(e.target.checked)}
                 className="accent-amber-500 w-4 h-4"
               />
             </label>
-          )}
+
+            {(format === 'png' || format === 'webp') && (
+              <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                <span>Preserve Transparent Background</span>
+                <input
+                  type="checkbox"
+                  checked={transparentBg}
+                  onChange={(e) => setTransparentBg(e.target.checked)}
+                  className="accent-amber-500 w-4 h-4"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* Watermark Overlay */}
+          <div className="p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2">
+            <label className="flex items-center justify-between text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer">
+              <span>Watermark Signature Overlay</span>
+              <input
+                type="checkbox"
+                checked={watermarkEnabled}
+                onChange={(e) => setWatermarkEnabled(e.target.checked)}
+                className="accent-amber-500 w-4 h-4"
+              />
+            </label>
+            {watermarkEnabled && (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={watermarkText}
+                  onChange={(e) => setWatermarkText(e.target.value)}
+                  placeholder="Watermark text..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2 items-center">
+                  <select
+                    value={watermarkPosition}
+                    onChange={(e) =>
+                      setWatermarkPosition(e.target.value as 'bottom-right' | 'bottom-left' | 'center')
+                    }
+                    className="px-2 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="bottom-right">Bottom Right</option>
+                    <option value="bottom-left">Bottom Left</option>
+                    <option value="center">Center</option>
+                  </select>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-zinc-500">
+                      <span>Opacity</span>
+                      <span className="font-mono-nums">{watermarkOpacity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={watermarkOpacity}
+                      onChange={(e) => setWatermarkOpacity(Number(e.target.value))}
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* File Size Estimate */}
           <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/70 text-xs text-zinc-500">
@@ -218,14 +353,16 @@ export const ExportModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 shrink-0">
           <button
+            type="button"
             onClick={handleSavePmaster}
             className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
           >
             <FileArchive className="w-3.5 h-3.5" /> Save .pmaster Project
           </button>
           <button
+            type="button"
             onClick={handleExport}
             disabled={isExporting}
             className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"

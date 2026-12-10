@@ -201,6 +201,7 @@ export const PathsPanel: React.FC = () => {
     activeDoc,
     setActiveTool,
     strokeSavedPath,
+    fillSavedPath,
     selectionFromSavedPath,
     deleteSavedPath,
   } = useEditor();
@@ -250,25 +251,32 @@ export const PathsPanel: React.FC = () => {
                   {p.points.length} pts {p.closed ? '· Closed' : ''}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1">
                 <button
                   type="button"
                   onClick={() => strokeSavedPath(p.id)}
-                  className="py-1 px-2 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
+                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
                 >
                   <Wand2 className="w-3 h-3" /> Stroke
                 </button>
                 <button
                   type="button"
+                  onClick={() => fillSavedPath(p.id)}
+                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-1"
+                >
+                  <Square className="w-3 h-3" /> Fill
+                </button>
+                <button
+                  type="button"
                   onClick={() => selectionFromSavedPath(p.id)}
-                  className="py-1 px-2 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
+                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
                 >
                   <FolderOpen className="w-3 h-3" /> Select
                 </button>
                 <button
                   type="button"
                   onClick={() => deleteSavedPath(p.id)}
-                  className="py-1 px-2 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-rose-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-1"
+                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-rose-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-1"
                 >
                   <Trash2 className="w-3 h-3" /> Delete
                 </button>

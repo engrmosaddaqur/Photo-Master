@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pipette } from 'lucide-react';
+import { AlertTriangle, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { rgbToHsbCmyk } from '../services/pixelTools';
 
 export const PropertiesPanel: React.FC = () => {
-  const { activeDoc, activePreset, updateLayerProps } = useEditor();
+  const { activeDoc, activePreset, updateLayerProps, invertLayerMask } = useEditor();
   if (!activeDoc) return null;
 
   const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
@@ -94,9 +95,67 @@ export const PropertiesPanel: React.FC = () => {
 
       {selectedLayer && (
         <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
-          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-            Selected: {selectedLayer.name}
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              Selected: {selectedLayer.name}
+            </div>
+            {selectedLayer.isSmartObject && (
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-semibold shrink-0">
+                Smart Object (Non-Destructive)
+              </span>
+            )}
           </div>
+
+          {selectedLayer.hasMask && (
+            <div className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/70 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[11px] text-zinc-800 dark:text-zinc-200">
+                  Layer Mask Properties
+                </span>
+                <button
+                  type="button"
+                  onClick={() => invertLayerMask(selectedLayer.id)}
+                  className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium"
+                >
+                  Invert
+                </button>
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-zinc-500 mb-0.5">
+                  <span>Mask Density</span>
+                  <span className="font-mono-nums">{selectedLayer.maskDensity ?? 100}%</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Mask Density"
+                  min={0}
+                  max={100}
+                  value={selectedLayer.maskDensity ?? 100}
+                  onChange={(e) =>
+                    updateLayerProps(selectedLayer.id, { maskDensity: Number(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-zinc-500 mb-0.5">
+                  <span>Mask Feather</span>
+                  <span className="font-mono-nums">{selectedLayer.maskFeather ?? 0}px</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Mask Feather"
+                  min={0}
+                  max={40}
+                  value={selectedLayer.maskFeather ?? 0}
+                  onChange={(e) =>
+                    updateLayerProps(selectedLayer.id, { maskFeather: Number(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+            </div>
+          )}
 
           {selectedLayer.type === 'text' && (
             <div className="space-y-2.5">
@@ -117,9 +176,13 @@ export const PropertiesPanel: React.FC = () => {
                   className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
                 >
                   <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
+                  <option value="DM Sans">DM Sans</option>
+                  <option value="Outfit">Outfit Display</option>
+                  <option value="Bricolage Grotesque">Bricolage Grotesque</option>
                   <option value="Georgia">Georgia Serif</option>
                   <option value="Courier New">Courier Monospace</option>
                   <option value="Impact">Impact Display</option>
+                  <option value="JetBrains Mono">JetBrains Mono</option>
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -141,6 +204,98 @@ export const PropertiesPanel: React.FC = () => {
                     value={selectedLayer.textColor ?? '#ffffff'}
                     onChange={(e) => updateLayerProps(selectedLayer.id, { textColor: e.target.value })}
                     className="w-full h-7 rounded bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerProps(
+                      selectedLayer.id,
+                      { fontStyle: selectedLayer.fontStyle === 'italic' ? 'normal' : 'italic' },
+                      true
+                    )
+                  }
+                  className={`py-1 rounded border text-[11px] italic ${
+                    selectedLayer.fontStyle === 'italic'
+                      ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
+                  }`}
+                >
+                  Italic
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerProps(
+                      selectedLayer.id,
+                      {
+                        textDecoration:
+                          selectedLayer.textDecoration === 'underline' ? 'none' : 'underline',
+                      },
+                      true
+                    )
+                  }
+                  className={`py-1 rounded border text-[11px] underline ${
+                    selectedLayer.textDecoration === 'underline'
+                      ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
+                  }`}
+                >
+                  Underline
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayerProps(
+                      selectedLayer.id,
+                      {
+                        textTransform:
+                          selectedLayer.textTransform === 'uppercase' ? 'none' : 'uppercase',
+                      },
+                      true
+                    )
+                  }
+                  className={`py-1 rounded border text-[11px] ${
+                    selectedLayer.textTransform === 'uppercase'
+                      ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                      : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
+                  }`}
+                >
+                  UPPER
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    Tracking ({selectedLayer.letterSpacing ?? 0}px)
+                  </label>
+                  <input
+                    type="range"
+                    min={-4}
+                    max={30}
+                    value={selectedLayer.letterSpacing ?? 0}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { letterSpacing: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    Leading ({(selectedLayer.lineHeight ?? 1.2).toFixed(2)})
+                  </label>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={2.4}
+                    step={0.05}
+                    value={selectedLayer.lineHeight ?? 1.2}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { lineHeight: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
                   />
                 </div>
               </div>
@@ -198,6 +353,36 @@ export const PropertiesPanel: React.FC = () => {
                   />
                 </div>
               </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-zinc-500 mb-0.5">
+                  <span>Corner Radius</span>
+                  <span className="font-mono-nums">{selectedLayer.shapeCornerRadius ?? 12}px</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Shape Corner Radius"
+                  min={0}
+                  max={60}
+                  value={selectedLayer.shapeCornerRadius ?? 12}
+                  onChange={(e) =>
+                    updateLayerProps(selectedLayer.id, {
+                      shapeCornerRadius: Number(e.target.value),
+                    })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedLayer.shapeDashed)}
+                  onChange={(e) =>
+                    updateLayerProps(selectedLayer.id, { shapeDashed: e.target.checked }, true)
+                  }
+                  className="accent-amber-500"
+                />
+                Dashed Stroke Outline
+              </label>
             </div>
           )}
         </div>
@@ -214,10 +399,21 @@ const SWATCHES = [
 
 export const ColorPanel: React.FC = () => {
   const { brushColor, setBrushColor, sampledColor } = useEditor();
+  const readout = rgbToHsbCmyk(brushColor);
 
   return (
     <div className="p-3 space-y-4 text-xs">
-      <div className="font-semibold text-zinc-900 dark:text-zinc-100">Color & Swatches</div>
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Color & Swatches</span>
+        {readout.outOfCmykGamut && (
+          <span
+            title="Out of coated CMYK print gamut — may shift in print"
+            className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 text-[10px] font-semibold flex items-center gap-1"
+          >
+            <AlertTriangle className="w-3 h-3" /> CMYK Gamut
+          </span>
+        )}
+      </div>
 
       <div className="flex items-center gap-3">
         <input
@@ -229,6 +425,27 @@ export const ColorPanel: React.FC = () => {
         <div>
           <div className="text-[11px] text-zinc-500">Active Brush / Fill</div>
           <div className="font-mono-nums text-sm font-semibold uppercase">{brushColor}</div>
+        </div>
+      </div>
+
+      <div className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/70 space-y-1 font-mono-nums text-[10px] text-zinc-600 dark:text-zinc-300">
+        <div className="flex justify-between">
+          <span className="text-zinc-500">RGB</span>
+          <span>
+            {readout.r}, {readout.g}, {readout.b}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-zinc-500">HSB</span>
+          <span>
+            {readout.h}° · {readout.s}% · {readout.br}%
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-zinc-500">CMYK</span>
+          <span>
+            {readout.c}% · {readout.m}% · {readout.y}% · {readout.k}%
+          </span>
         </div>
       </div>
 

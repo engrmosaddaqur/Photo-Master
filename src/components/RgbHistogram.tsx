@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
+import { computeWaveformAndParade, WaveformParadeData } from '../services/pixelTools';
 
 export interface RgbHistogramData {
   r: Uint32Array;
@@ -16,6 +17,8 @@ export interface RgbHistogramData {
   shadowClipPct: number;
   highlightClipPct: number;
 }
+
+type ScopeMode = 'hist' | 'waveform' | 'parade';
 
 /**
  * Computes 256-bin R, G, B, and Luminance distributions + clipping percentages from an RGBA pixel buffer.
@@ -104,10 +107,49 @@ function binsToSvgAreaPath(bins: Uint32Array, maxCount: number, width: number, h
   return `M ${pts.join(' L ')} Z`;
 }
 
+function renderScopeTraceRects(
+  grid: Uint16Array,
+  cols: number,
+  rows: number,
+  maxVal: number,
+  xOffset: number,
+  sectionWidth: number,
+  svgH: number,
+  rgbStr: string
+) {
+  const rects: React.ReactNode[] = [];
+  const cellW = sectionWidth / cols;
+  const cellH = svgH / rows;
+  const safeMax = Math.max(1, maxVal);
+  for (let row = 0; row < rows; row += 2) {
+    for (let col = 0; col < cols; col += 2) {
+      const v =
+        grid[row * cols + col] +
+        (col + 1 < cols ? grid[row * cols + col + 1] : 0) +
+        (row + 1 < rows ? grid[(row + 1) * cols + col] : 0);
+      if (v <= 0) continue;
+      const alpha = Math.min(0.95, Math.max(0.18, Math.sqrt(v / (safeMax * 1.4))));
+      rects.push(
+        <rect
+          key={`${xOffset}-${row}-${col}`}
+          x={(xOffset + col * cellW).toFixed(1)}
+          y={(row * cellH).toFixed(1)}
+          width={(cellW * 2.1).toFixed(1)}
+          height={(cellH * 2.1).toFixed(1)}
+          fill={`rgba(${rgbStr},${alpha.toFixed(2)})`}
+        />
+      );
+    }
+  }
+  return rects;
+}
+
 export const RgbHistogram: React.FC = () => {
-  const { activeDoc, activePreset } = useEditor();
+  const { activeDoc, activePreset, proofProfile } = useEditor();
   const [collapsed, setCollapsed] = useState(false);
+  const [scopeMode, setScopeMode] = useState<ScopeMode>('hist');
   const [hist, setHist] = useState<RgbHistogramData | null>(null);
+  const [scopeData, setScopeData] = useState<WaveformParadeData | null>(null);
 
   useEffect(() => {
     if (!activeDoc || collapsed) return;
@@ -125,6 +167,8 @@ export const RgbHistogram: React.FC = () => {
           manualAdjustments: activeDoc.manualAdjustments,
           layers: activeDoc.layers,
           crop: activeDoc.crop,
+          transform: activeDoc.transform,
+          proofProfile,
           maxPreviewDim: 220,
           applyEdits: true,
         });
@@ -133,6 +177,7 @@ export const RgbHistogram: React.FC = () => {
         if (!ctx) return;
         const imgData = ctx.getImageData(0, 0, c.width, c.height);
         setHist(computeRgbHistogram(imgData.data));
+        setScopeData(computeWaveformAndParade(imgData.data, c.width, c.height, 96, 64));
       } catch {
         // Ignore transient render errors
       }
@@ -150,7 +195,9 @@ export const RgbHistogram: React.FC = () => {
     activeDoc?.manualAdjustments,
     activeDoc?.layers,
     activeDoc?.crop,
+    activeDoc?.transform,
     activePreset,
+    proofProfile,
     collapsed,
   ]);
 
@@ -161,20 +208,47 @@ export const RgbHistogram: React.FC = () => {
 
   return (
     <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#111115] shrink-0">
-      <button
-        type="button"
-        onClick={() => setCollapsed((v) => !v)}
-        className="w-full px-3 py-1.5 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 transition-colors"
-      >
-        <span className="flex items-center gap-1.5 font-semibold">
+      <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-300">
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          className="flex items-center gap-1.5 font-semibold hover:text-amber-500 transition-colors"
+        >
           <BarChart3 className="w-3.5 h-3.5 text-amber-500" />
-          RGB Histogram
-        </span>
-        <span className="flex items-center gap-2 font-mono-nums text-[10px] text-zinc-500">
-          {hist && <span>L:{hist.meanLuma}</span>}
+          <span>{scopeMode === 'hist' ? 'RGB Histogram' : scopeMode === 'waveform' ? 'Luma Waveform' : 'RGB Parade'}</span>
           {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-        </span>
-      </button>
+        </button>
+
+        <div className="flex items-center gap-1">
+          {!collapsed && (
+            <div className="flex rounded bg-zinc-200/80 dark:bg-zinc-900 p-0.5 text-[9px] font-semibold">
+              {([
+                ['hist', 'Hist'],
+                ['waveform', 'Wave'],
+                ['parade', 'Parade'],
+              ] as Array<[ScopeMode, string]>).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setScopeMode(mode)}
+                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                    scopeMode === mode
+                      ? 'bg-amber-500 text-zinc-950'
+                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {hist && (
+            <span className="font-mono-nums text-[10px] text-zinc-500 pl-1">
+              L:{hist.meanLuma}
+            </span>
+          )}
+        </div>
+      </div>
 
       {!collapsed && (
         <div className="px-3 pb-2.5 space-y-1.5">
@@ -187,7 +261,7 @@ export const RgbHistogram: React.FC = () => {
               <div />
             </div>
 
-            {hist && (
+            {scopeMode === 'hist' && hist && (
               <svg
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 preserveAspectRatio="none"
@@ -217,6 +291,66 @@ export const RgbHistogram: React.FC = () => {
                   stroke="rgba(59,130,246,0.85)"
                   strokeWidth="1.1"
                 />
+              </svg>
+            )}
+
+            {scopeMode === 'waveform' && scopeData && (
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                preserveAspectRatio="none"
+                aria-label="Luma Waveform Scope"
+                className="w-full h-full block"
+              >
+                {renderScopeTraceRects(
+                  scopeData.lumaBins,
+                  scopeData.cols,
+                  scopeData.rows,
+                  scopeData.maxLuma,
+                  0,
+                  svgW,
+                  svgH,
+                  '226,232,240'
+                )}
+              </svg>
+            )}
+
+            {scopeMode === 'parade' && scopeData && (
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                preserveAspectRatio="none"
+                aria-label="RGB Parade Scope"
+                className="w-full h-full block"
+              >
+                {renderScopeTraceRects(
+                  scopeData.paradeR,
+                  scopeData.cols,
+                  scopeData.rows,
+                  scopeData.maxParade,
+                  0,
+                  svgW / 3,
+                  svgH,
+                  '244,63,94'
+                )}
+                {renderScopeTraceRects(
+                  scopeData.paradeG,
+                  scopeData.cols,
+                  scopeData.rows,
+                  scopeData.maxParade,
+                  svgW / 3,
+                  svgW / 3,
+                  svgH,
+                  '34,197,94'
+                )}
+                {renderScopeTraceRects(
+                  scopeData.paradeB,
+                  scopeData.cols,
+                  scopeData.rows,
+                  scopeData.maxParade,
+                  (svgW * 2) / 3,
+                  svgW / 3,
+                  svgH,
+                  '56,189,248'
+                )}
               </svg>
             )}
           </div>

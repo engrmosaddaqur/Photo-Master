@@ -194,6 +194,118 @@ export async function encodeCanvasToPdf(canvas: HTMLCanvasElement, quality = 0.9
   return new Blob([merged], { type: 'application/pdf' });
 }
 
+export interface ExportWatermarkOptions {
+  enabled: boolean;
+  text: string;
+  opacity?: number; // 0..1
+  position?: 'bottom-right' | 'bottom-left' | 'center';
+}
+
+export function formatExportFilename(
+  template: string,
+  params: {
+    docName: string;
+    presetName?: string;
+    width: number;
+    height: number;
+    format: ExportFormat;
+    date?: Date;
+  }
+): string {
+  const baseName =
+    params.docName
+      .replace(/\.[^.]+$/, '')
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '-') || 'photo';
+  const presetSlug = (params.presetName || 'manual')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'manual';
+  const d = params.date ?? new Date();
+  const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+
+  const raw = (template || '{name}-photomaster').trim() || '{name}-photomaster';
+  const replaced = raw
+    .replace(/\{name\}/gi, baseName)
+    .replace(/\{preset\}/gi, presetSlug)
+    .replace(/\{w\}/gi, String(Math.round(params.width)))
+    .replace(/\{h\}/gi, String(Math.round(params.height)))
+    .replace(/\{date\}/gi, dateStr)
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  const ext = params.format === 'jpeg' ? 'jpg' : params.format;
+  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf)$/i, '') || `${baseName}-photomaster`;
+  return `${stem}.${ext}`;
+}
+
+function applyOutputSharpenPass(canvas: HTMLCanvasElement, amount = 0.28): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w < 3 || h < 3) return;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const src = new Uint8ClampedArray(imgData.data);
+  const out = imgData.data;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const blur =
+          (src[((y - 1) * w + x) * 4 + c] +
+            src[((y + 1) * w + x) * 4 + c] +
+            src[(y * w + x - 1) * 4 + c] +
+            src[(y * w + x + 1) * 4 + c]) *
+          0.25;
+        const val = src[i + c] + (src[i + c] - blur) * amount;
+        out[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function drawExportWatermark(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  wm: ExportWatermarkOptions
+): void {
+  const text = wm.text.trim();
+  if (!wm.enabled || !text) return;
+  const fontSize = Math.max(14, Math.round(Math.min(width, height) * 0.032));
+  const pad = Math.max(16, Math.round(fontSize * 0.9));
+  const opacity = Math.max(0.05, Math.min(1, wm.opacity ?? 0.45));
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = Math.max(3, Math.round(fontSize * 0.2));
+  ctx.fillStyle = '#ffffff';
+
+  if (wm.position === 'center') {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, width / 2, height / 2);
+  } else if (wm.position === 'bottom-left') {
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(text, pad, height - pad);
+  } else {
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(text, width - pad, height - pad);
+  }
+  ctx.restore();
+}
+
 export async function exportDocumentBlob(
   doc: PhotoDocument,
   activePreset: PresetDefinition | null,
@@ -203,6 +315,10 @@ export async function exportDocumentBlob(
     targetWidth?: number;
     targetHeight?: number;
     transparentBackground?: boolean;
+    filenameTemplate?: string;
+    presetName?: string;
+    sharpen?: boolean;
+    watermark?: ExportWatermarkOptions;
   }
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
   const fullCanvas = document.createElement('canvas');
@@ -254,7 +370,13 @@ export async function exportDocumentBlob(
   }
   ctx.drawImage(fullCanvas, dx, dy, drawW, drawH);
 
-  const baseName = doc.name.replace(/\.[^.]+$/, '');
+  if (options.sharpen) {
+    applyOutputSharpenPass(finalCanvas, 0.3);
+  }
+  if (options.watermark?.enabled && options.watermark.text.trim()) {
+    drawExportWatermark(ctx, outW, outH, options.watermark);
+  }
+
   const q = Math.max(0.1, Math.min(1, options.quality / 100));
 
   let blob: Blob;
@@ -276,10 +398,17 @@ export async function exportDocumentBlob(
     );
   }
 
-  const ext = options.format === 'jpeg' ? 'jpg' : options.format;
+  const filename = formatExportFilename(options.filenameTemplate ?? '{name}-photomaster', {
+    docName: doc.name,
+    presetName: options.presetName ?? activePreset?.name,
+    width: outW,
+    height: outH,
+    format: options.format,
+  });
+
   return {
     blob,
-    filename: `${baseName}-photomaster.${ext}`,
+    filename,
     width: outW,
     height: outH,
   };

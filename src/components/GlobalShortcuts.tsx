@@ -61,11 +61,14 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'select-all', keys: ['Ctrl / Cmd', 'A'], action: 'Select All Canvas', description: 'Create a full-frame marquee selection', category: 'Selection & Crop' },
   { id: 'deselect', keys: ['Ctrl / Cmd', 'D'], action: 'Deselect', description: 'Clear active pixel selection', category: 'Selection & Crop' },
   { id: 'invert-selection', keys: ['Ctrl / Cmd', 'Shift', 'I'], action: 'Inverse Selection', description: 'Invert active selection mask region', category: 'Selection & Crop' },
+  { id: 'select-and-mask', keys: ['Alt', 'Ctrl / Cmd', 'R'], action: 'Select & Mask', description: 'Open interactive Select & Mask matte refinement workspace', category: 'Selection & Crop' },
+  { id: 'invert-mask', keys: ['Ctrl / Cmd', 'I'], action: 'Invert Layer Mask', description: 'Invert active layer mask reveal/hide areas', category: 'Selection & Crop' },
   { id: 'copy-layer', keys: ['Ctrl / Cmd', 'J'], action: 'Copy Selection to Layer', description: 'Lift active selection into a new image layer', category: 'Selection & Crop' },
   { id: 'tool-move', keys: ['V'], action: 'Move Tool', description: 'Reposition text and shape layers with Smart Guides', category: 'Selection & Crop' },
   { id: 'tool-marquee', keys: ['M'], action: 'Rectangular Marquee', description: 'Draw rectangular selection region', category: 'Selection & Crop' },
   { id: 'tool-elliptical-marquee', keys: ['Shift', 'M'], action: 'Elliptical Marquee', description: 'Draw oval or circular selection region', category: 'Selection & Crop' },
   { id: 'tool-lasso', keys: ['L'], action: 'Lasso Select', description: 'Draw freehand selection path', category: 'Selection & Crop' },
+  { id: 'tool-polygonal-lasso', keys: ['Alt', 'L'], action: 'Polygonal Lasso', description: 'Click vertices to trace precise straight-edge selection polygon', category: 'Selection & Crop' },
   { id: 'tool-wand', keys: ['W'], action: 'Magic Wand', description: 'Tolerance-based flood selection on click', category: 'Selection & Crop' },
   { id: 'tool-crop', keys: ['C'], action: 'Crop Tool', description: 'Crop frame or run Auto-Crop suggestions', category: 'Selection & Crop' },
   { id: 'tool-pcrop', keys: ['Shift', 'C'], action: 'Perspective Crop', description: 'Aspect-locked perspective crop framing', category: 'Selection & Crop' },
@@ -128,6 +131,8 @@ export interface ShortcutMatchResult {
     | 'select-all'
     | 'deselect'
     | 'invert-selection'
+    | 'invert-mask'
+    | 'select-and-mask'
     | 'copy-selection-layer'
     | 'toggle-rulers'
     | 'swap-colors'
@@ -200,8 +205,14 @@ export function resolveKeyboardShortcut(params: {
   if (mod && shiftKey && lower === 'i') {
     return { handled: true, action: 'invert-selection' };
   }
+  if (mod && !shiftKey && lower === 'i') {
+    return { handled: true, action: 'invert-mask' };
+  }
   if (mod && lower === 'j') {
     return { handled: true, action: 'copy-selection-layer' };
+  }
+  if (mod && altKey && !shiftKey && lower === 'r') {
+    return { handled: true, action: 'select-and-mask' };
   }
   if (mod && lower === 'r') {
     return { handled: true, action: 'toggle-rulers' };
@@ -217,6 +228,10 @@ export function resolveKeyboardShortcut(params: {
   }
   if (mod && key === 'Backspace') {
     return { handled: true, action: 'reset-all' };
+  }
+
+  if (!mod && altKey && !shiftKey && lower === 'l') {
+    return { handled: true, action: 'tool', tool: 'polygonal-lasso' };
   }
 
   if (!mod && !altKey) {
@@ -348,6 +363,8 @@ export const GlobalShortcuts: React.FC = () => {
     setCanvasSizeModalOpen,
     liquifyModalOpen,
     setLiquifyModalOpen,
+    selectAndMaskModalOpen,
+    setSelectAndMaskModalOpen,
     settingsModalOpen,
     setSettingsModalOpen,
     cameraModalOpen,
@@ -359,6 +376,7 @@ export const GlobalShortcuts: React.FC = () => {
     clonePickMode,
     setClonePickMode,
     invertActiveSelection,
+    invertLayerMask,
     copySelectionToLayer,
     showRulers,
     setShowRulers,
@@ -385,6 +403,7 @@ export const GlobalShortcuts: React.FC = () => {
     setBrushSize,
     activeTool,
     setActiveTool,
+    selectedLayerIds,
     updateLayerProps,
     showToast,
   } = useEditor();
@@ -461,6 +480,12 @@ export const GlobalShortcuts: React.FC = () => {
         case 'invert-selection':
           invertActiveSelection();
           break;
+        case 'invert-mask':
+          invertLayerMask();
+          break;
+        case 'select-and-mask':
+          setSelectAndMaskModalOpen(true);
+          break;
         case 'copy-selection-layer':
           copySelectionToLayer();
           break;
@@ -517,6 +542,7 @@ export const GlobalShortcuts: React.FC = () => {
           if (imageSizeModalOpen) { setImageSizeModalOpen(false); cancelled.push('Image Size'); }
           if (canvasSizeModalOpen) { setCanvasSizeModalOpen(false); cancelled.push('Canvas Size'); }
           if (liquifyModalOpen) { setLiquifyModalOpen(false); cancelled.push('Liquify'); }
+          if (selectAndMaskModalOpen) { setSelectAndMaskModalOpen(false); cancelled.push('Select & Mask'); }
           if (settingsModalOpen) { setSettingsModalOpen(false); cancelled.push('Settings'); }
           if (cameraModalOpen) { setCameraModalOpen(false); cancelled.push('Camera'); }
           if (workflowModalType) { setWorkflowModalType(null); cancelled.push('Workflow'); }
@@ -625,20 +651,25 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         case 'nudge-layer':
           if (activeDoc && activeTool === 'move' && match.nudgeDelta) {
-            const sel = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
-            if (
-              sel &&
-              !sel.locked &&
-              (sel.type === 'text' || sel.type === 'shape' || (sel.type === 'image' && Boolean(sel.rasterDataUrl)))
-            ) {
-              updateLayerProps(
-                sel.id,
-                {
-                  x: Math.max(-0.5, Math.min(0.98, (sel.x ?? 0.5) + match.nudgeDelta.dx)),
-                  y: Math.max(-0.5, Math.min(0.98, (sel.y ?? 0.5) + match.nudgeDelta.dy)),
-                },
-                true
-              );
+            const ids = selectedLayerIds.length > 0 ? selectedLayerIds : [activeDoc.selectedLayerId];
+            for (const lid of ids) {
+              const sel = activeDoc.layers.find((l) => l.id === lid);
+              if (
+                sel &&
+                !sel.locked &&
+                (sel.type === 'text' ||
+                  sel.type === 'shape' ||
+                  ((sel.type === 'image' || sel.type === 'paint') && Boolean(sel.rasterDataUrl)))
+              ) {
+                updateLayerProps(
+                  sel.id,
+                  {
+                    x: Math.max(-0.5, Math.min(0.98, (sel.x ?? 0.5) + match.nudgeDelta.dx)),
+                    y: Math.max(-0.5, Math.min(0.98, (sel.y ?? 0.5) + match.nudgeDelta.dy)),
+                  },
+                  true
+                );
+              }
             }
           }
           break;
@@ -667,6 +698,7 @@ export const GlobalShortcuts: React.FC = () => {
     freeTransformActive,
     imageSizeModalOpen,
     invertActiveSelection,
+    invertLayerMask,
     isPaintingMask,
     liquifyModalOpen,
     newDocModalOpen,
@@ -678,6 +710,8 @@ export const GlobalShortcuts: React.FC = () => {
     runAutoEnhance,
     saveCurrentProject,
     screenMode,
+    selectAndMaskModalOpen,
+    selectedLayerIds,
     selection,
     setAboutModalOpen,
     setActiveTool,
@@ -696,6 +730,7 @@ export const GlobalShortcuts: React.FC = () => {
     setPan,
     setQuickMaskMode,
     setScreenMode,
+    setSelectAndMaskModalOpen,
     setSelection,
     setSettingsModalOpen,
     setShortcutsModalOpen,

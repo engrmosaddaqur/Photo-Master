@@ -94,6 +94,16 @@ html:not(.dark) .alpha-checkerboard {
     linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
 }
 
+@keyframes marchingAnts {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+.marching-ants-stroke {
+  animation: marchingAnts 0.7s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

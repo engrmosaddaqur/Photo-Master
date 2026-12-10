@@ -6,22 +6,27 @@ import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut'
 import {
   ActionMacro,
   ActionMacroStep,
+  AlignLayerMode,
   AndroidTabId,
   AutoCropSuggestion,
   AutoEnhanceMode,
+  BezierAnchor,
   BlendMode,
   CanvasGuide,
   ChannelVisibility,
   ComparisonMode,
   CropRect,
+  EyedropperSampleSize,
   HistoryEntry,
   LayerEffects,
   LayerItem,
+  PenToolMode,
   PhotoDocument,
   PresetCategory,
   PresetDefinition,
   PresetParameters,
   PresetRecommendation,
+  ProofProfile,
   RecommendationSummary,
   RightPanelTab,
   SavedSelectionChannel,
@@ -48,7 +53,9 @@ import {
 } from '../services/storage';
 import {
   applyBackgroundBackdrop,
+  applyFeatherToCanvas,
   createWandHighlightDataUrl,
+  drawBezierPathOnContext,
   removeBackgroundOffline,
   removeObjectInpaintOffline,
   replaceSkyOffline,
@@ -65,6 +72,7 @@ import { renderDocumentToCanvas } from '../layers/compositor';
 import {
   BUILTIN_ACTION_MACROS,
   CanvasAnchor9,
+  computeAlignedLayerPositions,
   createBlankDocumentDataUrl,
   invertSelectionMask,
   modifySelectionBounds,
@@ -177,6 +185,9 @@ interface EditorContextValue {
 
   // Layers
   selectLayer: (layerId: string) => void;
+  selectedLayerIds: string[];
+  toggleSelectLayerMulti: (layerId: string, mode: 'single' | 'toggle' | 'range') => void;
+  alignSelectedLayers: (mode: AlignLayerMode) => void;
   addLayer: (type: LayerItem['type'], options?: Partial<LayerItem>) => void;
   duplicateLayer: (layerId: string) => void;
   deleteLayer: (layerId: string) => void;
@@ -188,10 +199,13 @@ interface EditorContextValue {
   updateLayerProps: (layerId: string, patch: Partial<LayerItem>, pushHist?: boolean) => void;
   updateLayerEffects: (layerId: string, effects: LayerEffects, pushHist?: boolean) => void;
   toggleClippingMask: (layerId: string) => void;
+  convertLayerToSmartObject: (layerId: string) => void;
   mergeDownLayer: (layerId: string) => Promise<void>;
   flattenAllLayers: () => Promise<void>;
   groupSelectedLayer: () => void;
   toggleLayerMask: (layerId: string) => void;
+  invertLayerMask: (layerId?: string) => Promise<void>;
+  applySelectAndMaskResult: (maskDataUrl: string, outputMode: 'mask' | 'new-layer-mask') => void;
   isPaintingMask: boolean;
   setIsPaintingMask: (v: boolean) => void;
   maskPaintMode: 'reveal' | 'hide';
@@ -218,6 +232,22 @@ interface EditorContextValue {
   setBrushHardness: (h: number) => void;
   brushFlow: number;
   setBrushFlow: (f: number) => void;
+  brushSpacing: number;
+  setBrushSpacing: (s: number) => void;
+  brushSmoothing: number;
+  setBrushSmoothing: (s: number) => void;
+  eyedropperSampleSize: EyedropperSampleSize;
+  setEyedropperSampleSize: (s: EyedropperSampleSize) => void;
+  cloneSampleAllLayers: boolean;
+  setCloneSampleAllLayers: (v: boolean) => void;
+  cloneAligned: boolean;
+  setCloneAligned: (v: boolean) => void;
+  penToolMode: PenToolMode;
+  setPenToolMode: (m: PenToolMode) => void;
+  autoSelectLayer: boolean;
+  setAutoSelectLayer: (v: boolean) => void;
+  proofProfile: ProofProfile;
+  setProofProfile: (p: ProofProfile) => void;
   dodgeBurnMode: 'dodge' | 'burn' | 'sponge';
   setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
   quickMaskMode: boolean;
@@ -255,6 +285,7 @@ interface EditorContextValue {
   deleteSavedSelectionChannel: (channelId: string) => void;
   copySelectionToLayer: () => Promise<void>;
   cutSelectionToLayer: () => Promise<void>;
+  fillSelectionArea: (fillColor?: string) => Promise<void>;
   applyCropRect: (crop: CropRect | null) => void;
   updateTransform: (patch: Partial<TransformParams>, historyLabel?: string) => void;
   freeTransformActive: boolean;
@@ -278,8 +309,9 @@ interface EditorContextValue {
   createNewDocument: (name: string, width: number, height: number, fillMode: 'white' | 'dark' | 'transparent' | 'custom', customColor?: string) => void;
   resizeActiveDocument: (width: number, height: number) => Promise<void>;
   resizeActiveCanvas: (width: number, height: number, anchor: CanvasAnchor9, fill: string | 'transparent') => Promise<void>;
-  savePenPath: (points: Array<{ x: number; y: number }>, closed: boolean, name?: string) => void;
+  savePenPath: (points: BezierAnchor[], closed: boolean, name?: string) => void;
   strokeSavedPath: (pathId: string) => Promise<void>;
+  fillSavedPath: (pathId: string) => Promise<void>;
   selectionFromSavedPath: (pathId: string) => void;
   deleteSavedPath: (pathId: string) => void;
   applyLiquifyResult: (dataUrl: string) => void;
@@ -362,6 +394,8 @@ interface EditorContextValue {
   setCanvasSizeModalOpen: (v: boolean) => void;
   liquifyModalOpen: boolean;
   setLiquifyModalOpen: (v: boolean) => void;
+  selectAndMaskModalOpen: boolean;
+  setSelectAndMaskModalOpen: (v: boolean) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -460,6 +494,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [brushOpacity, setBrushOpacity] = useState<number>(85);
   const [brushHardness, setBrushHardness] = useState<number>(80);
   const [brushFlow, setBrushFlow] = useState<number>(100);
+  const [brushSpacing, setBrushSpacing] = useState<number>(15);
+  const [brushSmoothing, setBrushSmoothing] = useState<number>(50);
+  const [eyedropperSampleSize, setEyedropperSampleSize] = useState<EyedropperSampleSize>('point');
+  const [cloneSampleAllLayers, setCloneSampleAllLayers] = useState<boolean>(true);
+  const [cloneAligned, setCloneAligned] = useState<boolean>(true);
+  const [penToolMode, setPenToolMode] = useState<PenToolMode>('path');
+  const [autoSelectLayer, setAutoSelectLayer] = useState<boolean>(true);
+  const [proofProfile, setProofProfile] = useState<ProofProfile>('srgb');
+  const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
   const [dodgeBurnMode, setDodgeBurnMode] = useState<'dodge' | 'burn' | 'sponge'>('dodge');
   const [quickMaskMode, setQuickMaskMode] = useState<boolean>(false);
   const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'badge' | 'line'>('rounded');
@@ -530,6 +573,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [imageSizeModalOpen, setImageSizeModalOpen] = useState<boolean>(false);
   const [canvasSizeModalOpen, setCanvasSizeModalOpen] = useState<boolean>(false);
   const [liquifyModalOpen, setLiquifyModalOpen] = useState<boolean>(false);
+  const [selectAndMaskModalOpen, setSelectAndMaskModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -1509,9 +1553,206 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Layer Actions
   const selectLayer = useCallback(
     (layerId: string) => {
+      setSelectedLayerIds([layerId]);
       mutateActiveDoc((doc) => ({ ...doc, selectedLayerId: layerId }));
     },
     [mutateActiveDoc]
+  );
+
+  const toggleSelectLayerMulti = useCallback(
+    (layerId: string, mode: 'single' | 'toggle' | 'range') => {
+      if (!activeDoc) return;
+      if (mode === 'single') {
+        selectLayer(layerId);
+        return;
+      }
+      if (mode === 'toggle') {
+        setSelectedLayerIds((prev) => {
+          const base = prev.length ? prev : [activeDoc.selectedLayerId];
+          const exists = base.includes(layerId);
+          const next = exists
+            ? base.length > 1
+              ? base.filter((id) => id !== layerId)
+              : base
+            : [...base, layerId];
+          mutateActiveDoc((doc) => ({ ...doc, selectedLayerId: next[next.length - 1] }));
+          return next;
+        });
+        return;
+      }
+      // range select
+      const ids = activeDoc.layers.map((l) => l.id);
+      const anchorIdx = ids.indexOf(activeDoc.selectedLayerId);
+      const targetIdx = ids.indexOf(layerId);
+      if (anchorIdx === -1 || targetIdx === -1) {
+        selectLayer(layerId);
+        return;
+      }
+      const lo = Math.min(anchorIdx, targetIdx);
+      const hi = Math.max(anchorIdx, targetIdx);
+      setSelectedLayerIds(ids.slice(lo, hi + 1));
+    },
+    [activeDoc, mutateActiveDoc, selectLayer]
+  );
+
+  const alignSelectedLayers = useCallback(
+    (mode: AlignLayerMode) => {
+      if (!activeDoc) return;
+      const validIds = selectedLayerIds.filter((id) => activeDoc.layers.some((l) => l.id === id));
+      const targetIds = validIds.length > 0 ? validIds : [activeDoc.selectedLayerId];
+      const boxes = activeDoc.layers
+        .filter((l) => targetIds.includes(l.id) && l.type !== 'adjustment' && l.type !== 'group')
+        .map((l) => ({
+          id: l.id,
+          x: l.x ?? (l.type === 'text' ? 0.5 : 0),
+          y: l.y ?? (l.type === 'text' ? 0.5 : 0),
+          width: l.width ?? (l.type === 'text' ? 0 : 1),
+          height: l.height ?? (l.type === 'text' ? 0 : 1),
+        }));
+      if (boxes.length === 0) return;
+      const aligned = computeAlignedLayerPositions(boxes, mode);
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) => (aligned[l.id] ? { ...l, x: aligned[l.id].x, y: aligned[l.id].y } : l)),
+        }),
+        `Align Layers (${mode})`
+      );
+      showToast(`Aligned ${boxes.length} layer${boxes.length > 1 ? 's' : ''}`);
+    },
+    [activeDoc, mutateActiveDoc, selectedLayerIds, showToast]
+  );
+
+  const convertLayerToSmartObject = useCallback(
+    (layerId: string) => {
+      if (!activeDoc) return;
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) => {
+            if (l.id !== layerId) return l;
+            if (l.isSmartObject) return l;
+            return {
+              ...l,
+              name: l.name.includes('(Smart)') ? l.name : `${l.name} (Smart)`,
+              isSmartObject: true,
+              smartOriginalDataUrl: l.rasterDataUrl ?? doc.originalDataUrl,
+            };
+          }),
+        }),
+        'Convert to Smart Object'
+      );
+      showToast('Converted layer to non-destructive Smart Object');
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const invertLayerMask = useCallback(
+    async (layerId?: string) => {
+      if (!activeDoc) return;
+      const targetId = layerId ?? activeDoc.selectedLayerId;
+      const layer = activeDoc.layers.find((l) => l.id === targetId);
+      if (!layer) return;
+      if (!layer.hasMask || !layer.maskDataUrl) {
+        // Create full black-inverted mask or invert selection if none
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = 'rgba(255,255,255,0.05)';
+          ctx.fillRect(0, 0, 256, 256);
+        }
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) =>
+              l.id === targetId ? { ...l, hasMask: true, maskEnabled: true, maskDataUrl: c.toDataURL('image/png') } : l
+            ),
+          }),
+          'Add Inverted Layer Mask'
+        );
+        showToast(`Created inverted mask on "${layer.name}"`);
+        return;
+      }
+
+      const img = await loadImageElement(layer.maskDataUrl);
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || img.width || 256;
+      c.height = img.naturalHeight || img.height || 256;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const data = ctx.getImageData(0, 0, c.width, c.height);
+      const d = data.data;
+      for (let i = 0; i < d.length; i += 4) {
+        d[i + 3] = 255 - d[i + 3];
+      }
+      ctx.putImageData(data, 0, 0);
+      const invertedUrl = c.toDataURL('image/png');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) => (l.id === targetId ? { ...l, maskDataUrl: invertedUrl } : l)),
+        }),
+        'Invert Layer Mask (Ctrl+I)'
+      );
+      showToast(`Inverted mask on "${layer.name}"`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const applySelectAndMaskResult = useCallback(
+    (maskDataUrl: string, outputMode: 'mask' | 'new-layer-mask') => {
+      if (!activeDoc) return;
+      if (outputMode === 'new-layer-mask') {
+        const id = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id,
+                name: 'Select & Mask Cutout',
+                type: 'image',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: doc.originalDataUrl,
+                hasMask: true,
+                maskEnabled: true,
+                maskDataUrl,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: id,
+          }),
+          'Select & Mask: New Layer'
+        );
+        setSelectedLayerIds([id]);
+        showToast('Created new masked layer from Select & Mask');
+      } else {
+        const targetId = activeDoc.selectedLayerId;
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) =>
+              l.id === targetId
+                ? { ...l, hasMask: true, maskEnabled: true, maskDataUrl }
+                : l
+            ),
+          }),
+          'Apply Select & Mask'
+        );
+        showToast('Applied refined mask to active layer');
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
   );
 
   const addLayer = useCallback(
@@ -2231,37 +2472,68 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!ctx) return;
 
     if (selection) {
-      ctx.save();
-      ctx.beginPath();
-      if (selection.shape === 'ellipse') {
-        const rx = Math.max(1, (selection.width * out.width) / 2);
-        const ry = Math.max(1, (selection.height * out.height) / 2);
-        ctx.ellipse(
-          selection.x * out.width + rx,
-          selection.y * out.height + ry,
-          rx,
-          ry,
-          0,
-          0,
-          Math.PI * 2
-        );
-      } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
-        selection.points.forEach((p, idx) => {
-          if (idx === 0) ctx.moveTo(p.x * out.width, p.y * out.height);
-          else ctx.lineTo(p.x * out.width, p.y * out.height);
-        });
-        ctx.closePath();
-      } else {
-        ctx.rect(
-          selection.x * out.width,
-          selection.y * out.height,
-          selection.width * out.width,
-          selection.height * out.height
-        );
+      const maskC = document.createElement('canvas');
+      maskC.width = out.width;
+      maskC.height = out.height;
+      const mCtx = maskC.getContext('2d');
+      if (mCtx) {
+        mCtx.fillStyle = '#ffffff';
+        if (selection.shape === 'wand' && selection.wandMask) {
+          const { width: mw, height: mh, mask } = selection.wandMask;
+          const tmp = document.createElement('canvas');
+          tmp.width = mw;
+          tmp.height = mh;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            const imgD = tCtx.createImageData(mw, mh);
+            for (let p = 0; p < mask.length; p++) {
+              const a = mask[p] ? 255 : 0;
+              imgD.data[p * 4] = 255;
+              imgD.data[p * 4 + 1] = 255;
+              imgD.data[p * 4 + 2] = 255;
+              imgD.data[p * 4 + 3] = a;
+            }
+            tCtx.putImageData(imgD, 0, 0);
+            mCtx.drawImage(tmp, 0, 0, out.width, out.height);
+          }
+        } else {
+          mCtx.beginPath();
+          if (selection.shape === 'ellipse') {
+            const rx = Math.max(1, (selection.width * out.width) / 2);
+            const ry = Math.max(1, (selection.height * out.height) / 2);
+            mCtx.ellipse(
+              selection.x * out.width + rx,
+              selection.y * out.height + ry,
+              rx,
+              ry,
+              0,
+              0,
+              Math.PI * 2
+            );
+          } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
+            selection.points.forEach((p, idx) => {
+              if (idx === 0) mCtx.moveTo(p.x * out.width, p.y * out.height);
+              else mCtx.lineTo(p.x * out.width, p.y * out.height);
+            });
+            mCtx.closePath();
+          } else {
+            mCtx.rect(
+              selection.x * out.width,
+              selection.y * out.height,
+              selection.width * out.width,
+              selection.height * out.height
+            );
+          }
+          mCtx.fill();
+        }
+
+        const featheredMask =
+          selectionFeather > 0 ? applyFeatherToCanvas(maskC, selectionFeather) : maskC;
+        ctx.drawImage(flat, 0, 0);
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(featheredMask, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
       }
-      ctx.clip();
-      ctx.drawImage(flat, 0, 0);
-      ctx.restore();
     } else {
       ctx.drawImage(flat, 0, 0);
     }
@@ -2292,7 +2564,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       selection ? 'Layer via Copy (Ctrl+J)' : 'Duplicate Visible to Layer'
     );
     showToast(selection ? 'Copied selection to new layer' : 'Created duplicate visible layer');
-  }, [activeDoc, activePreset, mutateActiveDoc, selection, showToast]);
+  }, [activeDoc, activePreset, mutateActiveDoc, selection, selectionFeather, showToast]);
 
   const cutSelectionToLayer = useCallback(async () => {
     if (!activeDoc || !selection) {
@@ -2300,7 +2572,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
     await copySelectionToLayer();
-    // Punch hole in base canvas inside selection
+    // Punch feathered/sharp hole in base canvas inside selection
     const img = await loadImageElement(activeDoc.originalDataUrl);
     const c = document.createElement('canvas');
     c.width = activeDoc.width;
@@ -2308,46 +2580,147 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(img, 0, 0, c.width, c.height);
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.beginPath();
-    if (selection.shape === 'ellipse') {
-      const rx = Math.max(1, (selection.width * c.width) / 2);
-      const ry = Math.max(1, (selection.height * c.height) / 2);
-      ctx.ellipse(
-        selection.x * c.width + rx,
-        selection.y * c.height + ry,
-        rx,
-        ry,
-        0,
-        0,
-        Math.PI * 2
-      );
-    } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
-      selection.points.forEach((p, idx) => {
-        if (idx === 0) ctx.moveTo(p.x * c.width, p.y * c.height);
-        else ctx.lineTo(p.x * c.width, p.y * c.height);
-      });
-      ctx.closePath();
-    } else {
-      ctx.rect(
-        selection.x * c.width,
-        selection.y * c.height,
-        selection.width * c.width,
-        selection.height * c.height
-      );
+
+    const maskC = document.createElement('canvas');
+    maskC.width = c.width;
+    maskC.height = c.height;
+    const mCtx = maskC.getContext('2d');
+    if (mCtx) {
+      mCtx.fillStyle = '#ffffff';
+      if (selection.shape === 'wand' && selection.wandMask) {
+        const { width: mw, height: mh, mask } = selection.wandMask;
+        const tmp = document.createElement('canvas');
+        tmp.width = mw;
+        tmp.height = mh;
+        const tCtx = tmp.getContext('2d');
+        if (tCtx) {
+          const imgD = tCtx.createImageData(mw, mh);
+          for (let p = 0; p < mask.length; p++) {
+            const a = mask[p] ? 255 : 0;
+            imgD.data[p * 4] = 255;
+            imgD.data[p * 4 + 1] = 255;
+            imgD.data[p * 4 + 2] = 255;
+            imgD.data[p * 4 + 3] = a;
+          }
+          tCtx.putImageData(imgD, 0, 0);
+          mCtx.drawImage(tmp, 0, 0, c.width, c.height);
+        }
+      } else {
+        mCtx.beginPath();
+        if (selection.shape === 'ellipse') {
+          const rx = Math.max(1, (selection.width * c.width) / 2);
+          const ry = Math.max(1, (selection.height * c.height) / 2);
+          mCtx.ellipse(
+            selection.x * c.width + rx,
+            selection.y * c.height + ry,
+            rx,
+            ry,
+            0,
+            0,
+            Math.PI * 2
+          );
+        } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
+          selection.points.forEach((p, idx) => {
+            if (idx === 0) mCtx.moveTo(p.x * c.width, p.y * c.height);
+            else mCtx.lineTo(p.x * c.width, p.y * c.height);
+          });
+          mCtx.closePath();
+        } else {
+          mCtx.rect(
+            selection.x * c.width,
+            selection.y * c.height,
+            selection.width * c.width,
+            selection.height * c.height
+          );
+        }
+        mCtx.fill();
+      }
+      const featheredMask =
+        selectionFeather > 0 ? applyFeatherToCanvas(maskC, selectionFeather) : maskC;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.drawImage(featheredMask, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
     }
-    ctx.fill();
-    ctx.restore();
-    mutateActiveDoc((doc) => ({
-      ...doc,
-      originalDataUrl: c.toDataURL('image/png'),
-    }), 'Layer via Cut');
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        originalDataUrl: c.toDataURL('image/png'),
+      }),
+      'Layer via Cut'
+    );
     showToast('Cut selection to new layer');
-  }, [activeDoc, copySelectionToLayer, mutateActiveDoc, selection, showToast]);
+  }, [activeDoc, copySelectionToLayer, mutateActiveDoc, selection, selectionFeather, showToast]);
+
+  const fillSelectionArea = useCallback(
+    async (fillColor?: string) => {
+      if (!activeDoc) return;
+      const color = fillColor ?? brushColor;
+      const c = document.createElement('canvas');
+      c.width = activeDoc.width;
+      c.height = activeDoc.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+
+      if (selection) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (selection.shape === 'ellipse') {
+          const rx = Math.max(1, (selection.width * c.width) / 2);
+          const ry = Math.max(1, (selection.height * c.height) / 2);
+          ctx.ellipse(selection.x * c.width + rx, selection.y * c.height + ry, rx, ry, 0, 0, Math.PI * 2);
+        } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
+          selection.points.forEach((p, idx) => {
+            if (idx === 0) ctx.moveTo(p.x * c.width, p.y * c.height);
+            else ctx.lineTo(p.x * c.width, p.y * c.height);
+          });
+          ctx.closePath();
+        } else {
+          ctx.rect(
+            selection.x * c.width,
+            selection.y * c.height,
+            selection.width * c.width,
+            selection.height * c.height
+          );
+        }
+        ctx.fill();
+      } else {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+
+      const finalC = selection && selectionFeather > 0 ? applyFeatherToCanvas(c, selectionFeather) : c;
+      const layerId = makeId('layer');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            {
+              id: layerId,
+              name: selection ? 'Selection Fill' : 'Color Fill Layer',
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              blendMode: 'source-over',
+              rasterDataUrl: finalC.toDataURL('image/png'),
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+            },
+            ...doc.layers,
+          ],
+          selectedLayerId: layerId,
+        }),
+        'Fill Selection'
+      );
+      showToast('Filled area on new layer');
+    },
+    [activeDoc, brushColor, mutateActiveDoc, selection, selectionFeather, showToast]
+  );
 
   const savePenPath = useCallback(
-    (points: Array<{ x: number; y: number }>, closed: boolean, name?: string) => {
+    (points: BezierAnchor[], closed: boolean, name?: string) => {
       if (points.length < 2) return;
       const item: VectorPathItem = {
         id: makeId('path'),
@@ -2356,10 +2729,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         closed,
         createdAt: Date.now(),
       };
-      mutateActiveDoc((doc) => ({
-        ...doc,
-        savedPaths: [item, ...(doc.savedPaths ?? [])],
-      }), 'Save Pen Path');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          savedPaths: [item, ...(doc.savedPaths ?? [])],
+        }),
+        'Save Pen Path'
+      );
       showToast(`Saved "${item.name}" to Paths panel`);
     },
     [activeDoc?.savedPaths?.length, mutateActiveDoc, showToast]
@@ -2380,12 +2756,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.globalAlpha = brushOpacity / 100;
-      ctx.beginPath();
-      p.points.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x * c.width, pt.y * c.height);
-        else ctx.lineTo(pt.x * c.width, pt.y * c.height);
-      });
-      if (p.closed) ctx.closePath();
+      drawBezierPathOnContext(ctx, p.points, c.width, c.height, p.closed);
       ctx.stroke();
 
       const layerId = makeId('layer');
@@ -2418,6 +2789,51 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc, brushColor, brushOpacity, brushSize, mutateActiveDoc, showToast]
   );
 
+  const fillSavedPath = useCallback(
+    async (pathId: string) => {
+      if (!activeDoc) return;
+      const p = activeDoc.savedPaths?.find((item) => item.id === pathId);
+      if (!p || p.points.length < 3) return;
+      const c = document.createElement('canvas');
+      c.width = activeDoc.width;
+      c.height = activeDoc.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = brushColor;
+      ctx.globalAlpha = brushOpacity / 100;
+      drawBezierPathOnContext(ctx, p.points, c.width, c.height, true);
+      ctx.fill();
+
+      const layerId = makeId('layer');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            {
+              id: layerId,
+              name: `Fill: ${p.name}`,
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              blendMode: 'source-over',
+              rasterDataUrl: c.toDataURL('image/png'),
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+            },
+            ...doc.layers,
+          ],
+          selectedLayerId: layerId,
+        }),
+        `Fill Path: ${p.name}`
+      );
+      showToast(`Filled "${p.name}" onto new layer`);
+    },
+    [activeDoc, brushColor, brushOpacity, mutateActiveDoc, showToast]
+  );
+
   const selectionFromSavedPath = useCallback(
     (pathId: string) => {
       const p = activeDoc?.savedPaths?.find((item) => item.id === pathId);
@@ -2441,7 +2857,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         width: Math.max(0.02, maxX - minX),
         height: Math.max(0.02, maxY - minY),
         shape: 'lasso',
-        points: p.points,
+        points: p.points.map((pt) => ({ x: pt.x, y: pt.y })),
         maskDataUrl: createWandHighlightDataUrl(nextMask, 160, 160),
       });
       showToast(`Loaded selection from "${p.name}"`);
@@ -3448,6 +3864,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeLocalMaskId,
     setActiveLocalMaskId,
     selectLayer,
+    selectedLayerIds:
+      selectedLayerIds.length > 0 && activeDoc
+        ? selectedLayerIds.filter((id) => activeDoc.layers.some((l) => l.id === id))
+        : activeDoc
+          ? [activeDoc.selectedLayerId]
+          : [],
+    toggleSelectLayerMulti,
+    alignSelectedLayers,
     addLayer,
     duplicateLayer,
     deleteLayer,
@@ -3459,10 +3883,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLayerProps,
     updateLayerEffects,
     toggleClippingMask,
+    convertLayerToSmartObject,
     mergeDownLayer,
     flattenAllLayers,
     groupSelectedLayer,
     toggleLayerMask,
+    invertLayerMask,
+    applySelectAndMaskResult,
     isPaintingMask,
     setIsPaintingMask,
     maskPaintMode,
@@ -3487,6 +3914,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushHardness,
     brushFlow,
     setBrushFlow,
+    brushSpacing,
+    setBrushSpacing,
+    brushSmoothing,
+    setBrushSmoothing,
+    eyedropperSampleSize,
+    setEyedropperSampleSize,
+    cloneSampleAllLayers,
+    setCloneSampleAllLayers,
+    cloneAligned,
+    setCloneAligned,
+    penToolMode,
+    setPenToolMode,
+    autoSelectLayer,
+    setAutoSelectLayer,
+    proofProfile,
+    setProofProfile,
     dodgeBurnMode,
     setDodgeBurnMode,
     quickMaskMode,
@@ -3524,6 +3967,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteSavedSelectionChannel,
     copySelectionToLayer,
     cutSelectionToLayer,
+    fillSelectionArea,
     applyCropRect,
     updateTransform,
     freeTransformActive,
@@ -3549,6 +3993,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     resizeActiveCanvas,
     savePenPath,
     strokeSavedPath,
+    fillSavedPath,
     selectionFromSavedPath,
     deleteSavedPath,
     applyLiquifyResult,
@@ -3627,6 +4072,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCanvasSizeModalOpen,
     liquifyModalOpen,
     setLiquifyModalOpen,
+    selectAndMaskModalOpen,
+    setSelectAndMaskModalOpen,
     toastMessage,
     showToast,
   };

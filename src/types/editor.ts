@@ -27,11 +27,28 @@ export type ScreenDisplayMode = 'standard' | 'fullscreen-menus' | 'fullscreen';
 
 export type WorkspaceArrangement = 'single' | 'split-vertical';
 
+export type ProofProfile = 'srgb' | 'display-p3' | 'cmyk-sim';
+
+export type EyedropperSampleSize = 'point' | '3x3' | '5x5';
+
+export type PenToolMode = 'path' | 'shape';
+
+export type AlignLayerMode =
+  | 'left'
+  | 'center-h'
+  | 'right'
+  | 'top'
+  | 'center-v'
+  | 'bottom'
+  | 'dist-h'
+  | 'dist-v';
+
 export type ToolId =
   | 'move'
   | 'marquee'
   | 'elliptical-marquee'
   | 'lasso'
+  | 'polygonal-lasso'
   | 'magic-wand'
   | 'crop'
   | 'perspective-crop'
@@ -255,6 +272,8 @@ export interface LayerItem {
   rotation?: number; // Free Transform degrees
   hasMask?: boolean;
   maskEnabled?: boolean;
+  maskDensity?: number; // 0 to 100
+  maskFeather?: number; // 0 to 40 px
   // Paint / raster overlay stored as dataUrl
   rasterDataUrl?: string;
   // Mask stored as grayscale/alpha dataUrl
@@ -265,6 +284,9 @@ export interface LayerItem {
   fontSize?: number;
   fontFamily?: string;
   fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
+  textTransform?: 'none' | 'uppercase';
   textAlign?: 'left' | 'center' | 'right';
   letterSpacing?: number;
   lineHeight?: number;
@@ -277,6 +299,11 @@ export interface LayerItem {
   fillColor?: string;
   strokeColor?: string;
   strokeWidth?: number;
+  shapeCornerRadius?: number;
+  shapeDashed?: boolean;
+  // Smart Object non-destructive preservation
+  isSmartObject?: boolean;
+  smartOriginalDataUrl?: string;
   // Adjustment layer overrides
   adjustmentParams?: Partial<PresetParameters>;
   // Photoshop Layer Effects (fx)
@@ -289,10 +316,19 @@ export interface CanvasGuide {
   position: number; // normalized 0..1
 }
 
+export interface BezierAnchor {
+  x: number;
+  y: number;
+  inX?: number;
+  inY?: number;
+  outX?: number;
+  outY?: number;
+}
+
 export interface VectorPathItem {
   id: string;
   name: string;
-  points: Array<{ x: number; y: number }>;
+  points: BezierAnchor[];
   closed: boolean;
   createdAt: number;
 }

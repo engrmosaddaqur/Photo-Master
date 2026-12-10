@@ -21,6 +21,7 @@ import {
   recommendPresetsOffline,
 } from '../preset-engine/analyzer';
 import {
+  formatExportFilename,
   parsePmasterProject,
   parsePresetPackage,
   sanitizeLayerExportFilename,
@@ -32,8 +33,11 @@ import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import { filterShortcuts } from '../components/ShortcutsModal';
 import {
   computeFloodFillRegion,
+  computeSelectAndMaskBuffer,
+  computeWaveformAndParade,
   isPointInSelection,
   mapDisplayNormToDocNorm,
+  rgbToHsbCmyk,
   synthesizeHealingLayerBuffer,
   synthesizeRetouchLayerBuffer,
   synthesizeSharpenLayerBuffer,
@@ -70,6 +74,7 @@ import {
   applyLiquifyWarpBuffer,
   BUILTIN_ACTION_MACROS,
   combineSelections,
+  computeAlignedLayerPositions,
   computeCanvasAnchorOffset,
   computeSmartSnapGuides,
   invertSelectionMask,
@@ -1440,4 +1445,120 @@ describe('Photoshop-Grade Engine: Anchors, Boolean Selections, Smart Snapping, D
   });
 });
 
+describe('Raster Studio Polish: Polygonal Lasso, Select & Mask, Scopes, Color Gamut, Align & Export Tokens', () => {
+  it('resolves Alt+L, Ctrl+I, and Alt+Ctrl+R shortcuts while preserving Shift+L rotate-ccw', () => {
+    expect(
+      resolveKeyboardShortcut({ key: 'l', ctrlKey: false, metaKey: false, shiftKey: false, altKey: true })
+    ).toEqual({ handled: true, action: 'tool', tool: 'polygonal-lasso' });
+
+    expect(
+      resolveKeyboardShortcut({ key: 'L', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'rotate-ccw' });
+
+    expect(
+      resolveKeyboardShortcut({ key: 'i', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'invert-mask' });
+
+    expect(
+      resolveKeyboardShortcut({ key: 'r', ctrlKey: true, metaKey: false, shiftKey: false, altKey: true })
+    ).toEqual({ handled: true, action: 'select-and-mask' });
+  });
+
+  it('computes RGB/HSB/CMYK color readouts and flags out-of-CMYK-gamut neon colors', () => {
+    const white = rgbToHsbCmyk('#ffffff');
+    expect(white).toMatchObject({ r: 255, g: 255, b: 255, c: 0, m: 0, y: 0, k: 0, outOfCmykGamut: false });
+
+    const neonGreen = rgbToHsbCmyk('#00ff00');
+    expect(neonGreen.h).toBe(120);
+    expect(neonGreen.s).toBe(100);
+    expect(neonGreen.br).toBe(100);
+    expect(neonGreen.outOfCmykGamut).toBe(true);
+
+    const black = rgbToHsbCmyk('#000000');
+    expect(black.k).toBe(100);
+  });
+
+  it('aggregates Luma Waveform and RGB Parade trace density grids', () => {
+    const w = 16;
+    const h = 16;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        buf[i] = x < 8 ? 240 : 20;
+        buf[i + 1] = 128;
+        buf[i + 2] = x < 8 ? 30 : 230;
+        buf[i + 3] = 255;
+      }
+    }
+    const scope = computeWaveformAndParade(buf, w, h, 32, 32);
+    expect(scope.maxLuma).toBeGreaterThan(0);
+    expect(scope.maxParade).toBeGreaterThan(0);
+    // Left half bright red populates top rows (small row index) of left columns in paradeR
+    const topLeftRed = scope.paradeR[1 * 32 + 2] + scope.paradeR[2 * 32 + 2] + scope.paradeR[0 * 32 + 2];
+    expect(topLeftRed).toBeGreaterThan(0);
+  });
+
+  it('computes aligned and horizontally distributed layer positions', () => {
+    const singleRight = computeAlignedLayerPositions(
+      [{ id: 'a', x: 0.2, y: 0.2, width: 0.25, height: 0.2 }],
+      'right'
+    );
+    expect(singleRight.a.x).toBeCloseTo(0.75, 4);
+
+    const dist = computeAlignedLayerPositions(
+      [
+        { id: '1', x: 0.0, y: 0.1, width: 0.1, height: 0.1 },
+        { id: '2', x: 0.2, y: 0.1, width: 0.1, height: 0.1 },
+        { id: '3', x: 0.8, y: 0.1, width: 0.1, height: 0.1 },
+      ],
+      'dist-h'
+    );
+    expect(dist['1'].x).toBeCloseTo(0.0, 4);
+    expect(dist['2'].x).toBeCloseTo(0.4, 4);
+    expect(dist['3'].x).toBeCloseTo(0.8, 4);
+  });
+
+  it('resolves filename templates with name, preset, dimensions, and date tokens', () => {
+    const out = formatExportFilename('{name}_{preset}_{w}x{h}_{date}', {
+      docName: 'Sunset Portrait.jpg',
+      presetName: 'Teal & Orange',
+      width: 1920,
+      height: 1080,
+      format: 'jpeg',
+      date: new Date(2026, 11, 10),
+    });
+    expect(out).toBe('Sunset-Portrait_teal-orange_1920x1080_2026-12-10.jpg');
+  });
+
+  it('computes Select & Mask alpha matte and supports matte inversion', () => {
+    const w = 20;
+    const h = 20;
+    const pixels = makeSyntheticBuffer(w, h, [180, 140, 120, 255]);
+    const sel = { x: 0.25, y: 0.25, width: 0.5, height: 0.5, shape: 'rect' as const };
+
+    const normal = computeSelectAndMaskBuffer(pixels, w, h, sel, {
+      edgeRadius: 0,
+      smooth: 0,
+      feather: 0,
+      contrast: 0,
+      shiftEdge: 0,
+      invert: false,
+    });
+    // Center (10,10) inside; corner (0,0) outside
+    expect(normal.alphaBuffer[10 * w + 10]).toBe(255);
+    expect(normal.alphaBuffer[0]).toBe(0);
+
+    const inverted = computeSelectAndMaskBuffer(pixels, w, h, sel, {
+      edgeRadius: 0,
+      smooth: 0,
+      feather: 0,
+      contrast: 0,
+      shiftEdge: 0,
+      invert: true,
+    });
+    expect(inverted.alphaBuffer[10 * w + 10]).toBe(0);
+    expect(inverted.alphaBuffer[0]).toBe(255);
+  });
+});
 

@@ -516,3 +516,68 @@ export function applyLiquifyWarpBuffer(
 
   return current;
 }
+
+export interface AlignableLayerBox {
+  id: string;
+  x: number; // normalized 0..1
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes aligned or evenly distributed normalized layer coordinates (Photoshop Move Tool Align/Distribute).
+ * When only 1 box is selected, aligns against canvas bounds (0..1); otherwise aligns to selection bounds.
+ */
+export function computeAlignedLayerPositions(
+  boxes: AlignableLayerBox[],
+  mode: 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom' | 'dist-h' | 'dist-v'
+): Record<string, { x: number; y: number }> {
+  const result: Record<string, { x: number; y: number }> = {};
+  if (boxes.length === 0) return result;
+
+  const singleCanvasAlign = boxes.length === 1;
+  const minX = singleCanvasAlign ? 0 : Math.min(...boxes.map((b) => b.x));
+  const maxX = singleCanvasAlign ? 1 : Math.max(...boxes.map((b) => b.x + b.width));
+  const minY = singleCanvasAlign ? 0 : Math.min(...boxes.map((b) => b.y));
+  const maxY = singleCanvasAlign ? 1 : Math.max(...boxes.map((b) => b.y + b.height));
+  const spanCenterX = (minX + maxX) / 2;
+  const spanCenterY = (minY + maxY) / 2;
+
+  if (mode === 'dist-h' && boxes.length >= 3) {
+    const sorted = [...boxes].sort((a, b) => a.x + a.width / 2 - (b.x + b.width / 2));
+    const firstCenter = sorted[0].x + sorted[0].width / 2;
+    const lastCenter = sorted[sorted.length - 1].x + sorted[sorted.length - 1].width / 2;
+    const step = (lastCenter - firstCenter) / (sorted.length - 1);
+    sorted.forEach((b, idx) => {
+      result[b.id] = { x: firstCenter + idx * step - b.width / 2, y: b.y };
+    });
+    return result;
+  }
+
+  if (mode === 'dist-v' && boxes.length >= 3) {
+    const sorted = [...boxes].sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2));
+    const firstCenter = sorted[0].y + sorted[0].height / 2;
+    const lastCenter = sorted[sorted.length - 1].y + sorted[sorted.length - 1].height / 2;
+    const step = (lastCenter - firstCenter) / (sorted.length - 1);
+    sorted.forEach((b, idx) => {
+      result[b.id] = { x: b.x, y: firstCenter + idx * step - b.height / 2 };
+    });
+    return result;
+  }
+
+  for (const b of boxes) {
+    let nx = b.x;
+    let ny = b.y;
+    if (mode === 'left') nx = minX;
+    else if (mode === 'center-h') nx = spanCenterX - b.width / 2;
+    else if (mode === 'right') nx = maxX - b.width;
+    else if (mode === 'top') ny = minY;
+    else if (mode === 'center-v') ny = spanCenterY - b.height / 2;
+    else if (mode === 'bottom') ny = maxY - b.height;
+    result[b.id] = { x: nx, y: ny };
+  }
+
+  return result;
+}
+

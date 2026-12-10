@@ -90,6 +90,7 @@ export const LayersPanel: React.FC = () => {
     flattenAllLayers,
     groupSelectedLayer,
     toggleLayerMask,
+    invertLayerMask,
     isPaintingMask,
     setIsPaintingMask,
     maskPaintMode,
@@ -98,6 +99,10 @@ export const LayersPanel: React.FC = () => {
     autoBlendLayers,
     flattenAndExportLayer,
     importImagesAsLayers,
+    selectedLayerIds,
+    toggleSelectLayerMulti,
+    convertLayerToSmartObject,
+    setSelectAndMaskModalOpen,
   } = useEditor();
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -461,33 +466,57 @@ export const LayersPanel: React.FC = () => {
             </button>
           </div>
 
-          {isPaintingMask && (
-            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-sm bg-amber-500/10 border border-amber-500/30">
-              <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
-                Mask Brush Mode:
-              </span>
-              <div className="flex rounded-sm border border-zinc-300 dark:border-[#3c3c40] overflow-hidden shrink-0">
+          {(isPaintingMask || selectedLayer.hasMask) && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-sm bg-amber-500/10 border border-amber-500/30">
+              {isPaintingMask ? (
+                <>
+                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                    Mask Brush Mode:
+                  </span>
+                  <div className="flex rounded-sm border border-zinc-300 dark:border-[#3c3c40] overflow-hidden shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMaskPaintMode('reveal')}
+                      className={`px-2 py-0.5 text-[10px] font-medium ${
+                        maskPaintMode === 'reveal'
+                          ? 'bg-white text-zinc-950 font-semibold'
+                          : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
+                      }`}
+                    >
+                      Reveal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMaskPaintMode('hide')}
+                      className={`px-2 py-0.5 text-[10px] font-medium ${
+                        maskPaintMode === 'hide'
+                          ? 'bg-zinc-950 text-white font-semibold'
+                          : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
+                      }`}
+                    >
+                      Hide
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <span className="text-[10px] text-zinc-600 dark:text-zinc-300 font-medium">
+                  Layer Mask
+                </span>
+              )}
+              <div className="flex items-center gap-1 ml-auto">
                 <button
                   type="button"
-                  onClick={() => setMaskPaintMode('reveal')}
-                  className={`px-2 py-0.5 text-[10px] font-medium ${
-                    maskPaintMode === 'reveal'
-                      ? 'bg-white text-zinc-950 font-semibold'
-                      : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
-                  }`}
+                  onClick={() => invertLayerMask(selectedLayer.id)}
+                  className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#2c2c31] hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium transition-colors"
                 >
-                  Reveal
+                  Invert Mask
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMaskPaintMode('hide')}
-                  className={`px-2 py-0.5 text-[10px] font-medium ${
-                    maskPaintMode === 'hide'
-                      ? 'bg-zinc-950 text-white font-semibold'
-                      : 'bg-zinc-100 dark:bg-[#19191b] text-zinc-500'
-                  }`}
+                  onClick={() => setSelectAndMaskModalOpen(true)}
+                  className="px-1.5 py-0.5 rounded-xs bg-sky-500/20 text-sky-600 dark:text-sky-300 hover:bg-sky-500 hover:text-white text-[10px] font-medium transition-colors"
                 >
-                  Hide
+                  Select & Mask
                 </button>
               </div>
             </div>
@@ -751,7 +780,8 @@ export const LayersPanel: React.FC = () => {
         ) : (
           filteredLayers.map((layer) => {
             const realIndex = activeDoc.layers.findIndex((l) => l.id === layer.id);
-            const isSelected = layer.id === activeDoc.selectedLayerId;
+            const isSelected =
+              layer.id === activeDoc.selectedLayerId || selectedLayerIds.includes(layer.id);
             const blendLabel =
               BLEND_MODES.find((b) => b.value === layer.blendMode)?.label ?? layer.blendMode;
             const fxActive = hasActiveLayerEffects(layer.effects);
@@ -787,9 +817,14 @@ export const LayersPanel: React.FC = () => {
                   setDraggedLayerId(null);
                   setDragOverLayerId(null);
                 }}
-                onClick={() => selectLayer(layer.id)}
+                onClick={(e) =>
+                  toggleSelectLayerMulti(
+                    layer.id,
+                    e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : 'single'
+                  )
+                }
                 onContextMenu={(e) => openContextMenu(e, layer.id)}
-                title="Drag to reorder stack · Double-click name to rename · Right-click for compositing options"
+                title="Click to select · Shift/Ctrl+Click for multi-select · Drag to reorder · Right-click for options"
                 className={`group flex items-center gap-1.5 px-2 py-1.5 cursor-pointer transition-colors relative ${
                   isSelected
                     ? 'bg-sky-500/15 dark:bg-[#3a4252] border-l-2 border-l-sky-500'
@@ -892,6 +927,14 @@ export const LayersPanel: React.FC = () => {
                       >
                         {layer.name}
                       </div>
+                    )}
+                    {layer.isSmartObject && (
+                      <span
+                        title="Non-destructive Smart Object"
+                        className="px-1 rounded-xs bg-sky-500/20 text-sky-400 font-semibold text-[9px] shrink-0"
+                      >
+                        SO
+                      </span>
                     )}
                     {fxActive && (
                       <span className="px-1 rounded-xs bg-amber-500/20 text-amber-500 font-semibold text-[9px] shrink-0">
@@ -1224,6 +1267,17 @@ export const LayersPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              convertLayerToSmartObject(contextLayer.id);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
+          >
+            <Layers className="w-3.5 h-3.5 text-sky-400" />
+            <span>{contextLayer.isSmartObject ? 'Smart Object Active' : 'Convert to Smart Object'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               toggleLayerMask(contextLayer.id);
               setContextMenu(null);
             }}
@@ -1231,6 +1285,29 @@ export const LayersPanel: React.FC = () => {
           >
             <CircleDot className="w-3.5 h-3.5 text-zinc-400" />
             <span>{contextLayer.hasMask ? 'Toggle Mask' : 'Add Spotlight Mask'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              invertLayerMask(contextLayer.id);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
+          >
+            <Contrast className="w-3.5 h-3.5 text-amber-500" />
+            <span>Invert Layer Mask</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              selectLayer(contextLayer.id);
+              setSelectAndMaskModalOpen(true);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+            <span>Select & Mask...</span>
           </button>
           <button
             type="button"

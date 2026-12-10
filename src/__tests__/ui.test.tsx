@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
 import { DEFAULT_TONE_CURVE } from '../preset-engine/engine';
 import { EditorProvider, useEditor } from '../state/EditorContext';
@@ -12,6 +12,7 @@ import { GlobalShortcuts } from '../components/GlobalShortcuts';
 import { HistoryPanel } from '../panels/HistoryPanel';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { NewDocumentModal } from '../components/PhotoshopModals';
+import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
 
 afterEach(() => {
@@ -361,5 +362,55 @@ describe('UI Components Integration', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByTestId('active-tool').textContent).toBe('move');
   });
-});
 
+  it('supports Polygonal Lasso flyout, Brush Dynamics popover, Scope switcher, Smart Object badge & Select & Mask modal', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <SelectAndMaskModal />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // Histogram Scope mode tabs (Hist -> Wave -> Parade)
+    fireEvent.click(screen.getByRole('button', { name: 'Wave' }));
+    expect(screen.getByText('Luma Waveform')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Parade' }));
+    expect(screen.getByText('RGB Parade')).toBeTruthy();
+
+    // Move tool alignment bar is mounted when activeTool === 'move'
+    expect(screen.getByTitle('Align Left Edges')).toBeTruthy();
+    expect(screen.getByTitle('Distribute Horizontally')).toBeTruthy();
+
+    // Select flyout opens Polygonal Lasso
+    const selectSlotBtn = screen.getByTitle(/Rectangular Marquee/i);
+    fireEvent.contextMenu(selectSlotBtn);
+    fireEvent.click(screen.getByRole('button', { name: /Polygonal Lasso/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('polygonal-lasso');
+
+    // Brush tool reveals Dynamics popover (Spacing & Smoothing)
+    fireEvent.keyDown(window, { key: 'b' });
+    expect(screen.getByTestId('active-tool').textContent).toBe('brush');
+    fireEvent.click(screen.getByRole('button', { name: /Dynamics/i }));
+    const dynamicsDialog = screen.getByRole('dialog', { name: 'Brush Dynamics' });
+    expect(within(dynamicsDialog).getByText(/Spacing/i)).toBeTruthy();
+    expect(within(dynamicsDialog).getByText(/Smoothing/i)).toBeTruthy();
+
+    // Switch to Compositing workspace to inspect LayersPanel -> convert layer to Smart Object
+    const wsSelect = screen.getByLabelText('Workspace Preset') as HTMLSelectElement;
+    fireEvent.change(wsSelect, { target: { value: 'Compositing' } });
+    const layerRow = screen.getByText('Original Photo');
+    fireEvent.contextMenu(layerRow);
+    fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
+    expect(screen.getByText('SO')).toBeTruthy();
+
+    // Open Select & Mask modal via Alt+Ctrl+R and verify it renders
+    fireEvent.keyDown(window, { key: 'r', ctrlKey: true, altKey: true });
+    expect(screen.getByRole('dialog', { name: 'Select and Mask Workspace' })).toBeTruthy();
+    expect(screen.getByText('Select & Mask Edge Refinement')).toBeTruthy();
+  });
+});

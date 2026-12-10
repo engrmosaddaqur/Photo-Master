@@ -988,4 +988,381 @@ export function computeFloodFillRegion(
   };
 }
 
+export function rgbToHexColor(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((x) => x.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+/**
+ * Samples pixel color from a 2D canvas using Point (1x1), 3x3 Average, or 5x5 Average.
+ */
+export function sampleCanvasPixelColor(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  sampleSize: 'point' | '3x3' | '5x5' = 'point'
+): string {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (w <= 0 || h <= 0) return '#f59e0b';
+
+  const rad = sampleSize === '5x5' ? 2 : sampleSize === '3x3' ? 1 : 0;
+  const cx = Math.max(0, Math.min(w - 1, Math.floor(px)));
+  const cy = Math.max(0, Math.min(h - 1, Math.floor(py)));
+
+  const x0 = Math.max(0, cx - rad);
+  const y0 = Math.max(0, cy - rad);
+  const sw = Math.min(w - x0, cx + rad - x0 + 1);
+  const sh = Math.min(h - y0, cy + rad - y0 + 1);
+  const data = ctx.getImageData(x0, y0, sw, sh).data;
+
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  const count = sw * sh;
+  for (let i = 0; i < data.length; i += 4) {
+    sr += data[i];
+    sg += data[i + 1];
+    sb += data[i + 2];
+  }
+  return rgbToHexColor(sr / count, sg / count, sb / count);
+}
+
+/**
+ * Applies smooth Gaussian/canvas alpha feathering to a raster canvas.
+ */
+export function applyFeatherToCanvas(
+  srcCanvas: HTMLCanvasElement,
+  featherPx: number
+): HTMLCanvasElement {
+  const radius = Math.max(0, Math.min(60, featherPx));
+  if (radius <= 0.25) return srcCanvas;
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+
+  const alphaMask = document.createElement('canvas');
+  alphaMask.width = w;
+  alphaMask.height = h;
+  const aCtx = alphaMask.getContext('2d');
+  if (!aCtx) return srcCanvas;
+  aCtx.filter = `blur(${radius.toFixed(1)}px)`;
+  aCtx.drawImage(srcCanvas, 0, 0);
+  aCtx.filter = 'none';
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return srcCanvas;
+  oCtx.drawImage(srcCanvas, 0, 0);
+  oCtx.globalCompositeOperation = 'destination-in';
+  oCtx.drawImage(alphaMask, 0, 0);
+  oCtx.globalCompositeOperation = 'source-over';
+  return out;
+}
+
+/**
+ * Traces a cubic Bezier anchor sequence (normalized 0..1 coordinates) onto a 2D canvas context.
+ */
+export function drawBezierPathOnContext(
+  ctx: CanvasRenderingContext2D,
+  points: Array<{ x: number; y: number; inX?: number; inY?: number; outX?: number; outY?: number }>,
+  width: number,
+  height: number,
+  closed = true
+): void {
+  if (points.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x * width, points[0].y * height);
+  const len = points.length;
+  const segCount = closed ? len : len - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % len];
+    const hasCubic =
+      a.outX !== undefined ||
+      a.outY !== undefined ||
+      b.inX !== undefined ||
+      b.inY !== undefined;
+    if (hasCubic) {
+      const cp1x = (a.outX ?? a.x) * width;
+      const cp1y = (a.outY ?? a.y) * height;
+      const cp2x = (b.inX ?? b.x) * width;
+      const cp2y = (b.inY ?? b.y) * height;
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, b.x * width, b.y * height);
+    } else {
+      ctx.lineTo(b.x * width, b.y * height);
+    }
+  }
+  if (closed && len >= 3) ctx.closePath();
+}
+
+/**
+ * Computes a refined grayscale/alpha matte buffer (0..255 per pixel) for Select & Mask
+ * with Edge Radius, Smooth, Feather, Contrast, and Shift Edge (-100..+100).
+ */
+export function computeSelectAndMaskBuffer(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  selection: SelectionRect,
+  opts: {
+    edgeRadius: number; // 0..25
+    smooth: number; // 0..20
+    feather: number; // 0..25
+    contrast: number; // 0..100
+    shiftEdge: number; // -100..100
+    invert?: boolean;
+  }
+): {
+  alphaBuffer: Uint8ClampedArray;
+  rgbaOverlay: Uint8ClampedArray;
+} {
+  const n = width * height;
+  let matte = new Float32Array(n);
+
+  // 1. Seed base matte from selection shape
+  for (let y = 0; y < height; y++) {
+    const ny = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const nx = (x + 0.5) / width;
+      matte[y * width + x] = isPointInSelection(nx, ny, selection) ? 1 : 0;
+    }
+  }
+
+  // 2. Smooth & Edge-aware border snap (uses image luminance gradient around edge band)
+  const smoothSteps = Math.max(0, Math.round(opts.smooth / 4));
+  const edgeRad = Math.max(0, Math.round(opts.edgeRadius));
+  if (smoothSteps > 0 || edgeRad > 0) {
+    const blurRad = Math.max(1, Math.min(8, Math.round((opts.smooth + opts.edgeRadius) * 0.35)));
+    const next = new Float32Array(n);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const p = y * width + x;
+        const centerVal = matte[p];
+        let sum = 0;
+        let wSum = 0;
+        const idxC = p * 4;
+        const lumC = 0.299 * pixels[idxC] + 0.587 * pixels[idxC + 1] + 0.114 * pixels[idxC + 2];
+
+        for (let ky = -blurRad; ky <= blurRad; ky += Math.max(1, Math.floor(blurRad / 2))) {
+          const sy = Math.max(0, Math.min(height - 1, y + ky));
+          for (let kx = -blurRad; kx <= blurRad; kx += Math.max(1, Math.floor(blurRad / 2))) {
+            const sx = Math.max(0, Math.min(width - 1, x + kx));
+            const sp = sy * width + sx;
+            let w = 1;
+            if (edgeRad > 0) {
+              const idxS = sp * 4;
+              const lumS = 0.299 * pixels[idxS] + 0.587 * pixels[idxS + 1] + 0.114 * pixels[idxS + 2];
+              const diff = Math.abs(lumS - lumC);
+              w = Math.exp(-(diff * diff) / (2 * 28 * 28));
+            }
+            sum += matte[sp] * w;
+            wSum += w;
+          }
+        }
+        const blended = wSum > 0 ? sum / wSum : centerVal;
+        next[p] = blended;
+      }
+    }
+    matte = next;
+  }
+
+  // 3. Feather pass (separable box blur approximation)
+  const featherRad = Math.max(0, Math.min(18, Math.round(opts.feather * 0.6)));
+  if (featherRad > 0) {
+    const horiz = new Float32Array(n);
+    const vert = new Float32Array(n);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        let sum = 0;
+        let cnt = 0;
+        const x0 = Math.max(0, x - featherRad);
+        const x1 = Math.min(width - 1, x + featherRad);
+        for (let sx = x0; sx <= x1; sx++) {
+          sum += matte[y * width + sx];
+          cnt++;
+        }
+        horiz[y * width + x] = sum / cnt;
+      }
+    }
+    for (let y = 0; y < height; y++) {
+      const y0 = Math.max(0, y - featherRad);
+      const y1 = Math.min(height - 1, y + featherRad);
+      for (let x = 0; x < width; x++) {
+        let sum = 0;
+        let cnt = 0;
+        for (let sy = y0; sy <= y1; sy++) {
+          sum += horiz[sy * width + x];
+          cnt++;
+        }
+        vert[y * width + x] = sum / cnt;
+      }
+    }
+    matte = vert;
+  }
+
+  // 4. Shift Edge (-100..+100) + Contrast (0..100) + Optional Invert
+  const shiftOffset = (opts.shiftEdge / 100) * 0.42;
+  const contrastFactor = 1 + (opts.contrast / 100) * 5;
+  const alphaBuffer = new Uint8ClampedArray(n);
+  const rgbaOverlay = new Uint8ClampedArray(n * 4);
+
+  for (let i = 0; i < n; i++) {
+    let v = matte[i] + shiftOffset;
+    v = (v - 0.5) * contrastFactor + 0.5;
+    v = Math.max(0, Math.min(1, v));
+    if (opts.invert) v = 1 - v;
+    const a = Math.round(v * 255);
+    alphaBuffer[i] = a;
+    const p4 = i * 4;
+    // White-on-alpha RGBA image suitable directly as layer maskDataUrl (destination-in uses alpha)
+    rgbaOverlay[p4] = 255;
+    rgbaOverlay[p4 + 1] = 255;
+    rgbaOverlay[p4 + 2] = 255;
+    rgbaOverlay[p4 + 3] = a;
+  }
+
+  return { alphaBuffer, rgbaOverlay };
+}
+
+export interface ColorSpaceReadout {
+  r: number;
+  g: number;
+  b: number;
+  h: number; // 0-360
+  s: number; // 0-100
+  br: number; // 0-100 (HSB Brightness)
+  c: number; // 0-100
+  m: number; // 0-100
+  y: number; // 0-100
+  k: number; // 0-100
+  outOfCmykGamut: boolean;
+}
+
+/**
+ * Converts #RRGGBB hex to calibrated RGB, HSB, and CMYK percentages + print gamut warning flag.
+ */
+export function rgbToHsbCmyk(hex: string): ColorSpaceReadout {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 0;
+  const g = parseInt(full.slice(2, 4), 16) || 0;
+  const b = parseInt(full.slice(4, 6), 16) || 0;
+
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+
+  let h = 0;
+  if (d > 1e-6) {
+    if (max === rn) h = ((gn - bn) / d) % 6;
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h = Math.round(h * 60);
+    if (h < 0) h += 360;
+  }
+  const s = max === 0 ? 0 : Math.round((d / max) * 100);
+  const br = Math.round(max * 100);
+
+  const kF = 1 - max;
+  let cF = 0;
+  let mF = 0;
+  let yF = 0;
+  if (kF < 0.9999) {
+    cF = (1 - rn - kF) / (1 - kF);
+    mF = (1 - gn - kF) / (1 - kF);
+    yF = (1 - bn - kF) / (1 - kF);
+  }
+
+  // Classic neon/electric blues, saturated cyans, and neon greens sit outside coated CMYK gamut
+  const outOfCmykGamut = s >= 78 && br >= 65 && (h >= 100 && h <= 290);
+
+  return {
+    r,
+    g,
+    b,
+    h,
+    s,
+    br,
+    c: Math.round(cF * 100),
+    m: Math.round(mF * 100),
+    y: Math.round(yF * 100),
+    k: Math.round(kF * 100),
+    outOfCmykGamut,
+  };
+}
+
+export interface WaveformParadeData {
+  cols: number;
+  rows: number;
+  lumaBins: Uint16Array;
+  paradeR: Uint16Array;
+  paradeG: Uint16Array;
+  paradeB: Uint16Array;
+  maxLuma: number;
+  maxParade: number;
+}
+
+/**
+ * Aggregates horizontal image columns into Luma Waveform & RGB Parade scope trace density grids.
+ */
+export function computeWaveformAndParade(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cols = 96,
+  rows = 64
+): WaveformParadeData {
+  const lumaBins = new Uint16Array(cols * rows);
+  const paradeR = new Uint16Array(cols * rows);
+  const paradeG = new Uint16Array(cols * rows);
+  const paradeB = new Uint16Array(cols * rows);
+  let maxLuma = 1;
+  let maxParade = 1;
+
+  const stepX = Math.max(1, Math.floor(width / 160));
+  const stepY = Math.max(1, Math.floor(height / 120));
+
+  for (let y = 0; y < height; y += stepY) {
+    for (let x = 0; x < width; x += stepX) {
+      const i = (y * width + x) * 4;
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+      const col = Math.min(cols - 1, Math.floor((x / width) * cols));
+      const rowL = Math.min(rows - 1, rows - 1 - Math.floor((luma / 255) * (rows - 1)));
+      const rowR = Math.min(rows - 1, rows - 1 - Math.floor((r / 255) * (rows - 1)));
+      const rowG = Math.min(rows - 1, rows - 1 - Math.floor((g / 255) * (rows - 1)));
+      const rowB = Math.min(rows - 1, rows - 1 - Math.floor((b / 255) * (rows - 1)));
+
+      const lVal = ++lumaBins[rowL * cols + col];
+      if (lVal > maxLuma) maxLuma = lVal;
+      const rVal = ++paradeR[rowR * cols + col];
+      const gVal = ++paradeG[rowG * cols + col];
+      const bVal = ++paradeB[rowB * cols + col];
+      maxParade = Math.max(maxParade, rVal, gVal, bVal);
+    }
+  }
+
+  return { cols, rows, lumaBins, paradeR, paradeG, paradeB, maxLuma, maxParade };
+}
+
+
 
