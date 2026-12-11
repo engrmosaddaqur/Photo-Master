@@ -19,8 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
-      - run: npm ci
+      - run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -33,18 +33,69 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
-      - run: npm ci && npm run build
+      - run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - uses: android-actions/setup-android@v3
-      - run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-          npx cap sync android || npx cap add android
-          cd android && chmod +x gradlew && ./gradlew assembleRelease
-          cp app/build/outputs/apk/release/*.apk ../PHOTO-MASTER.apk || cp app/build/outputs/apk/debug/*.apk ../PHOTO-MASTER.apk
+      - name: Prepare Capacitor Android & Build APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          if [ ! -f android/gradlew ]; then
+            mkdir -p /tmp/pm-android-backup
+            [ -f android/app/proguard-rules.pro ] && cp android/app/proguard-rules.pro /tmp/pm-android-backup/proguard-rules.pro
+            rm -rf android
+            npx --yes cap add android
+            if [ -f /tmp/pm-android-backup/proguard-rules.pro ]; then
+              cp /tmp/pm-android-backup/proguard-rules.pro android/app/proguard-rules.pro
+            fi
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/src/main/AndroidManifest.xml";
+              if (!fs.existsSync(p)) process.exit(0);
+              let xml = fs.readFileSync(p, "utf8");
+              if (!xml.includes("android:largeHeap=\"true\"")) {
+                xml = xml.replace("<application", "<application\n        android:largeHeap=\"true\"");
+              }
+              const perms = [
+                "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />",
+                "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+                "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"29\" />"
+              ].filter(line => !xml.includes(line));
+              if (perms.length) {
+                xml = xml.replace("</manifest>", "    " + perms.join("\n    ") + "\n</manifest>");
+              }
+              if (!xml.includes("image/*")) {
+                xml = xml.replace("</activity>", "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:mimeType=\"image/*\" />\n            </intent-filter>\n        </activity>");
+              }
+              fs.writeFileSync(p, xml);
+            '
+          fi
+          npx --yes cap sync android
+          cd android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          else
+            ./gradlew assembleDebug
+            APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          fi
+          test -n "$APK_PATH" && test -f "$APK_PATH"
+          cp "$APK_PATH" ../PHOTO-MASTER.apk
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
@@ -58,22 +109,37 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci && npm run build
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --target x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: tauri-v2
       - shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
-          if ($exe) { Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" }
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+          npm run build
+          npm install --no-save @tauri-apps/cli@^2.0.0
+          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+      - shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "NSIS setup EXE not found under src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+            exit 1
+          }
+          Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
+          $portable = Get-Item "src-tauri/target/x86_64-pc-windows-msvc/release/photo-master.exe" -ErrorAction SilentlyContinue
+          if ($portable) {
+            Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: PHOTO-MASTER-Setup.exe
+          path: |
+            PHOTO-MASTER-Setup.exe
+            PHOTO-MASTER-Portable.exe
 
   publish:
     needs: [android, windows]
@@ -87,22 +153,24 @@ jobs:
           merge-multiple: true
       - name: Generate SHA-256 Checksums
         run: |
-          sha256sum PHOTO-MASTER.apk PHOTO-MASTER-Setup.exe > SHA256SUMS.txt
+          sha256sum PHOTO-MASTER.apk PHOTO-MASTER-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name || inputs.version }}
-          name: PHOTO MASTER ${{ github.ref_name || inputs.version }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+          name: PHOTO MASTER ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
           body: |
             ## PHOTO MASTER v1.0 — By Mosaddaq
             One Photo. One Preset. Professional Results.
 
             ### Included Artifacts
             - `PHOTO-MASTER.apk` (Android Smartphone & Tablet Touch App)
-            - `PHOTO-MASTER-Setup.exe` (Windows 10/11 64-bit Desktop Studio)
+            - `PHOTO-MASTER-Setup.exe` (Windows 10/11 64-bit Installer)
+            - `PHOTO-MASTER-Portable.exe` (Windows 10/11 64-bit Portable App)
             - `SHA256SUMS.txt` (Integrity Checksums)
           files: |
             PHOTO-MASTER.apk
             PHOTO-MASTER-Setup.exe
+            PHOTO-MASTER-Portable.exe
             SHA256SUMS.txt
