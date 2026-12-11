@@ -4,31 +4,48 @@ import {
   AlignLeft,
   AlignRight,
   ArrowLeftRight,
+  ArrowUpDown,
+  Bandage,
+  Blend,
   Bold,
   Brush,
   Check,
   ChevronsLeftRight,
+  Circle,
   CircleDashed,
   Columns2,
+  Compass,
   Contrast,
   Crop,
+  Crosshair,
   Download,
   Droplet,
+  Droplets,
   Eraser,
+  Eye,
+  Feather,
+  Flame,
   FlipHorizontal,
   FolderOpen,
+  Grid,
   Hand,
+  Hash,
   HeartHandshake,
+  Hexagon,
   History as HistoryIcon,
+  Home,
   Italic,
   Lasso,
   Layers,
+  Magnet,
   Maximize2,
   Minus,
   Monitor,
   Moon,
+  MousePointer,
   MousePointer2,
   PaintBucket,
+  PaintRoller,
   Palette,
   PanelRightClose,
   PanelRightOpen,
@@ -36,6 +53,7 @@ import {
   Pencil,
   Pipette,
   Plus,
+  RectangleHorizontal,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -44,13 +62,18 @@ import {
   Scissors,
   Settings,
   Shapes,
+  Slice,
   Sliders,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Spline,
+  Square,
   SquareDashed,
   Stamp,
+  StickyNote,
   Sun,
+  SunMedium,
   Triangle,
   Type,
   Underline,
@@ -67,6 +90,7 @@ import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
+import { HomeScreen } from './HomeScreen';
 import { RgbHistogram } from './RgbHistogram';
 import { PresetsPanel } from '../panels/PresetsPanel';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
@@ -81,7 +105,11 @@ import {
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import {
   AlignLayerMode,
+  BlendMode,
   EyedropperSampleSize,
+  GradientColorMode,
+  GradientType,
+  LayerItem,
   ProofProfile,
   RightPanelTab,
   SelectionCombineMode,
@@ -89,95 +117,184 @@ import {
 } from '../types/editor';
 
 interface ToolSlotItem {
+  key: string;
   id: ToolId;
   label: string;
   shortcut: string;
   icon: React.ReactNode;
+  dodgeMode?: 'dodge' | 'burn' | 'sponge';
+  shapeKind?: NonNullable<LayerItem['shapeKind']>;
 }
 
 interface ToolGroupSlot {
   groupId: string;
+  dividerAfter?: boolean;
   items: ToolSlotItem[];
 }
 
 const TOOL_GROUPS: ToolGroupSlot[] = [
   {
     groupId: 'move',
-    items: [{ id: 'move', label: 'Move', shortcut: 'V', icon: <MousePointer2 className="w-4 h-4" /> }],
+    items: [{ key: 'move', id: 'move', label: 'Move', shortcut: 'V', icon: <MousePointer2 className="w-3.5 h-3.5" /> }],
   },
   {
-    groupId: 'select',
+    groupId: 'marquee',
     items: [
-      { id: 'marquee', label: 'Rectangular Marquee', shortcut: 'M', icon: <SquareDashed className="w-4 h-4" /> },
-      { id: 'elliptical-marquee', label: 'Elliptical Marquee', shortcut: 'Shift+M', icon: <CircleDashed className="w-4 h-4" /> },
-      { id: 'lasso', label: 'Lasso Select', shortcut: 'L', icon: <Lasso className="w-4 h-4" /> },
-      { id: 'polygonal-lasso', label: 'Polygonal Lasso', shortcut: 'Alt+L', icon: <Lasso className="w-4 h-4" /> },
-      { id: 'magic-wand', label: 'Magic Wand', shortcut: 'W', icon: <Wand2 className="w-4 h-4" /> },
+      { key: 'marquee', id: 'marquee', label: 'Rectangular Marquee Tool', shortcut: 'M', icon: <SquareDashed className="w-3.5 h-3.5" /> },
+      { key: 'elliptical-marquee', id: 'elliptical-marquee', label: 'Elliptical Marquee Tool', shortcut: 'Shift+M', icon: <CircleDashed className="w-3.5 h-3.5" /> },
+      { key: 'single-row-marquee', id: 'single-row-marquee', label: 'Single Row Marquee Tool', shortcut: 'M', icon: <Minus className="w-3.5 h-3.5" /> },
+      { key: 'single-column-marquee', id: 'single-column-marquee', label: 'Single Column Marquee Tool', shortcut: 'M', icon: <ArrowUpDown className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'lasso',
+    items: [
+      { key: 'lasso', id: 'lasso', label: 'Lasso Tool', shortcut: 'L', icon: <Lasso className="w-3.5 h-3.5" /> },
+      { key: 'polygonal-lasso', id: 'polygonal-lasso', label: 'Polygonal Lasso Tool', shortcut: 'Alt+L', icon: <Lasso className="w-3.5 h-3.5" /> },
+      { key: 'magnetic-lasso', id: 'magnetic-lasso', label: 'Magnetic Lasso Tool', shortcut: 'L', icon: <Magnet className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'quick-select',
+    items: [
+      { key: 'quick-selection', id: 'quick-selection', label: 'Quick Selection Tool', shortcut: 'W', icon: <Sparkles className="w-3.5 h-3.5" /> },
+      { key: 'magic-wand', id: 'magic-wand', label: 'Magic Wand Tool', shortcut: 'W', icon: <Wand2 className="w-3.5 h-3.5" /> },
     ],
   },
   {
     groupId: 'crop',
     items: [
-      { id: 'crop', label: 'Crop Tool', shortcut: 'C', icon: <Crop className="w-4 h-4" /> },
-      { id: 'perspective-crop', label: 'Perspective Crop', shortcut: 'Shift+C', icon: <Crop className="w-4 h-4" /> },
+      { key: 'crop', id: 'crop', label: 'Crop Tool', shortcut: 'C', icon: <Crop className="w-3.5 h-3.5" /> },
+      { key: 'perspective-crop', id: 'perspective-crop', label: 'Perspective Crop Tool', shortcut: 'Shift+C', icon: <Grid className="w-3.5 h-3.5" /> },
+      { key: 'slice', id: 'slice', label: 'Slice Tool', shortcut: 'C', icon: <Slice className="w-3.5 h-3.5" /> },
+      { key: 'slice-select', id: 'slice-select', label: 'Slice Select Tool', shortcut: 'C', icon: <Scissors className="w-3.5 h-3.5" /> },
     ],
   },
   {
-    groupId: 'inspect',
+    groupId: 'eyedropper',
+    dividerAfter: true,
     items: [
-      { id: 'eyedropper', label: 'Eyedropper Sample', shortcut: 'I', icon: <Pipette className="w-4 h-4" /> },
-      { id: 'ruler', label: 'Ruler Measure', shortcut: 'Shift+I', icon: <Ruler className="w-4 h-4" /> },
+      { key: 'eyedropper', id: 'eyedropper', label: 'Eyedropper Tool', shortcut: 'I', icon: <Pipette className="w-3.5 h-3.5" /> },
+      { key: 'color-sampler', id: 'color-sampler', label: 'Color Sampler Tool', shortcut: 'I', icon: <Crosshair className="w-3.5 h-3.5" /> },
+      { key: 'ruler', id: 'ruler', label: 'Ruler Tool', shortcut: 'Shift+I', icon: <Ruler className="w-3.5 h-3.5" /> },
+      { key: 'note', id: 'note', label: 'Note Tool', shortcut: 'I', icon: <StickyNote className="w-3.5 h-3.5" /> },
+      { key: 'count', id: 'count', label: 'Count Tool', shortcut: 'I', icon: <Hash className="w-3.5 h-3.5" /> },
     ],
   },
   {
-    groupId: 'retouch',
+    groupId: 'healing',
     items: [
-      { id: 'healing', label: 'Spot Healing Brush', shortcut: 'J', icon: <HeartHandshake className="w-4 h-4" /> },
-      { id: 'retouch', label: 'Blur / Soften Retouch', shortcut: 'R', icon: <Droplet className="w-4 h-4" /> },
-      { id: 'sharpen', label: 'Sharpen Detail Brush', shortcut: 'Y', icon: <Triangle className="w-4 h-4" /> },
-      { id: 'smudge', label: 'Smudge Push Brush', shortcut: 'Shift+Y', icon: <Wind className="w-4 h-4" /> },
-      { id: 'dodge-burn', label: 'Dodge / Burn / Sponge', shortcut: 'O', icon: <Contrast className="w-4 h-4" /> },
+      { key: 'healing', id: 'healing', label: 'Spot Healing Brush Tool', shortcut: 'J', icon: <Bandage className="w-3.5 h-3.5" /> },
+      { key: 'healing-brush', id: 'healing-brush', label: 'Healing Brush Tool', shortcut: 'J', icon: <HeartHandshake className="w-3.5 h-3.5" /> },
+      { key: 'patch', id: 'patch', label: 'Patch Tool', shortcut: 'J', icon: <SquareDashed className="w-3.5 h-3.5" /> },
+      { key: 'content-aware-move', id: 'content-aware-move', label: 'Content-Aware Move Tool', shortcut: 'J', icon: <ArrowLeftRight className="w-3.5 h-3.5" /> },
+      { key: 'red-eye', id: 'red-eye', label: 'Red Eye Tool', shortcut: 'J', icon: <Eye className="w-3.5 h-3.5" /> },
     ],
   },
   {
-    groupId: 'paint',
+    groupId: 'brush',
     items: [
-      { id: 'brush', label: 'Brush Tool', shortcut: 'B', icon: <Brush className="w-4 h-4" /> },
-      { id: 'pencil', label: 'Pencil Tool', shortcut: 'N', icon: <Pencil className="w-4 h-4" /> },
+      { key: 'brush', id: 'brush', label: 'Brush Tool', shortcut: 'B', icon: <Brush className="w-3.5 h-3.5" /> },
+      { key: 'pencil', id: 'pencil', label: 'Pencil Tool', shortcut: 'N', icon: <Pencil className="w-3.5 h-3.5" /> },
+      { key: 'color-replacement', id: 'color-replacement', label: 'Color Replacement Tool', shortcut: 'B', icon: <Palette className="w-3.5 h-3.5" /> },
+      { key: 'mixer-brush', id: 'mixer-brush', label: 'Mixer Brush Tool', shortcut: 'B', icon: <Blend className="w-3.5 h-3.5" /> },
     ],
   },
   {
     groupId: 'clone',
-    items: [{ id: 'clone-stamp', label: 'Clone Stamp', shortcut: 'S', icon: <Stamp className="w-4 h-4" /> }],
+    items: [
+      { key: 'clone-stamp', id: 'clone-stamp', label: 'Clone Stamp Tool', shortcut: 'S', icon: <Stamp className="w-3.5 h-3.5" /> },
+      { key: 'pattern-stamp', id: 'pattern-stamp', label: 'Pattern Stamp Tool', shortcut: 'S', icon: <Grid className="w-3.5 h-3.5" /> },
+    ],
   },
   {
-    groupId: 'erase',
-    items: [{ id: 'eraser', label: 'Eraser Tool', shortcut: 'E', icon: <Eraser className="w-4 h-4" /> }],
+    groupId: 'history-brush',
+    items: [
+      { key: 'history-brush', id: 'history-brush', label: 'History Brush Tool', shortcut: 'Y', icon: <HistoryIcon className="w-3.5 h-3.5" /> },
+      { key: 'art-history-brush', id: 'art-history-brush', label: 'Art History Brush Tool', shortcut: 'Y', icon: <Feather className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'eraser',
+    items: [
+      { key: 'eraser', id: 'eraser', label: 'Eraser Tool', shortcut: 'E', icon: <Eraser className="w-3.5 h-3.5" /> },
+      { key: 'background-eraser', id: 'background-eraser', label: 'Background Eraser Tool', shortcut: 'E', icon: <Scissors className="w-3.5 h-3.5" /> },
+      { key: 'magic-eraser', id: 'magic-eraser', label: 'Magic Eraser Tool', shortcut: 'E', icon: <Wand2 className="w-3.5 h-3.5" /> },
+    ],
   },
   {
     groupId: 'fill',
     items: [
-      { id: 'paint-bucket', label: 'Paint Bucket', shortcut: 'K', icon: <PaintBucket className="w-4 h-4" /> },
-      { id: 'gradient', label: 'Gradient Tool', shortcut: 'G', icon: <Sliders className="w-4 h-4" /> },
+      { key: 'gradient', id: 'gradient', label: 'Gradient Tool', shortcut: 'G', icon: <Sliders className="w-3.5 h-3.5" /> },
+      { key: 'paint-bucket', id: 'paint-bucket', label: 'Paint Bucket Tool', shortcut: 'K', icon: <PaintBucket className="w-3.5 h-3.5" /> },
+      { key: 'pattern-drop', id: 'pattern-drop', label: 'Pattern Drop Tool', shortcut: 'G', icon: <PaintRoller className="w-3.5 h-3.5" /> },
     ],
   },
   {
-    groupId: 'vector',
+    groupId: 'focus',
     items: [
-      { id: 'pen', label: 'Pen Path', shortcut: 'P', icon: <PenTool className="w-4 h-4" /> },
-      { id: 'shape', label: 'Vector Shape', shortcut: 'U', icon: <Shapes className="w-4 h-4" /> },
+      { key: 'retouch', id: 'retouch', label: 'Blur Tool', shortcut: 'R', icon: <Droplet className="w-3.5 h-3.5" /> },
+      { key: 'sharpen', id: 'sharpen', label: 'Sharpen Tool', shortcut: 'Y', icon: <Triangle className="w-3.5 h-3.5" /> },
+      { key: 'smudge', id: 'smudge', label: 'Smudge Tool', shortcut: 'Shift+Y', icon: <Wind className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'dodge-burn',
+    dividerAfter: true,
+    items: [
+      { key: 'dodge', id: 'dodge-burn', dodgeMode: 'dodge', label: 'Dodge Tool', shortcut: 'O', icon: <SunMedium className="w-3.5 h-3.5" /> },
+      { key: 'burn', id: 'dodge-burn', dodgeMode: 'burn', label: 'Burn Tool', shortcut: 'O', icon: <Flame className="w-3.5 h-3.5" /> },
+      { key: 'sponge', id: 'dodge-burn', dodgeMode: 'sponge', label: 'Sponge Tool', shortcut: 'O', icon: <Droplets className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'pen',
+    items: [
+      { key: 'pen', id: 'pen', label: 'Pen Tool', shortcut: 'P', icon: <PenTool className="w-3.5 h-3.5" /> },
+      { key: 'freeform-pen', id: 'freeform-pen', label: 'Freeform Pen Tool', shortcut: 'P', icon: <Spline className="w-3.5 h-3.5" /> },
+      { key: 'add-anchor', id: 'add-anchor', label: 'Add Anchor Point Tool', shortcut: 'P', icon: <Plus className="w-3.5 h-3.5" /> },
+      { key: 'delete-anchor', id: 'delete-anchor', label: 'Delete Anchor Point Tool', shortcut: 'P', icon: <Minus className="w-3.5 h-3.5" /> },
+      { key: 'convert-point', id: 'convert-point', label: 'Convert Point Tool', shortcut: 'P', icon: <Triangle className="w-3.5 h-3.5" /> },
     ],
   },
   {
     groupId: 'type',
-    items: [{ id: 'text', label: 'Horizontal Type Tool', shortcut: 'T', icon: <Type className="w-4 h-4" /> }],
+    items: [
+      { key: 'text', id: 'text', label: 'Horizontal Type Tool', shortcut: 'T', icon: <Type className="w-3.5 h-3.5" /> },
+      { key: 'vertical-text', id: 'vertical-text', label: 'Vertical Type Tool', shortcut: 'T', icon: <ArrowUpDown className="w-3.5 h-3.5" /> },
+      { key: 'text-mask', id: 'text-mask', label: 'Horizontal Type Mask Tool', shortcut: 'T', icon: <Type className="w-3.5 h-3.5" /> },
+      { key: 'vertical-text-mask', id: 'vertical-text-mask', label: 'Vertical Type Mask Tool', shortcut: 'T', icon: <ArrowUpDown className="w-3.5 h-3.5" /> },
+    ],
   },
   {
-    groupId: 'nav',
+    groupId: 'path-select',
     items: [
-      { id: 'hand', label: 'Hand Pan', shortcut: 'H', icon: <Hand className="w-4 h-4" /> },
-      { id: 'zoom', label: 'Zoom Tool', shortcut: 'Z', icon: <ZoomIn className="w-4 h-4" /> },
+      { key: 'path-select', id: 'path-select', label: 'Path Selection Tool', shortcut: 'A', icon: <MousePointer className="w-3.5 h-3.5" /> },
+      { key: 'direct-select', id: 'direct-select', label: 'Direct Selection Tool', shortcut: 'A', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
     ],
+  },
+  {
+    groupId: 'shape',
+    dividerAfter: true,
+    items: [
+      { key: 'shape-rect', id: 'shape', shapeKind: 'rectangle', label: 'Rectangle Tool', shortcut: 'U', icon: <Square className="w-3.5 h-3.5" /> },
+      { key: 'shape-rounded', id: 'shape', shapeKind: 'rounded', label: 'Rounded Rectangle Tool', shortcut: 'U', icon: <RectangleHorizontal className="w-3.5 h-3.5" /> },
+      { key: 'shape-circle', id: 'shape', shapeKind: 'circle', label: 'Ellipse Tool', shortcut: 'U', icon: <Circle className="w-3.5 h-3.5" /> },
+      { key: 'shape-polygon', id: 'shape', shapeKind: 'polygon', label: 'Polygon Tool', shortcut: 'U', icon: <Hexagon className="w-3.5 h-3.5" /> },
+      { key: 'shape-line', id: 'shape', shapeKind: 'line', label: 'Line Tool', shortcut: 'U', icon: <Minus className="w-3.5 h-3.5" /> },
+      { key: 'shape-badge', id: 'shape', shapeKind: 'badge', label: 'Custom Shape Tool', shortcut: 'U', icon: <Shapes className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'hand',
+    items: [
+      { key: 'hand', id: 'hand', label: 'Hand Tool', shortcut: 'H', icon: <Hand className="w-3.5 h-3.5" /> },
+      { key: 'rotate-view', id: 'rotate-view', label: 'Rotate View Tool', shortcut: 'R', icon: <Compass className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    groupId: 'zoom',
+    items: [{ key: 'zoom', id: 'zoom', label: 'Zoom Tool', shortcut: 'Z', icon: <ZoomIn className="w-3.5 h-3.5" /> }],
   },
 ];
 
@@ -203,6 +320,8 @@ export const DesktopWorkspace: React.FC = () => {
     activeDoc,
     setActiveDocId,
     closeDocument,
+    showHomeScreen,
+    setShowHomeScreen,
     openSamplePhoto,
     importImageFiles,
     importImagesAsLayers,
@@ -245,6 +364,10 @@ export const DesktopWorkspace: React.FC = () => {
     setBrushSpacing,
     brushSmoothing,
     setBrushSmoothing,
+    brushBlendMode,
+    setBrushBlendMode,
+    pressureSensitivity,
+    setPressureSensitivity,
     eyedropperSampleSize,
     setEyedropperSampleSize,
     cloneSampleAllLayers,
@@ -253,6 +376,8 @@ export const DesktopWorkspace: React.FC = () => {
     setCloneAligned,
     penToolMode,
     setPenToolMode,
+    editingPathId,
+    setEditingPathId,
     autoSelectLayer,
     setAutoSelectLayer,
     proofProfile,
@@ -273,8 +398,12 @@ export const DesktopWorkspace: React.FC = () => {
     setToolTolerance,
     wandContiguous,
     setWandContiguous,
+    bucketSampleAllLayers,
+    setBucketSampleAllLayers,
     gradientType,
     setGradientType,
+    gradientColorMode,
+    setGradientColorMode,
     clonePickMode,
     setClonePickMode,
     selectionMode,
@@ -293,8 +422,15 @@ export const DesktopWorkspace: React.FC = () => {
     invertActiveSelection,
     modifyActiveSelection,
     saveActiveSelectionChannel,
+    clipboard,
+    copySelectionToClipboard,
+    cutSelectionToClipboard,
+    pasteClipboard,
+    clearSelectionPixels,
     copySelectionToLayer,
     cutSelectionToLayer,
+    fillSelectionArea,
+    strokeSelectionBorder,
     applyCropRect,
     updateTransform,
     freeTransformActive,
@@ -355,7 +491,7 @@ export const DesktopWorkspace: React.FC = () => {
   const [openFlyout, setOpenFlyout] = useState<{ groupId: string; top: number } | null>(null);
   const [dynamicsAnchor, setDynamicsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [brushDynamicsOpen, setBrushDynamicsOpen] = useState(false);
-  const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, ToolId>>({});
+  const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, string>>({});
   const [twoColumnToolbar, setTwoColumnToolbar] = useState(false);
   const [activeWorkspaceName, setActiveWorkspaceName] = useState<'Essentials' | 'Photography' | 'Compositing' | 'Retouch'>('Essentials');
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
@@ -430,7 +566,7 @@ export const DesktopWorkspace: React.FC = () => {
     const rect = btnEl.getBoundingClientRect();
     const hasRect = rect.width > 0 || rect.height > 0;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const clampedTop = hasRect ? Math.max(44, Math.min(rect.top, vh - 220)) : 120;
+    const clampedTop = hasRect ? Math.max(44, Math.min(rect.top, vh - 260)) : 120;
     setOpenFlyout({ groupId, top: clampedTop });
   };
 
@@ -500,9 +636,21 @@ export const DesktopWorkspace: React.FC = () => {
       items.push(
         { label: 'Undo', shortcut: 'Ctrl+Z', action: () => { undo(); close(); } },
         { label: 'Redo', shortcut: 'Ctrl+Y', action: () => { redo(); close(); } },
+        { label: 'Cut', shortcut: 'Ctrl+X', dividerBefore: true, action: () => { void cutSelectionToClipboard(); close(); } },
+        { label: 'Copy', shortcut: 'Ctrl+C', action: () => { void copySelectionToClipboard(false); close(); } },
+        { label: 'Copy Merged', shortcut: 'Ctrl+Shift+C', action: () => { void copySelectionToClipboard(true); close(); } },
+        { label: 'Paste', shortcut: 'Ctrl+V', action: () => { void pasteClipboard({ inPlace: false }); close(); } },
+        { label: 'Paste in Place', shortcut: 'Ctrl+Shift+V', action: () => { void pasteClipboard({ inPlace: true }); close(); } },
+        ...(clipboard && selection
+          ? [{ label: 'Paste Into Selection', action: () => { void pasteClipboard({ intoSelection: true }); close(); } }]
+          : []),
+        { label: 'Clear Selection Pixels', shortcut: 'Del', action: () => { void clearSelectionPixels().then((ok) => { if (ok && selection) setSelection(null); }); close(); } },
         { label: 'Free Transform Layer', shortcut: 'Ctrl+T', dividerBefore: true, checked: freeTransformActive, action: () => { setFreeTransformActive(!freeTransformActive); close(); } },
-        { label: 'Copy Selection to Layer', shortcut: 'Ctrl+J', action: () => { copySelectionToLayer(); close(); } },
-        { label: 'Cut Selection to Layer', action: () => { cutSelectionToLayer(); close(); } },
+        { label: 'Layer via Copy', shortcut: 'Ctrl+J', action: () => { void copySelectionToLayer(); close(); } },
+        { label: 'Layer via Cut', shortcut: 'Ctrl+Shift+J', action: () => { void cutSelectionToLayer(); close(); } },
+        { label: 'Fill with Foreground', shortcut: 'Alt+Bksp', dividerBefore: true, action: () => { void fillSelectionArea(brushColor); close(); } },
+        { label: 'Fill with Background', shortcut: 'Ctrl+Bksp', action: () => { void fillSelectionArea(backgroundColor); close(); } },
+        { label: 'Stroke Selection', action: () => { void strokeSelectionBorder(); close(); } },
         { label: 'Swap Foreground / Background', shortcut: 'X', dividerBefore: true, action: () => { swapFgBgColors(); close(); } },
         { label: 'Reset All Edits', action: () => { resetAllEdits(); close(); } },
         { label: 'Studio Settings & Theme...', dividerBefore: true, action: () => { setSettingsModalOpen(true); close(); } }
@@ -574,8 +722,8 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'View') {
       items.push(
-        { label: 'Zoom In', shortcut: 'Ctrl++', action: () => { setZoom(Math.min(4, zoom + 0.25)); close(); } },
-        { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => { setZoom(Math.max(0.25, zoom - 0.25)); close(); } },
+        { label: 'Zoom In', shortcut: 'Ctrl++', action: () => { setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2)))); close(); } },
+        { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => { setZoom(Math.max(0.15, Number((zoom / 1.25).toFixed(2)))); close(); } },
         { label: 'Fit / 100% Actual Pixels', shortcut: 'Ctrl+0', action: () => { setZoom(1); setPan({ x: 0, y: 0 }); close(); } },
         { label: 'Rulers & Guides', shortcut: 'Ctrl+R', dividerBefore: true, checked: showRulers, action: () => { setShowRulers(!showRulers); close(); } },
         { label: 'Pixel / Layout Grid', checked: showGrid, action: () => { setShowGrid(!showGrid); close(); } },
@@ -812,11 +960,21 @@ export const DesktopWorkspace: React.FC = () => {
         </div>
       </nav>
 
-      {/* 2. PHOTOSHOP TOOL OPTIONS BAR */}
-      {screenMode !== 'fullscreen' && (
-        <div className="h-9 px-3 flex items-center justify-between gap-3 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#2a2a2e] shrink-0 overflow-x-auto select-none">
+      {/* 2. PHOTOSHOP TOOL OPTIONS BAR (UI2 Editor Mode) */}
+      {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
+        <div className="h-9 px-2.5 flex items-center justify-between gap-3 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#2a2a2e] shrink-0 overflow-x-auto select-none">
           {/* Context-Sensitive Tool Options */}
-          <div className="flex items-center gap-2.5 text-xs min-w-0">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowHomeScreen(true)}
+              title="Home Screen"
+              aria-label="Home Screen"
+              className="p-1 rounded-xs text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#38383d] shrink-0"
+            >
+              <Home className="w-3.5 h-3.5" />
+            </button>
+            <div className="h-4 w-px bg-zinc-300 dark:bg-[#3e3e44]" />
             <span className="px-2 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3c3c42] font-semibold text-sky-600 dark:text-sky-400 text-[11px] capitalize whitespace-nowrap">
               {freeTransformActive ? 'Free Transform' : activeTool.replace('-', ' ')}
             </span>
@@ -848,15 +1006,24 @@ export const DesktopWorkspace: React.FC = () => {
 
             {(activeTool === 'brush' ||
               activeTool === 'pencil' ||
+              activeTool === 'color-replacement' ||
+              activeTool === 'mixer-brush' ||
               activeTool === 'eraser' ||
+              activeTool === 'background-eraser' ||
               activeTool === 'healing' ||
+              activeTool === 'healing-brush' ||
+              activeTool === 'red-eye' ||
               activeTool === 'retouch' ||
               activeTool === 'sharpen' ||
               activeTool === 'smudge' ||
               activeTool === 'dodge-burn' ||
               activeTool === 'clone-stamp' ||
+              activeTool === 'pattern-stamp' ||
+              activeTool === 'history-brush' ||
+              activeTool === 'art-history-brush' ||
               activeTool === 'gradient' ||
-              activeTool === 'pen') && (
+              activeTool === 'pen' ||
+              activeTool === 'freeform-pen') && (
               <div className="flex items-center gap-2.5">
                 {activeTool !== 'gradient' && (
                   <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -884,7 +1051,11 @@ export const DesktopWorkspace: React.FC = () => {
                   />
                   <span className="font-mono-nums w-7">{brushOpacity}%</span>
                 </label>
-                {(activeTool === 'brush' || activeTool === 'eraser') && (
+                {(activeTool === 'brush' ||
+                  activeTool === 'eraser' ||
+                  activeTool === 'background-eraser' ||
+                  activeTool === 'color-replacement' ||
+                  activeTool === 'mixer-brush') && (
                   <>
                     <label className="flex items-center gap-1 text-[11px] text-zinc-500 hidden xl:flex">
                       Hard
@@ -912,31 +1083,71 @@ export const DesktopWorkspace: React.FC = () => {
                     </label>
                   </>
                 )}
-                {activeTool !== 'gradient' && activeTool !== 'pen' && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const hasRect = rect.width > 0 || rect.height > 0;
-                      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-                      setDynamicsAnchor({
-                        left: hasRect ? Math.max(8, Math.min(rect.left, vw - 250)) : 220,
-                        top: hasRect ? rect.bottom + 4 : 68,
-                      });
-                      setBrushDynamicsOpen((v) => !v);
-                    }}
-                    title="Brush Hardness, Flow, Spacing & Smoothing Dynamics"
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap ${
-                      brushDynamicsOpen
-                        ? 'bg-sky-500 text-white'
-                        : 'bg-zinc-200/80 dark:bg-[#323237] hover:bg-zinc-300 dark:hover:bg-[#3d3d44] text-zinc-700 dark:text-zinc-200'
-                    }`}
+                {(activeTool === 'brush' ||
+                  activeTool === 'pencil' ||
+                  activeTool === 'color-replacement' ||
+                  activeTool === 'mixer-brush' ||
+                  activeTool === 'pattern-stamp') && (
+                  <select
+                    aria-label="Brush Blend Mode"
+                    value={brushBlendMode}
+                    onChange={(e) => setBrushBlendMode(e.target.value as BlendMode)}
+                    title="Stroke Blend Mode"
+                    className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
                   >
-                    <SlidersHorizontal className="w-3 h-3" /> Dynamics
-                  </button>
+                    <option value="source-over">Normal</option>
+                    <option value="multiply">Multiply</option>
+                    <option value="screen">Screen</option>
+                    <option value="overlay">Overlay</option>
+                    <option value="darken">Darken</option>
+                    <option value="lighten">Lighten</option>
+                    <option value="color-dodge">Color Dodge</option>
+                    <option value="color-burn">Color Burn</option>
+                    <option value="hard-light">Hard Light</option>
+                    <option value="soft-light">Soft Light</option>
+                  </select>
                 )}
-                {activeTool === 'pen' && (
+                {activeTool !== 'gradient' &&
+                  activeTool !== 'pen' &&
+                  activeTool !== 'freeform-pen' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const hasRect = rect.width > 0 || rect.height > 0;
+                        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+                        setDynamicsAnchor({
+                          left: hasRect ? Math.max(8, Math.min(rect.left, vw - 250)) : 220,
+                          top: hasRect ? rect.bottom + 4 : 68,
+                        });
+                        setBrushDynamicsOpen((v) => !v);
+                      }}
+                      title="Brush Hardness, Flow, Spacing & Smoothing Dynamics"
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap ${
+                        brushDynamicsOpen
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-zinc-200/80 dark:bg-[#323237] hover:bg-zinc-300 dark:hover:bg-[#3d3d44] text-zinc-700 dark:text-zinc-200'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" /> Dynamics
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPressureSensitivity(!pressureSensitivity)}
+                      title="Modulate stroke size and opacity with stylus/pen pressure"
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
+                        pressureSensitivity
+                          ? 'bg-amber-500 text-zinc-950 font-semibold'
+                          : 'bg-zinc-200/80 dark:bg-[#323237] text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      Pressure
+                    </button>
+                  </>
+                )}
+                {(activeTool === 'pen' || activeTool === 'freeform-pen') && (
                   <div className="flex items-center gap-1">
                     {(['path', 'shape'] as const).map((m) => (
                       <button
@@ -952,13 +1163,25 @@ export const DesktopWorkspace: React.FC = () => {
                         {m}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-commit-pen'))}
-                      className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500 hover:text-white text-sky-600 dark:text-sky-400 text-[11px] font-medium whitespace-nowrap"
-                    >
-                      Commit Path
-                    </button>
+                    {activeTool === 'pen' && (
+                      <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('photomaster-commit-pen'))}
+                        className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500 hover:text-white text-sky-600 dark:text-sky-400 text-[11px] font-medium whitespace-nowrap"
+                      >
+                        {editingPathId ? 'Save Node Edits' : 'Commit Path'}
+                      </button>
+                    )}
+                    {editingPathId && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPathId(null)}
+                        title="Exit saved path node editing"
+                        className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[11px] font-medium whitespace-nowrap"
+                      >
+                        Editing Nodes ×
+                      </button>
+                    )}
                   </div>
                 )}
                 {activeTool === 'dodge-burn' && (
@@ -979,13 +1202,14 @@ export const DesktopWorkspace: React.FC = () => {
                     ))}
                   </div>
                 )}
-                {activeTool !== 'eraser' &&
-                  activeTool !== 'clone-stamp' &&
-                  activeTool !== 'healing' &&
-                  activeTool !== 'retouch' &&
-                  activeTool !== 'sharpen' &&
-                  activeTool !== 'smudge' &&
-                  activeTool !== 'dodge-burn' && (
+                {(activeTool === 'brush' ||
+                  activeTool === 'pencil' ||
+                  activeTool === 'color-replacement' ||
+                  activeTool === 'mixer-brush' ||
+                  activeTool === 'pattern-stamp' ||
+                  activeTool === 'gradient' ||
+                  activeTool === 'pen' ||
+                  activeTool === 'freeform-pen') && (
                     <input
                       type="color"
                       value={brushColor}
@@ -995,24 +1219,48 @@ export const DesktopWorkspace: React.FC = () => {
                     />
                   )}
                 {activeTool === 'gradient' && (
-                  <div className="flex items-center gap-1">
-                    {(['linear', 'radial'] as const).map((gKind) => (
-                      <button
-                        key={gKind}
-                        type="button"
-                        onClick={() => setGradientType(gKind)}
-                        className={`px-2 py-0.5 rounded text-[11px] capitalize ${
-                          gradientType === gKind
-                            ? 'bg-amber-500 text-zinc-950 font-semibold'
-                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
-                        }`}
-                      >
-                        {gKind}
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded">
+                      {(['linear', 'radial', 'angle', 'reflected', 'diamond'] as GradientType[]).map((gKind) => (
+                        <button
+                          key={gKind}
+                          type="button"
+                          onClick={() => setGradientType(gKind)}
+                          className={`px-1.5 py-0.5 rounded text-[11px] capitalize ${
+                            gradientType === gKind
+                              ? 'bg-amber-500 text-zinc-950 font-semibold'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                          }`}
+                        >
+                          {gKind}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded">
+                      {([
+                        ['fg-transparent', 'FG→Trans'],
+                        ['fg-bg', 'FG→BG'],
+                        ['bw', 'B&W'],
+                      ] as Array<[GradientColorMode, string]>).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setGradientColorMode(mode)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                            gradientColorMode === mode
+                              ? 'bg-sky-500 text-white font-semibold'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
-                {(activeTool === 'clone-stamp' || activeTool === 'healing') && (
+                {(activeTool === 'clone-stamp' ||
+                  activeTool === 'healing' ||
+                  activeTool === 'healing-brush') && (
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -1053,8 +1301,12 @@ export const DesktopWorkspace: React.FC = () => {
 
             {(activeTool === 'marquee' ||
               activeTool === 'elliptical-marquee' ||
+              activeTool === 'single-row-marquee' ||
+              activeTool === 'single-column-marquee' ||
               activeTool === 'lasso' ||
               activeTool === 'polygonal-lasso' ||
+              activeTool === 'magnetic-lasso' ||
+              activeTool === 'quick-selection' ||
               activeTool === 'magic-wand') && (
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-0.5 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded">
@@ -1155,7 +1407,12 @@ export const DesktopWorkspace: React.FC = () => {
               </div>
             )}
 
-            {(activeTool === 'magic-wand' || activeTool === 'paint-bucket') && (
+            {(activeTool === 'magic-wand' ||
+              activeTool === 'quick-selection' ||
+              activeTool === 'paint-bucket' ||
+              activeTool === 'pattern-drop' ||
+              activeTool === 'magic-eraser' ||
+              activeTool === 'background-eraser') && (
               <div className="flex items-center gap-2">
                 <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
                   Tolerance
@@ -1169,57 +1426,98 @@ export const DesktopWorkspace: React.FC = () => {
                   />
                   <span className="font-mono-nums w-6">{toolTolerance}</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setWandContiguous(!wandContiguous)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
-                    wandContiguous
-                      ? 'bg-amber-500 text-zinc-950 font-semibold'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
-                  }`}
-                >
-                  {wandContiguous ? 'Contiguous' : 'All Color'}
-                </button>
-                {activeTool === 'paint-bucket' && (
-                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-                    Fill
-                    <input
-                      type="color"
-                      value={brushColor}
-                      onChange={(e) => setBrushColor(e.target.value)}
-                      title="Fill Color"
-                      className="w-5 h-5 rounded cursor-pointer bg-transparent"
-                    />
-                  </label>
+                {activeTool !== 'background-eraser' && (
+                  <button
+                    type="button"
+                    onClick={() => setWandContiguous(!wandContiguous)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
+                      wandContiguous
+                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {wandContiguous ? 'Contiguous' : 'All Color'}
+                  </button>
+                )}
+                {(activeTool === 'paint-bucket' || activeTool === 'pattern-drop') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBucketSampleAllLayers(!bucketSampleAllLayers)}
+                      title="Sample composite of all layers vs current layer only"
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
+                        bucketSampleAllLayers
+                          ? 'bg-sky-500 text-white font-semibold'
+                          : 'bg-zinc-200/80 dark:bg-[#323237] text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      Sample: {bucketSampleAllLayers ? 'All Layers' : 'Current'}
+                    </button>
+                    <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                      Fill
+                      <input
+                        type="color"
+                        value={brushColor}
+                        onChange={(e) => setBrushColor(e.target.value)}
+                        title="Fill Color"
+                        className="w-5 h-5 rounded cursor-pointer bg-transparent"
+                      />
+                    </label>
+                  </>
                 )}
               </div>
             )}
 
             {(activeTool === 'crop' || activeTool === 'perspective-crop') && (
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-zinc-500 whitespace-nowrap">Ratio</span>
-                {(['free', '1:1', '4:5', '16:9', '3:4'] as const).map((ratio) => (
-                  <button
-                    key={ratio}
-                    onClick={() => setCropAspectRatio(ratio)}
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono-nums transition-colors ${
-                      cropAspectRatio === ratio
-                        ? 'bg-amber-500 text-zinc-950 font-semibold'
-                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    {ratio === 'free' ? 'Free' : ratio}
-                  </button>
-                ))}
-                <button
-                  onClick={() => runAutoCropAnalysis()}
-                  disabled={isAnalyzingCrop || !activeDoc}
-                  title="Analyze composition and suggest optimal aspect ratios"
-                  className="ml-1 px-2 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
-                >
-                  <Sparkles className="w-3 h-3" />
-                  {isAnalyzingCrop ? 'Analyzing...' : 'Auto-Crop'}
-                </button>
+                {activeTool === 'crop' && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap">Ratio</span>
+                    {(['free', '1:1', '4:5', '16:9', '3:4'] as const).map((ratio) => (
+                      <button
+                        key={ratio}
+                        onClick={() => setCropAspectRatio(ratio)}
+                        className={`px-1.5 py-0.5 rounded text-[11px] font-mono-nums transition-colors ${
+                          cropAspectRatio === ratio
+                            ? 'bg-amber-500 text-zinc-950 font-semibold'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {ratio === 'free' ? 'Free' : ratio}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => runAutoCropAnalysis()}
+                      disabled={isAnalyzingCrop || !activeDoc}
+                      title="Analyze composition and suggest optimal aspect ratios"
+                      className="ml-1 px-2 py-0.5 rounded text-[11px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      {isAnalyzingCrop ? 'Analyzing...' : 'Auto-Crop'}
+                    </button>
+                  </>
+                )}
+                {activeTool === 'perspective-crop' && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 hidden xl:inline whitespace-nowrap">
+                      Drag 4 corner pins to rectify
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-apply-perspective'))}
+                      className="px-2.5 py-0.5 rounded bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      Apply Perspective
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-reset-perspective'))}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-zinc-300 dark:hover:bg-[#3d3d44] text-[11px] whitespace-nowrap"
+                    >
+                      Reset Pins
+                    </button>
+                  </>
+                )}
                 {activeDoc?.crop && (
                   <button
                     onClick={() => {
@@ -1228,7 +1526,7 @@ export const DesktopWorkspace: React.FC = () => {
                     }}
                     className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-rose-500"
                   >
-                    Reset
+                    Reset Crop
                   </button>
                 )}
               </div>
@@ -1236,7 +1534,7 @@ export const DesktopWorkspace: React.FC = () => {
 
             {activeTool === 'shape' && (
               <div className="flex items-center gap-1.5">
-                {(['rounded', 'rectangle', 'circle', 'badge', 'line'] as const).map((kind) => (
+                {(['rounded', 'rectangle', 'circle', 'polygon', 'badge', 'line'] as const).map((kind) => (
                   <button
                     key={kind}
                     onClick={() => setShapeKindChoice(kind)}
@@ -1246,7 +1544,7 @@ export const DesktopWorkspace: React.FC = () => {
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
-                    {kind}
+                    {kind === 'badge' ? 'custom' : kind}
                   </button>
                 ))}
                 <input
@@ -1259,7 +1557,10 @@ export const DesktopWorkspace: React.FC = () => {
               </div>
             )}
 
-            {activeTool === 'text' && (
+            {(activeTool === 'text' ||
+              activeTool === 'vertical-text' ||
+              activeTool === 'text-mask' ||
+              activeTool === 'vertical-text-mask') && (
               <div className="flex items-center gap-1.5">
                 {selectedLayer?.type === 'text' ? (
                   <>
@@ -1416,7 +1717,7 @@ export const DesktopWorkspace: React.FC = () => {
             {(activeTool === 'zoom' || activeTool === 'hand') && (
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => setZoom(Math.max(0.25, Number((zoom - 0.25).toFixed(2))))}
+                  onClick={() => setZoom(Math.max(0.15, Number((zoom / 1.25).toFixed(2))))}
                   className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] font-mono-nums hover:bg-zinc-200 dark:hover:bg-zinc-700"
                 >
                   -
@@ -1431,7 +1732,7 @@ export const DesktopWorkspace: React.FC = () => {
                   100%
                 </button>
                 <button
-                  onClick={() => setZoom(Math.min(4, Number((zoom + 0.25).toFixed(2))))}
+                  onClick={() => setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2))))}
                   className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] font-mono-nums hover:bg-zinc-200 dark:hover:bg-zinc-700"
                 >
                   +
@@ -1527,6 +1828,40 @@ export const DesktopWorkspace: React.FC = () => {
                         </>
                       )}
                     </div>
+                    {(freeTransformActive ||
+                      Math.abs(selectedLayer.skewX ?? 0) > 0.1 ||
+                      Math.abs(selectedLayer.skewY ?? 0) > 0.1) && (
+                      <div className="flex items-center gap-1 pl-1 border-l border-zinc-300 dark:border-[#3e3e44] text-[10px] font-mono-nums text-zinc-500">
+                        <span>Skew</span>
+                        <input
+                          type="number"
+                          min={-45}
+                          max={45}
+                          aria-label="Layer Skew X Degrees"
+                          value={Math.round(selectedLayer.skewX ?? 0)}
+                          onChange={(e) => updateLayerProps(selectedLayer.id, { skewX: Number(e.target.value) || 0 }, false)}
+                          className="w-10 px-1 py-0.5 rounded bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-100"
+                        />
+                        <input
+                          type="number"
+                          min={-45}
+                          max={45}
+                          aria-label="Layer Skew Y Degrees"
+                          value={Math.round(selectedLayer.skewY ?? 0)}
+                          onChange={(e) => updateLayerProps(selectedLayer.id, { skewY: Number(e.target.value) || 0 }, false)}
+                          className="w-10 px-1 py-0.5 rounded bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-800 dark:text-zinc-100"
+                        />
+                        {(Math.abs(selectedLayer.skewX ?? 0) > 0.1 || Math.abs(selectedLayer.skewY ?? 0) > 0.1) && (
+                          <button
+                            type="button"
+                            onClick={() => updateLayerProps(selectedLayer.id, { skewX: 0, skewY: 0 }, true)}
+                            className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:text-rose-500"
+                          >
+                            0°
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => duplicateLayer(selectedLayer.id)}
@@ -1539,7 +1874,7 @@ export const DesktopWorkspace: React.FC = () => {
               </div>
             )}
 
-            {activeTool === 'eyedropper' && (
+            {(activeTool === 'eyedropper' || activeTool === 'color-sampler') && (
               <div className="flex items-center gap-1.5">
                 <span
                   className="w-4 h-4 rounded-xs border border-zinc-400 shrink-0"
@@ -1566,20 +1901,32 @@ export const DesktopWorkspace: React.FC = () => {
                     </button>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setBrushColor(sampledColor || brushColor)}
-                  className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-sky-500 hover:text-white text-[11px] whitespace-nowrap"
-                >
-                  Set FG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBackgroundColor(sampledColor || brushColor)}
-                  className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-sky-500 hover:text-white text-[11px] whitespace-nowrap"
-                >
-                  Set BG
-                </button>
+                {activeTool === 'eyedropper' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setBrushColor(sampledColor || brushColor)}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-sky-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Set FG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBackgroundColor(sampledColor || brushColor)}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-sky-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Set BG
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-samplers'))}
+                    className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
+                  >
+                    Clear Samplers
+                  </button>
+                )}
               </div>
             )}
 
@@ -1602,6 +1949,109 @@ export const DesktopWorkspace: React.FC = () => {
                 >
                   Clear Ruler
                 </button>
+              </div>
+            )}
+
+            {(activeTool === 'note' ||
+              activeTool === 'count' ||
+              activeTool === 'slice' ||
+              activeTool === 'slice-select' ||
+              activeTool === 'rotate-view' ||
+              activeTool === 'patch' ||
+              activeTool === 'content-aware-move' ||
+              activeTool === 'path-select' ||
+              activeTool === 'direct-select' ||
+              activeTool === 'add-anchor' ||
+              activeTool === 'delete-anchor' ||
+              activeTool === 'convert-point') && (
+              <div className="flex items-center gap-1.5">
+                {activeTool === 'note' && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap">Click canvas to drop sticky note</span>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-notes'))}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Clear Notes
+                    </button>
+                  </>
+                )}
+                {activeTool === 'count' && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap">Click canvas to drop numbered markers</span>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-counts'))}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Clear Counts
+                    </button>
+                  </>
+                )}
+                {(activeTool === 'slice' || activeTool === 'slice-select') && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap">
+                      {activeTool === 'slice' ? 'Drag to create web/export slice regions' : 'Click a slice to select · Backspace or Clear'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-slices'))}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Clear Slices
+                    </button>
+                  </>
+                )}
+                {activeTool === 'rotate-view' && (
+                  <>
+                    <span className="text-[11px] font-mono-nums text-zinc-500 whitespace-nowrap">
+                      Angle: {(activeDoc?.transform?.straighten ?? 0).toFixed(1)}°
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateTransform({ straighten: 0 }, 'Reset View Angle')}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-sky-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Reset View
+                    </button>
+                  </>
+                )}
+                {(activeTool === 'patch' || activeTool === 'content-aware-move') && (
+                  <span className="text-[11px] text-zinc-500 whitespace-nowrap">
+                    {activeTool === 'patch'
+                      ? 'Drag around blemish or unwanted object to patch seamlessly'
+                      : 'Drag selection area to shift content and heal the source gap'}
+                  </span>
+                )}
+                {(activeTool === 'path-select' ||
+                  activeTool === 'direct-select' ||
+                  activeTool === 'add-anchor' ||
+                  activeTool === 'delete-anchor' ||
+                  activeTool === 'convert-point') && (
+                  <>
+                    <span className="text-[11px] text-zinc-500 whitespace-nowrap">
+                      {activeTool === 'path-select'
+                        ? 'Drag any saved Bezier path to reposition'
+                        : activeTool === 'direct-select'
+                          ? 'Drag individual Bezier nodes or tangent handles'
+                          : activeTool === 'add-anchor'
+                            ? 'Click along path segment to insert anchor node'
+                            : activeTool === 'delete-anchor'
+                              ? 'Click any anchor node to remove it'
+                              : 'Click anchor node to toggle sharp corner vs smooth curve'}
+                    </span>
+                    {!editingPathId && (activeDoc?.savedPaths?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPathId(activeDoc!.savedPaths![0].id)}
+                        className="px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500 hover:text-white text-sky-600 dark:text-sky-400 text-[11px] whitespace-nowrap"
+                      >
+                        Load Saved Path
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
@@ -1704,11 +2154,35 @@ export const DesktopWorkspace: React.FC = () => {
                   className="w-full studio-slider"
                 />
               </label>
+              <label className="flex items-center justify-between text-[11px] text-zinc-500 pt-1 border-t border-zinc-200 dark:border-zinc-700">
+                <span>Pressure Sensitivity</span>
+                <input
+                  type="checkbox"
+                  checked={pressureSensitivity}
+                  onChange={(e) => setPressureSensitivity(e.target.checked)}
+                  className="accent-amber-500"
+                />
+              </label>
             </div>
           )}
 
-        {/* Comparison, Undo/Redo, Import, Save & Export */}
+        {/* Rulers Toggle, Comparison, Undo/Redo, Import, Save & Export */}
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            aria-label="Toggle Rulers"
+            aria-pressed={showRulers}
+            onClick={() => setShowRulers(!showRulers)}
+            title="Toggle Canvas Rulers (Ctrl+R)"
+            className={`px-2 py-1 rounded-xs text-[11px] font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
+              showRulers
+                ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-400'
+                : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+            }`}
+          >
+            <Ruler className="w-3 h-3" />
+            <span>Rulers</span>
+          </button>
 
           <div className="flex items-center p-0.5 rounded-sm bg-zinc-200/80 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3c3c42] text-[11px]">
             {([
@@ -1774,7 +2248,10 @@ export const DesktopWorkspace: React.FC = () => {
       </div>
       )}
 
-      {/* 3. MAIN WORKSPACE AREA */}
+      {/* 3. MAIN WORKSPACE AREA: UI1 (No File Opened / Home) OR UI2 (Editor Workspace) */}
+      {!activeDoc || showHomeScreen ? (
+        <HomeScreen onOpenFileDialog={() => fileInputRef.current?.click()} />
+      ) : (
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {screenMode === 'fullscreen' && (
           <button
@@ -1786,16 +2263,17 @@ export const DesktopWorkspace: React.FC = () => {
           </button>
         )}
 
-        {/* LEFT PHOTOSHOP TOOLBAR (1-Column / 2-Column Toggleable + Flyouts + FG/BG + QM) */}
+        {/* LEFT DOCKED PHOTOSHOP TOOLBAR (1-Column / 2-Column Toggleable + Flyouts + FG/BG + QM) */}
         {showLeftToolbar && screenMode !== 'fullscreen' && (
           <aside
+            aria-label="Docked Tools Bar"
             onClick={(e) => e.stopPropagation()}
             className={`${
-              twoColumnToolbar ? 'w-[74px]' : 'w-11'
-            } border-r border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#26262a] pb-2 flex flex-col items-center shrink-0 relative z-30 select-none transition-[width] duration-150`}
+              twoColumnToolbar ? 'w-[70px]' : 'w-10'
+            } border-r border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#26262a] pb-1.5 flex flex-col items-center shrink-0 relative z-30 select-none transition-[width] duration-150`}
           >
             {/* Classic Photoshop Top >>/<< 1-col / 2-col Strip */}
-            <div className="w-full h-5 border-b border-zinc-200 dark:border-[#333338] flex items-center justify-end px-1 mb-1">
+            <div className="w-full h-5 border-b border-zinc-200 dark:border-[#333338] flex items-center justify-center px-1 mb-0.5">
               <button
                 type="button"
                 onClick={() => setTwoColumnToolbar((v) => !v)}
@@ -1809,31 +2287,43 @@ export const DesktopWorkspace: React.FC = () => {
             <div
               className={`flex-1 overflow-y-auto overflow-x-visible w-full px-1 ${
                 twoColumnToolbar
-                  ? 'grid grid-cols-2 auto-rows-min gap-0.5 place-items-center'
-                  : 'flex flex-col items-center gap-0.5'
+                  ? 'grid grid-cols-2 auto-rows-min gap-[2px] place-items-center'
+                  : 'flex flex-col items-center gap-[1px]'
               }`}
             >
               {TOOL_GROUPS.map((group) => {
-                const activeInGroup = group.items.find((t) => t.id === activeTool);
-                const preferredId = lastToolPerGroup[group.groupId];
+                const activeInGroup = group.items.find(
+                  (t) =>
+                    t.id === activeTool &&
+                    (!t.dodgeMode || t.dodgeMode === dodgeBurnMode) &&
+                    (!t.shapeKind || t.shapeKind === shapeKindChoice)
+                );
+                const preferredKey = lastToolPerGroup[group.groupId];
                 const displayItem =
                   activeInGroup ??
-                  group.items.find((t) => t.id === preferredId) ??
+                  group.items.find((t) => t.key === preferredKey) ??
                   group.items[0];
                 const isGroupActive = Boolean(activeInGroup);
                 const hasSubtools = group.items.length > 1;
                 const isFlyoutOpen = openFlyout?.groupId === group.groupId;
 
+                const activateSlotItem = (item: ToolSlotItem) => {
+                  setActiveTool(item.id);
+                  if (item.dodgeMode) setDodgeBurnMode(item.dodgeMode);
+                  if (item.shapeKind) setShapeKindChoice(item.shapeKind);
+                  setLastToolPerGroup((prev) => ({ ...prev, [group.groupId]: item.key }));
+                };
+
                 return (
-                  <div key={group.groupId} className="relative flex items-center justify-center w-full">
+                  <React.Fragment key={group.groupId}>
+                  <div className="relative flex items-center justify-center w-full">
                     <button
                       type="button"
                       onClick={(e) => {
                         if (isGroupActive && hasSubtools) {
                           openFlyoutForButton(group.groupId, e.currentTarget);
                         } else {
-                          setActiveTool(displayItem.id);
-                          setLastToolPerGroup((prev) => ({ ...prev, [group.groupId]: displayItem.id }));
+                          activateSlotItem(displayItem);
                           setOpenFlyout(null);
                         }
                       }}
@@ -1844,7 +2334,9 @@ export const DesktopWorkspace: React.FC = () => {
                         }
                       }}
                       title={`${displayItem.label} (${displayItem.shortcut})${hasSubtools ? ' · Click again or right-click for sub-tools' : ''}`}
-                      className={`relative w-8 h-7 rounded-xs flex items-center justify-center transition-colors shrink-0 border ${
+                      className={`relative ${
+                        twoColumnToolbar ? 'w-7 h-[22px]' : 'w-8 h-[22px]'
+                      } rounded-xs flex items-center justify-center transition-colors shrink-0 border ${
                         isGroupActive
                           ? 'bg-zinc-200 dark:bg-[#141416] border-sky-500 text-sky-600 dark:text-sky-400 shadow-inner'
                           : 'border-transparent text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a]'
@@ -1864,34 +2356,43 @@ export const DesktopWorkspace: React.FC = () => {
                       <div
                         style={{ top: `${openFlyout.top}px` }}
                         className={`fixed ${
-                          twoColumnToolbar ? 'left-[74px]' : 'left-11'
-                        } ml-1 w-52 rounded-sm bg-white dark:bg-[#232326] border border-zinc-200 dark:border-[#3d3d43] shadow-2xl py-1 z-50`}
+                          twoColumnToolbar ? 'left-[70px]' : 'left-10'
+                        } ml-1 w-56 rounded-sm bg-white dark:bg-[#232326] border border-zinc-200 dark:border-[#3d3d43] shadow-2xl py-1 z-50`}
                       >
-                        {group.items.map((sub) => (
-                          <button
-                            key={sub.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveTool(sub.id);
-                              setLastToolPerGroup((prev) => ({ ...prev, [group.groupId]: sub.id }));
-                              setOpenFlyout(null);
-                            }}
-                            className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
-                              activeTool === sub.id
-                                ? 'bg-sky-500 text-white font-semibold'
-                                : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#323238]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2">
-                              {sub.icon}
-                              <span>{sub.label}</span>
-                            </span>
-                            <span className="text-[10px] opacity-65 font-mono-nums">{sub.shortcut}</span>
-                          </button>
-                        ))}
+                        {group.items.map((sub) => {
+                          const isSubSelected =
+                            activeTool === sub.id &&
+                            (!sub.dodgeMode || sub.dodgeMode === dodgeBurnMode) &&
+                            (!sub.shapeKind || sub.shapeKind === shapeKindChoice);
+                          return (
+                            <button
+                              key={sub.key}
+                              type="button"
+                              onClick={() => {
+                                activateSlotItem(sub);
+                                setOpenFlyout(null);
+                              }}
+                              className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                                isSubSelected
+                                  ? 'bg-sky-500 text-white font-semibold'
+                                  : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#323238]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                {sub.icon}
+                                <span>{sub.label}</span>
+                              </span>
+                              <span className="text-[10px] opacity-65 font-mono-nums">{sub.shortcut}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
+                  {!twoColumnToolbar && group.dividerAfter && (
+                    <div className="w-6 my-0.5 border-t border-zinc-200 dark:border-[#36363c]" />
+                  )}
+                  </React.Fragment>
                 );
               })}
             </div>
@@ -2356,10 +2857,11 @@ export const DesktopWorkspace: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* 4. BOTTOM PRESET FILMSTRIP & PHOTOSHOP CANVAS STATUS BAR */}
       <footer className="border-t border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] shrink-0 select-none">
-        {showBottomFilmstrip && activeDoc && (
+        {showBottomFilmstrip && activeDoc && !showHomeScreen && (
           <div className="px-3 py-1.5 flex items-center gap-2 overflow-x-auto border-b border-zinc-200 dark:border-[#35353a]">
             <button
               onClick={() => applyPreset(null, 100)}
@@ -2399,25 +2901,30 @@ export const DesktopWorkspace: React.FC = () => {
 
         <div className="h-6 px-2.5 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
           <div className="flex items-center gap-2.5 min-w-0">
-            <select
-              aria-label="Canvas Zoom Percentage"
-              value={String(Math.round(zoom * 100))}
-              onChange={(e) => setZoom(Number(e.target.value) / 100)}
-              className="px-1.5 py-0.5 rounded-xs bg-white dark:bg-[#2a2a2e] border border-zinc-300 dark:border-[#3d3d43] font-mono-nums text-[10px] text-zinc-800 dark:text-zinc-200"
-            >
-              {[25, 50, 75, 100, 125, 150, 200, 300, 400].includes(Math.round(zoom * 100)) ? null : (
-                <option value={String(Math.round(zoom * 100))}>{Math.round(zoom * 100)}%</option>
-              )}
-              <option value="25">25%</option>
-              <option value="50">50%</option>
-              <option value="75">75%</option>
-              <option value="100">100%</option>
-              <option value="125">125%</option>
-              <option value="150">150%</option>
-              <option value="200">200%</option>
-              <option value="300">300%</option>
-              <option value="400">400%</option>
-            </select>
+            {activeDoc && !showHomeScreen && (
+              <select
+                aria-label="Canvas Zoom Percentage"
+                value={String(Math.round(zoom * 100))}
+                onChange={(e) => setZoom(Number(e.target.value) / 100)}
+                className="px-1.5 py-0.5 rounded-xs bg-white dark:bg-[#2a2a2e] border border-zinc-300 dark:border-[#3d3d43] font-mono-nums text-[10px] text-zinc-800 dark:text-zinc-200"
+              >
+                {[15, 25, 50, 75, 100, 125, 150, 200, 300, 400, 600, 800].includes(Math.round(zoom * 100)) ? null : (
+                  <option value={String(Math.round(zoom * 100))}>{Math.round(zoom * 100)}%</option>
+                )}
+                <option value="15">15%</option>
+                <option value="25">25%</option>
+                <option value="50">50%</option>
+                <option value="75">75%</option>
+                <option value="100">100%</option>
+                <option value="125">125%</option>
+                <option value="150">150%</option>
+                <option value="200">200%</option>
+                <option value="300">300%</option>
+                <option value="400">400%</option>
+                <option value="600">600%</option>
+                <option value="800">800%</option>
+              </select>
+            )}
             <span className="font-mono-nums whitespace-nowrap">
               {activeDoc ? `Doc: ${activeDoc.width} × ${activeDoc.height} px` : 'No Document'}
             </span>

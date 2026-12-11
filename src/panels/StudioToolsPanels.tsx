@@ -200,6 +200,8 @@ export const PathsPanel: React.FC = () => {
   const {
     activeDoc,
     setActiveTool,
+    editingPathId,
+    setEditingPathId,
     strokeSavedPath,
     fillSavedPath,
     selectionFromSavedPath,
@@ -221,7 +223,10 @@ export const PathsPanel: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={() => setActiveTool('pen')}
+          onClick={() => {
+            setEditingPathId(null);
+            setActiveTool('pen');
+          }}
           className="px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 font-semibold text-[11px] flex items-center gap-1"
         >
           <PenTool className="w-3 h-3" /> Pen Tool
@@ -237,52 +242,85 @@ export const PathsPanel: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {activeDoc.savedPaths.map((p) => (
-            <div
-              key={p.id}
-              className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <div className="font-medium flex items-center gap-1.5 truncate">
-                  <PenTool className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span className="truncate">{p.name}</span>
+          {activeDoc.savedPaths.map((p) => {
+            const isEditing = editingPathId === p.id;
+            return (
+              <div
+                key={p.id}
+                className={`p-2.5 rounded-lg border space-y-2 ${
+                  isEditing
+                    ? 'border-sky-500 bg-sky-500/10'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="font-medium flex items-center gap-1.5 truncate">
+                    <PenTool className={`w-3.5 h-3.5 shrink-0 ${isEditing ? 'text-sky-500' : 'text-amber-500'}`} />
+                    <span className="truncate">{p.name}</span>
+                    {isEditing && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500 text-white text-[9px] font-semibold">
+                        Editing
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-mono-nums text-zinc-500">
+                    {p.points.length} pts {p.closed ? '· Closed' : ''}
+                  </span>
                 </div>
-                <span className="text-[10px] font-mono-nums text-zinc-500">
-                  {p.points.length} pts {p.closed ? '· Closed' : ''}
-                </span>
+                <div className="grid grid-cols-5 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isEditing) {
+                        setEditingPathId(null);
+                      } else {
+                        setEditingPathId(p.id);
+                        setActiveTool('pen');
+                      }
+                    }}
+                    className={`py-1 px-1 rounded text-[10px] font-medium flex items-center justify-center gap-0.5 ${
+                      isEditing
+                        ? 'bg-sky-500 text-white'
+                        : 'bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white'
+                    }`}
+                  >
+                    <PenTool className="w-3 h-3" /> {isEditing ? 'Done' : 'Edit Nodes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => strokeSavedPath(p.id)}
+                    className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-0.5"
+                  >
+                    <Wand2 className="w-3 h-3" /> Stroke
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fillSavedPath(p.id)}
+                    className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-0.5"
+                  >
+                    <Square className="w-3 h-3" /> Fill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectionFromSavedPath(p.id)}
+                    className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-0.5"
+                  >
+                    <FolderOpen className="w-3 h-3" /> Select
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isEditing) setEditingPathId(null);
+                      deleteSavedPath(p.id);
+                    }}
+                    className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-rose-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-0.5"
+                  >
+                    <Trash2 className="w-3 h-3" /> Delete
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-1">
-                <button
-                  type="button"
-                  onClick={() => strokeSavedPath(p.id)}
-                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
-                >
-                  <Wand2 className="w-3 h-3" /> Stroke
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillSavedPath(p.id)}
-                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-1"
-                >
-                  <Square className="w-3 h-3" /> Fill
-                </button>
-                <button
-                  type="button"
-                  onClick={() => selectionFromSavedPath(p.id)}
-                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-1"
-                >
-                  <FolderOpen className="w-3 h-3" /> Select
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteSavedPath(p.id)}
-                  className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-rose-500 hover:text-white text-[10px] font-medium flex items-center justify-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" /> Delete
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

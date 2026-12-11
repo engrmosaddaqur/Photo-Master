@@ -31,6 +31,10 @@ export type ProofProfile = 'srgb' | 'display-p3' | 'cmyk-sim';
 
 export type EyedropperSampleSize = 'point' | '3x3' | '5x5';
 
+export type GradientType = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
+
+export type GradientColorMode = 'fg-transparent' | 'fg-bg' | 'bw';
+
 export type PenToolMode = 'path' | 'shape';
 
 export type AlignLayerMode =
@@ -47,29 +51,60 @@ export type ToolId =
   | 'move'
   | 'marquee'
   | 'elliptical-marquee'
+  | 'single-row-marquee'
+  | 'single-column-marquee'
   | 'lasso'
   | 'polygonal-lasso'
+  | 'magnetic-lasso'
+  | 'quick-selection'
   | 'magic-wand'
   | 'crop'
   | 'perspective-crop'
+  | 'slice'
+  | 'slice-select'
   | 'eyedropper'
+  | 'color-sampler'
+  | 'ruler'
+  | 'note'
+  | 'count'
+  | 'healing'
+  | 'healing-brush'
+  | 'patch'
+  | 'content-aware-move'
+  | 'red-eye'
   | 'brush'
   | 'pencil'
-  | 'eraser'
+  | 'color-replacement'
+  | 'mixer-brush'
   | 'clone-stamp'
-  | 'healing'
+  | 'pattern-stamp'
+  | 'history-brush'
+  | 'art-history-brush'
+  | 'eraser'
+  | 'background-eraser'
+  | 'magic-eraser'
+  | 'gradient'
+  | 'paint-bucket'
+  | 'pattern-drop'
+  | 'dodge-burn'
   | 'retouch'
   | 'sharpen'
   | 'smudge'
-  | 'dodge-burn'
-  | 'gradient'
-  | 'paint-bucket'
   | 'pen'
-  | 'shape'
+  | 'freeform-pen'
+  | 'add-anchor'
+  | 'delete-anchor'
+  | 'convert-point'
   | 'text'
+  | 'vertical-text'
+  | 'text-mask'
+  | 'vertical-text-mask'
+  | 'path-select'
+  | 'direct-select'
+  | 'shape'
   | 'hand'
-  | 'zoom'
-  | 'ruler';
+  | 'rotate-view'
+  | 'zoom';
 
 export type BlendMode =
   | 'source-over'
@@ -179,6 +214,13 @@ export interface Lut3dData {
   name?: string;
 }
 
+export interface PerspectiveQuad {
+  tl: { x: number; y: number };
+  tr: { x: number; y: number };
+  br: { x: number; y: number };
+  bl: { x: number; y: number };
+}
+
 export interface TransformParams {
   rotation90: 0 | 90 | 180 | 270;
   straighten: number; // -45 to 45 deg
@@ -186,6 +228,7 @@ export interface TransformParams {
   flipV: boolean;
   perspectiveV: number; // -30 to 30
   perspectiveH: number; // -30 to 30
+  perspectiveQuad?: PerspectiveQuad | null;
 }
 
 export interface PresetParameters {
@@ -270,6 +313,8 @@ export interface LayerItem {
   parentId?: string;
   clippingMask?: boolean;
   rotation?: number; // Free Transform degrees
+  skewX?: number; // Free Transform skew degrees X
+  skewY?: number; // Free Transform skew degrees Y
   hasMask?: boolean;
   maskEnabled?: boolean;
   maskDensity?: number; // 0 to 100
@@ -295,7 +340,7 @@ export interface LayerItem {
   width?: number;
   height?: number;
   // Shape properties
-  shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line';
+  shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line' | 'polygon';
   fillColor?: string;
   strokeColor?: string;
   strokeWidth?: number;
@@ -428,6 +473,16 @@ export interface PhotoDocument {
   guides?: CanvasGuide[];
   savedPaths?: VectorPathItem[];
   savedChannels?: SavedSelectionChannel[];
+}
+
+export interface CanvasClipboardData {
+  dataUrl: string;
+  x: number; // normalized [0..1] document X
+  y: number; // normalized [0..1] document Y
+  width: number; // normalized [0..1] document width
+  height: number; // normalized [0..1] document height
+  sourceLayerName: string;
+  fromSelection: boolean;
 }
 
 export interface PresetRecommendation {

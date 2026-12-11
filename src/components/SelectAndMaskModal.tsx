@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, RotateCcw, Sliders, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { computeSelectAndMaskBuffer } from '../services/pixelTools';
+import { computeSelectAndMaskAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
 import { renderDocumentToCanvas } from '../layers/compositor';
 
@@ -159,7 +160,7 @@ export const SelectAndMaskModal: React.FC = () => {
       const srcPixels = ctx.getImageData(0, 0, mw, mh).data;
 
       const activeSel = selection ?? { x: 0.12, y: 0.12, width: 0.76, height: 0.76, shape: 'ellipse' as const };
-      const { rgbaOverlay } = computeSelectAndMaskBuffer(srcPixels, mw, mh, activeSel, {
+      const { rgbaOverlay } = await computeSelectAndMaskAsync(srcPixels, mw, mh, activeSel, {
         edgeRadius,
         smooth,
         feather,

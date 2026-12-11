@@ -1,5 +1,14 @@
 import { loadImageElement } from './samplePhotos';
-import { CropRect, SelectionRect, TransformParams } from '../types/editor';
+import {
+  BezierAnchor,
+  CropRect,
+  GradientColorMode,
+  GradientType,
+  LayerItem,
+  PerspectiveQuad,
+  SelectionRect,
+  TransformParams,
+} from '../types/editor';
 
 /**
  * Edge-seeded foreground/background segmentation producing an alpha-cutout PNG data URL.
@@ -780,46 +789,60 @@ export function synthesizeSmudgeLayerBuffer(
   if (points.length === 0) return out;
 
   const radius = Math.max(4, brushSizePx * 0.55);
-  const strength = Math.max(0.18, Math.min(0.95, opacity / 100));
+  const strength = Math.max(0.22, Math.min(0.95, opacity / 100));
   const touched = new Uint8Array(width * height);
 
-  for (let k = 1; k < points.length; k++) {
-    const p0x = points[k - 1].x * width;
-    const p0y = points[k - 1].y * height;
-    const p1x = points[k].x * width;
-    const p1y = points[k].y * height;
-    const segDx = p1x - p0x;
-    const segDy = p1y - p0y;
-    const segLen = Math.hypot(segDx, segDy);
-    if (segLen < 0.5) continue;
+  const applySmudgeDab = (cx: number, cy: number, pullX: number, pullY: number) => {
+    const minX = Math.max(0, Math.floor(cx - radius));
+    const maxX = Math.min(width - 1, Math.ceil(cx + radius));
+    const minY = Math.max(0, Math.floor(cy - radius));
+    const maxY = Math.min(height - 1, Math.ceil(cy + radius));
 
-    const steps = Math.max(1, Math.ceil(segLen / Math.max(2, radius * 0.35)));
-    for (let s = 1; s <= steps; s++) {
-      const cx = p0x + (segDx * s) / steps;
-      const cy = p0y + (segDy * s) / steps;
-      const pullX = (segDx / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
-      const pullY = (segDy / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
-
-      const minX = Math.max(0, Math.floor(cx - radius));
-      const maxX = Math.min(width - 1, Math.ceil(cx + radius));
-      const minY = Math.max(0, Math.floor(cy - radius));
-      const maxY = Math.min(height - 1, Math.ceil(cy + radius));
-
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const dist = Math.hypot(x - cx, y - cy);
-          if (dist > radius) continue;
-          const falloff = Math.pow(1 - dist / radius, 1.15) * strength;
-          const sx = Math.max(0, Math.min(width - 1, Math.round(x - pullX)));
-          const sy = Math.max(0, Math.min(height - 1, Math.round(y - pullY)));
-          const sIdx = (sy * width + sx) * 4;
-          const dIdx = (y * width + x) * 4;
-          working[dIdx] = Math.round(working[dIdx] * (1 - falloff) + working[sIdx] * falloff);
-          working[dIdx + 1] = Math.round(working[dIdx + 1] * (1 - falloff) + working[sIdx + 1] * falloff);
-          working[dIdx + 2] = Math.round(working[dIdx + 2] * (1 - falloff) + working[sIdx + 2] * falloff);
-          touched[y * width + x] = Math.max(touched[y * width + x], Math.round(255 * Math.min(1, falloff * 1.35)));
-        }
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const dist = Math.hypot(x - cx, y - cy);
+        if (dist > radius) continue;
+        const falloff = Math.pow(1 - dist / radius, 1.15) * strength;
+        const sx = Math.max(0, Math.min(width - 1, Math.round(x - pullX)));
+        const sy = Math.max(0, Math.min(height - 1, Math.round(y - pullY)));
+        const sIdx = (sy * width + sx) * 4;
+        const dIdx = (y * width + x) * 4;
+        working[dIdx] = Math.round(working[dIdx] * (1 - falloff) + working[sIdx] * falloff);
+        working[dIdx + 1] = Math.round(working[dIdx + 1] * (1 - falloff) + working[sIdx + 1] * falloff);
+        working[dIdx + 2] = Math.round(working[dIdx + 2] * (1 - falloff) + working[sIdx + 2] * falloff);
+        touched[y * width + x] = Math.max(touched[y * width + x], Math.round(255 * Math.min(1, falloff * 1.45)));
       }
+    }
+  };
+
+  if (points.length === 1) {
+    applySmudgeDab(points[0].x * width, points[0].y * height, Math.max(2, radius * 0.28), 0);
+  } else {
+    let p0x = points[0].x * width;
+    let p0y = points[0].y * height;
+    let movedAny = false;
+    for (let k = 1; k < points.length; k++) {
+      const p1x = points[k].x * width;
+      const p1y = points[k].y * height;
+      const segDx = p1x - p0x;
+      const segDy = p1y - p0y;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen < 0.35) continue;
+      movedAny = true;
+
+      const steps = Math.max(1, Math.ceil(segLen / Math.max(2, radius * 0.32)));
+      for (let s = 1; s <= steps; s++) {
+        const cx = p0x + (segDx * s) / steps;
+        const cy = p0y + (segDy * s) / steps;
+        const pullX = (segDx / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
+        const pullY = (segDy / segLen) * Math.min(radius * 0.65, Math.max(2.5, segLen * 0.45));
+        applySmudgeDab(cx, cy, pullX, pullY);
+      }
+      p0x = p1x;
+      p0y = p1y;
+    }
+    if (!movedAny) {
+      applySmudgeDab(points[0].x * width, points[0].y * height, Math.max(2, radius * 0.28), 0);
     }
   }
 
@@ -1363,6 +1386,601 @@ export function computeWaveformAndParade(
 
   return { cols, rows, lumaBins, paradeR, paradeG, paradeB, maxLuma, maxParade };
 }
+
+/**
+ * Rasterizes a SelectionRect (rect, ellipse, lasso, or wand) into a feathered white-alpha HTMLCanvasElement mask
+ * suitable for universal `destination-in` clipping across paint, fill, healing, gradient, and copy/cut ops.
+ */
+export function buildSelectionMaskCanvas(
+  selection: SelectionRect | null,
+  width: number,
+  height: number,
+  featherPx = 0
+): HTMLCanvasElement | null {
+  if (!selection || width <= 0 || height <= 0) return null;
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = '#ffffff';
+
+  if (selection.shape === 'rect') {
+    ctx.fillRect(
+      selection.x * width,
+      selection.y * height,
+      selection.width * width,
+      selection.height * height
+    );
+  } else if (selection.shape === 'ellipse') {
+    const cx = (selection.x + selection.width * 0.5) * width;
+    const cy = (selection.y + selection.height * 0.5) * height;
+    const rx = Math.max(1, selection.width * 0.5 * width);
+    const ry = Math.max(1, selection.height * 0.5 * height);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (selection.shape === 'lasso' && selection.points && selection.points.length >= 3) {
+    ctx.beginPath();
+    ctx.moveTo(selection.points[0].x * width, selection.points[0].y * height);
+    for (let i = 1; i < selection.points.length; i++) {
+      ctx.lineTo(selection.points[i].x * width, selection.points[i].y * height);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (selection.shape === 'wand' && selection.wandMask) {
+    const mw = selection.wandMask.width;
+    const mh = selection.wandMask.height;
+    const tmp = document.createElement('canvas');
+    tmp.width = mw;
+    tmp.height = mh;
+    const tCtx = tmp.getContext('2d');
+    if (tCtx) {
+      const imgData = tCtx.createImageData(mw, mh);
+      const d = imgData.data;
+      const mask = selection.wandMask.mask;
+      for (let i = 0; i < mask.length; i++) {
+        if (mask[i]) {
+          const p = i * 4;
+          d[p] = 255;
+          d[p + 1] = 255;
+          d[p + 2] = 255;
+          d[p + 3] = 255;
+        }
+      }
+      tCtx.putImageData(imgData, 0, 0);
+      ctx.drawImage(tmp, 0, 0, width, height);
+    }
+  } else {
+    ctx.fillRect(
+      selection.x * width,
+      selection.y * height,
+      selection.width * width,
+      selection.height * height
+    );
+  }
+
+  const rad = Math.max(0, Math.min(48, featherPx));
+  if (rad > 0.25) {
+    const blurred = document.createElement('canvas');
+    blurred.width = width;
+    blurred.height = height;
+    const bCtx = blurred.getContext('2d');
+    if (bCtx) {
+      bCtx.filter = `blur(${rad.toFixed(1)}px)`;
+      bCtx.drawImage(c, 0, 0);
+      bCtx.filter = 'none';
+      return blurred;
+    }
+  }
+
+  return c;
+}
+
+/**
+ * Evaluates a cubic Bezier path at sample steps to build a binary Uint8Array mask cleanly
+ * (works in both browser Canvas2D and headless JS environments via polygonal subdivision fallback).
+ */
+export function rasterizeBezierSelectionMask(
+  points: BezierAnchor[],
+  closed: boolean,
+  width = 160,
+  height = 160
+): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  if (points.length < 3) return mask;
+
+  // Subdivide Bezier segments into a high-resolution polygon so rasterization is 100% deterministic everywhere
+  const poly: Array<{ x: number; y: number }> = [];
+  const steps = 16;
+  const len = points.length;
+  const segCount = closed ? len : len - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % len];
+    const hasCubic =
+      a.outX !== undefined || a.outY !== undefined || b.inX !== undefined || b.inY !== undefined;
+    if (!hasCubic) {
+      poly.push({ x: a.x, y: a.y });
+    } else {
+      const p0x = a.x;
+      const p0y = a.y;
+      const p1x = a.outX ?? a.x;
+      const p1y = a.outY ?? a.y;
+      const p2x = b.inX ?? b.x;
+      const p2y = b.inY ?? b.y;
+      const p3x = b.x;
+      const p3y = b.y;
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const u = 1 - t;
+        const x =
+          u * u * u * p0x + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * p3x;
+        const y =
+          u * u * u * p0y + 3 * u * u * t * p1y + 3 * u * t * t * p2y + t * t * t * p3y;
+        poly.push({ x, y });
+      }
+    }
+  }
+  if (!closed) {
+    poly.push({ x: points[len - 1].x, y: points[len - 1].y });
+  }
+
+  for (let y = 0; y < height; y++) {
+    const ny = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const nx = (x + 0.5) / width;
+      if (isPointInPolygon(nx, ny, poly)) {
+        mask[y * width + x] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+/**
+ * Paint Bucket flood fill with 1px soft anti-aliased boundary feathering and universal SelectionRect clipping.
+ */
+export function applyAntiAliasedFloodFillRgba(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  startX: number,
+  startY: number,
+  fillRgb: [number, number, number],
+  tolerance: number,
+  contiguous: boolean,
+  selection: SelectionRect | null = null,
+  fillAlpha = 255
+): { data: Uint8ClampedArray; filledCount: number } {
+  const { mask } = computeFloodFillRegion(pixels, width, height, startX, startY, tolerance, contiguous);
+  const out = new Uint8ClampedArray(width * height * 4);
+  let filledCount = 0;
+
+  // Apply selection gate first
+  if (selection) {
+    for (let y = 0; y < height; y++) {
+      const ny = (y + 0.5) / height;
+      for (let x = 0; x < width; x++) {
+        const p = y * width + x;
+        if (mask[p] && !isPointInSelection((x + 0.5) / width, ny, selection)) {
+          mask[p] = 0;
+        }
+      }
+    }
+  }
+
+  // Write filled interior + soft 1px anti-aliased boundary fringe
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = y * width + x;
+      if (mask[p]) {
+        let edgeCount = 0;
+        if (x > 0 && !mask[p - 1]) edgeCount++;
+        if (x < width - 1 && !mask[p + 1]) edgeCount++;
+        if (y > 0 && !mask[p - width]) edgeCount++;
+        if (y < height - 1 && !mask[p + width]) edgeCount++;
+        const cov = edgeCount > 0 ? Math.max(0.55, 1 - edgeCount * 0.11) : 1;
+        const i = p * 4;
+        out[i] = fillRgb[0];
+        out[i + 1] = fillRgb[1];
+        out[i + 2] = fillRgb[2];
+        out[i + 3] = Math.round(fillAlpha * cov);
+        filledCount++;
+      } else {
+        // 1px outer anti-aliasing fringe on direct neighbors
+        let adj = 0;
+        if (x > 0 && mask[p - 1]) adj++;
+        if (x < width - 1 && mask[p + 1]) adj++;
+        if (y > 0 && mask[p - width]) adj++;
+        if (y < height - 1 && mask[p + width]) adj++;
+        if (adj > 0 && (!selection || isPointInSelection((x + 0.5) / width, (y + 0.5) / height, selection))) {
+          const i = p * 4;
+          out[i] = fillRgb[0];
+          out[i + 1] = fillRgb[1];
+          out[i + 2] = fillRgb[2];
+          out[i + 3] = Math.round(fillAlpha * Math.min(0.45, adj * 0.14));
+        }
+      }
+    }
+  }
+
+  return { data: out, filledCount };
+}
+
+function parseHexRgba(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  return [
+    parseInt(full.slice(0, 2), 16) || 0,
+    parseInt(full.slice(2, 4), 16) || 0,
+    parseInt(full.slice(4, 6), 16) || 0,
+  ];
+}
+
+/**
+ * Renders all 5 Photoshop gradient types (Linear, Radial, Angle, Reflected, Diamond)
+ * and 3 color modes (FG->Transparent, FG->BG, Black->White) onto any Canvas2D context.
+ */
+export function renderGradientOnContext(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  p0: { x: number; y: number }, // normalized 0..1
+  p1: { x: number; y: number }, // normalized 0..1
+  gradientType: GradientType,
+  colorMode: GradientColorMode,
+  fgHex: string,
+  bgHex: string
+): void {
+  const x0 = p0.x * width;
+  const y0 = p0.y * height;
+  const x1 = p1.x * width;
+  const y1 = p1.y * height;
+
+  const startRgba: [number, number, number, number] =
+    colorMode === 'bw'
+      ? [0, 0, 0, 255]
+      : [...parseHexRgba(fgHex), 255];
+  const endRgba: [number, number, number, number] =
+    colorMode === 'bw'
+      ? [255, 255, 255, 255]
+      : colorMode === 'fg-bg'
+      ? [...parseHexRgba(bgHex), 255]
+      : [startRgba[0], startRgba[1], startRgba[2], 0];
+
+  const startCss = `rgba(${startRgba[0]},${startRgba[1]},${startRgba[2]},${startRgba[3] / 255})`;
+  const endCss = `rgba(${endRgba[0]},${endRgba[1]},${endRgba[2]},${endRgba[3] / 255})`;
+
+  if (gradientType === 'linear') {
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    grad.addColorStop(0, startCss);
+    grad.addColorStop(1, endCss);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+
+  if (gradientType === 'radial') {
+    const r = Math.max(12, Math.hypot(x1 - x0, y1 - y0));
+    const grad = ctx.createRadialGradient(x0, y0, 0, x0, y0, r);
+    grad.addColorStop(0, startCss);
+    grad.addColorStop(1, endCss);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+
+  if (gradientType === 'reflected') {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const grad = ctx.createLinearGradient(x0 - dx, y0 - dy, x0 + dx, y0 + dy);
+    grad.addColorStop(0, endCss);
+    grad.addColorStop(0.5, startCss);
+    grad.addColorStop(1, endCss);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+
+  // Angle (conic) or Diamond: deterministic pixel shader using getImageData/createImageData
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const span = Math.max(12, Math.hypot(dx, dy));
+  const baseAngle = Math.atan2(dy, dx);
+  const cosA = Math.cos(-baseAngle);
+  const sinA = Math.sin(-baseAngle);
+
+  const imgData = ctx.createImageData(width, height);
+  const d = imgData.data;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const vx = x - x0;
+      const vy = y - y0;
+      let t = 0;
+      if (gradientType === 'angle') {
+        let ang = Math.atan2(vy, vx) - baseAngle;
+        while (ang < 0) ang += Math.PI * 2;
+        while (ang >= Math.PI * 2) ang -= Math.PI * 2;
+        t = ang / (Math.PI * 2);
+      } else {
+        // Diamond (rotated L1 Manhattan distance along drag axis)
+        const rx = Math.abs(vx * cosA - vy * sinA);
+        const ry = Math.abs(vx * sinA + vy * cosA);
+        t = Math.max(0, Math.min(1, (rx + ry) / span));
+      }
+      const p = (y * width + x) * 4;
+      d[p] = Math.round(startRgba[0] + (endRgba[0] - startRgba[0]) * t);
+      d[p + 1] = Math.round(startRgba[1] + (endRgba[1] - startRgba[1]) * t);
+      d[p + 2] = Math.round(startRgba[2] + (endRgba[2] - startRgba[2]) * t);
+      d[p + 3] = Math.round(startRgba[3] + (endRgba[3] - startRgba[3]) * t);
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Solves an 8x8 linear system (Gaussian elimination with partial pivoting) for a 3x3 planar homography matrix
+ * mapping normalized destination points [(0,0), (1,0), (1,1), (0,1)] -> source quadrilateral corners (tl, tr, br, bl).
+ */
+export function solveHomographyMatrix(
+  dstPts: Array<{ x: number; y: number }>,
+  srcPts: Array<{ x: number; y: number }>
+): number[] {
+  const A: number[][] = [];
+  const b: number[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    const x = dstPts[i].x;
+    const y = dstPts[i].y;
+    const u = srcPts[i].x;
+    const v = srcPts[i].y;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+    b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+    b.push(v);
+  }
+
+  const n = 8;
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let maxVal = Math.abs(A[col][col]);
+    for (let row = col + 1; row < n; row++) {
+      const val = Math.abs(A[row][col]);
+      if (val > maxVal) {
+        maxVal = val;
+        pivotRow = row;
+      }
+    }
+    if (pivotRow !== col) {
+      [A[col], A[pivotRow]] = [A[pivotRow], A[col]];
+      [b[col], b[pivotRow]] = [b[pivotRow], b[col]];
+    }
+    const diag = Math.abs(A[col][col]) < 1e-12 ? 1e-12 : A[col][col];
+    for (let row = col + 1; row < n; row++) {
+      const factor = A[row][col] / diag;
+      for (let k = col; k < n; k++) {
+        A[row][k] -= factor * A[col][k];
+      }
+      b[row] -= factor * b[col];
+    }
+  }
+
+  const h = new Array<number>(9).fill(0);
+  h[8] = 1;
+  for (let row = n - 1; row >= 0; row--) {
+    let sum = b[row];
+    for (let k = row + 1; k < n; k++) {
+      sum -= A[row][k] * h[k];
+    }
+    h[row] = sum / (Math.abs(A[row][row]) < 1e-12 ? 1e-12 : A[row][row]);
+  }
+  return h;
+}
+
+/**
+ * Performs 4-corner bilinear homography perspective rectification on an RGBA pixel buffer.
+ * Maps the quad (tl, tr, br, bl) inside the source buffer to fill the full (width x height) output frame.
+ */
+export function warpPerspectiveBuffer(
+  srcPixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  quad: PerspectiveQuad
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  const dstQuad = [
+    { x: 0, y: 0 },
+    { x: width - 1, y: 0 },
+    { x: width - 1, y: height - 1 },
+    { x: 0, y: height - 1 },
+  ];
+  const srcQuad = [
+    { x: quad.tl.x * (width - 1), y: quad.tl.y * (height - 1) },
+    { x: quad.tr.x * (width - 1), y: quad.tr.y * (height - 1) },
+    { x: quad.br.x * (width - 1), y: quad.br.y * (height - 1) },
+    { x: quad.bl.x * (width - 1), y: quad.bl.y * (height - 1) },
+  ];
+  const H = solveHomographyMatrix(dstQuad, srcQuad);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const denom = H[6] * x + H[7] * y + H[8];
+      if (Math.abs(denom) < 1e-8) continue;
+      const sx = (H[0] * x + H[1] * y + H[2]) / denom;
+      const sy = (H[3] * x + H[4] * y + H[5]) / denom;
+
+      if (sx < 0 || sx > width - 1 || sy < 0 || sy > height - 1) continue;
+
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const x1 = Math.min(width - 1, x0 + 1);
+      const y1 = Math.min(height - 1, y0 + 1);
+      const tx = sx - x0;
+      const ty = sy - y0;
+
+      const i00 = (y0 * width + x0) * 4;
+      const i10 = (y0 * width + x1) * 4;
+      const i01 = (y1 * width + x0) * 4;
+      const i11 = (y1 * width + x1) * 4;
+      const oi = (y * width + x) * 4;
+
+      for (let c = 0; c < 4; c++) {
+        const v =
+          srcPixels[i00 + c] * (1 - tx) * (1 - ty) +
+          srcPixels[i10 + c] * tx * (1 - ty) +
+          srcPixels[i01 + c] * (1 - tx) * ty +
+          srcPixels[i11 + c] * tx * ty;
+        out[oi + c] = Math.max(0, Math.min(255, Math.round(v)));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Canvas wrapper for 4-corner planar homography perspective rectification.
+ */
+export function warpPerspectiveCanvas(
+  srcCanvas: HTMLCanvasElement,
+  quad: PerspectiveQuad
+): HTMLCanvasElement {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const sCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!sCtx || w < 2 || h < 2) return srcCanvas;
+  const srcData = sCtx.getImageData(0, 0, w, h).data;
+  const warped = warpPerspectiveBuffer(srcData, w, h, quad);
+
+  const dst = document.createElement('canvas');
+  dst.width = w;
+  dst.height = h;
+  const dCtx = dst.getContext('2d');
+  if (!dCtx) return srcCanvas;
+  dCtx.putImageData(new ImageData(new Uint8ClampedArray(warped), w, h), 0, 0);
+  return dst;
+}
+
+/**
+ * Pure RGBA buffer unsharp sharpening pass (shared between export pipeline and background worker).
+ */
+export function applyOutputSharpenBuffer(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  amount = 0.28
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  if (w < 3 || h < 3) return out;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const blur =
+          (src[((y - 1) * w + x) * 4 + c] +
+            src[((y + 1) * w + x) * 4 + c] +
+            src[(y * w + x - 1) * 4 + c] +
+            src[(y * w + x + 1) * 4 + c]) *
+          0.25;
+        const val = src[i + c] + (src[i + c] - blur) * amount;
+        out[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+      }
+    }
+  }
+  return out;
+}
+
+let measureCtxCache: CanvasRenderingContext2D | null | undefined;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (measureCtxCache !== undefined) return measureCtxCache;
+  if (typeof document === 'undefined') {
+    measureCtxCache = null;
+    return null;
+  }
+  try {
+    const c = document.createElement('canvas');
+    measureCtxCache = c.getContext('2d');
+  } catch {
+    measureCtxCache = null;
+  }
+  return measureCtxCache;
+}
+
+/**
+ * Accurately measures any layer's normalized bounding box (0..1) using real Canvas2D text metrics for text layers.
+ */
+export function measureLayerBoundingBox(
+  layer: LayerItem,
+  docWidth: number,
+  docHeight: number
+): { x: number; y: number; width: number; height: number } {
+  const safeW = Math.max(1, docWidth);
+  const safeH = Math.max(1, docHeight);
+
+  if (layer.type === 'text') {
+    const rawText = layer.textContent || 'TEXT';
+    const text = layer.textTransform === 'uppercase' ? rawText.toUpperCase() : rawText;
+    const lines = text.split('\n');
+    const fontPx = Math.max(10, layer.fontSize ?? 44);
+    const fontStyle = layer.fontStyle ?? 'normal';
+    const fontWeight = layer.fontWeight ?? 'bold';
+    const fontFamily = layer.fontFamily ?? 'Plus Jakarta Sans, sans-serif';
+    const lineHeight = fontPx * (layer.lineHeight ?? 1.15);
+    const letterSpacing = layer.letterSpacing ?? 0;
+
+    const ctx = getMeasureCtx();
+    let maxLinePx = 0;
+    for (const line of lines) {
+      let measured = 0;
+      if (ctx) {
+        ctx.font = `${fontStyle} ${fontWeight} ${fontPx}px ${fontFamily}`;
+        measured = ctx.measureText(line).width;
+      } else {
+        measured = line.length * fontPx * 0.62;
+      }
+      if (letterSpacing !== 0 && line.length > 1) {
+        measured += (line.length - 1) * letterSpacing;
+      }
+      if (measured > maxLinePx) maxLinePx = measured;
+    }
+
+    const wNorm = Math.max(0.06, Math.min(0.95, (maxLinePx + fontPx * 0.45) / safeW));
+    const hNorm = Math.max(0.04, Math.min(0.92, (lines.length * lineHeight + fontPx * 0.35) / safeH));
+    const align = layer.textAlign ?? 'center';
+    const anchorX = layer.x ?? 0.5;
+    const anchorY = layer.y ?? 0.5;
+    const leftX =
+      align === 'left'
+        ? anchorX
+        : align === 'right'
+        ? anchorX - wNorm
+        : anchorX - wNorm / 2;
+
+    return {
+      x: leftX,
+      y: anchorY - hNorm / 2,
+      width: wNorm,
+      height: hNorm,
+    };
+  }
+
+  return {
+    x: layer.x ?? 0,
+    y: layer.y ?? 0,
+    width: layer.width ?? 1,
+    height: layer.height ?? 1,
+  };
+}
+
 
 
 

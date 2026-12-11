@@ -12,11 +12,14 @@ import {
   AutoEnhanceMode,
   BezierAnchor,
   BlendMode,
+  CanvasClipboardData,
   CanvasGuide,
   ChannelVisibility,
   ComparisonMode,
   CropRect,
   EyedropperSampleSize,
+  GradientColorMode,
+  GradientType,
   HistoryEntry,
   LayerEffects,
   LayerItem,
@@ -54,8 +57,11 @@ import {
 import {
   applyBackgroundBackdrop,
   applyFeatherToCanvas,
+  buildSelectionMaskCanvas,
   createWandHighlightDataUrl,
   drawBezierPathOnContext,
+  measureLayerBoundingBox,
+  rasterizeBezierSelectionMask,
   removeBackgroundOffline,
   removeObjectInpaintOffline,
   replaceSkyOffline,
@@ -236,6 +242,10 @@ interface EditorContextValue {
   setBrushSpacing: (s: number) => void;
   brushSmoothing: number;
   setBrushSmoothing: (s: number) => void;
+  brushBlendMode: BlendMode;
+  setBrushBlendMode: (m: BlendMode) => void;
+  pressureSensitivity: boolean;
+  setPressureSensitivity: (v: boolean) => void;
   eyedropperSampleSize: EyedropperSampleSize;
   setEyedropperSampleSize: (s: EyedropperSampleSize) => void;
   cloneSampleAllLayers: boolean;
@@ -244,6 +254,8 @@ interface EditorContextValue {
   setCloneAligned: (v: boolean) => void;
   penToolMode: PenToolMode;
   setPenToolMode: (m: PenToolMode) => void;
+  editingPathId: string | null;
+  setEditingPathId: (id: string | null) => void;
   autoSelectLayer: boolean;
   setAutoSelectLayer: (v: boolean) => void;
   proofProfile: ProofProfile;
@@ -252,14 +264,18 @@ interface EditorContextValue {
   setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
   quickMaskMode: boolean;
   setQuickMaskMode: (v: boolean) => void;
-  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line';
-  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line') => void;
+  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon';
+  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon') => void;
   toolTolerance: number;
   setToolTolerance: (t: number) => void;
   wandContiguous: boolean;
   setWandContiguous: (c: boolean) => void;
-  gradientType: 'linear' | 'radial';
-  setGradientType: (g: 'linear' | 'radial') => void;
+  bucketSampleAllLayers: boolean;
+  setBucketSampleAllLayers: (v: boolean) => void;
+  gradientType: GradientType;
+  setGradientType: (g: GradientType) => void;
+  gradientColorMode: GradientColorMode;
+  setGradientColorMode: (m: GradientColorMode) => void;
   clonePickMode: boolean;
   setClonePickMode: (v: boolean) => void;
   selectionMode: SelectionCombineMode;
@@ -278,14 +294,20 @@ interface EditorContextValue {
   setSplitPosition: (p: number) => void;
   selection: SelectionRect | null;
   setSelection: (s: SelectionRect | null) => void;
+  clipboard: CanvasClipboardData | null;
   invertActiveSelection: () => void;
   modifyActiveSelection: (deltaPx: number) => void;
   saveActiveSelectionChannel: (name?: string) => void;
   loadSavedSelectionChannel: (channelId: string) => void;
   deleteSavedSelectionChannel: (channelId: string) => void;
+  copySelectionToClipboard: (merged?: boolean) => Promise<CanvasClipboardData | null>;
+  cutSelectionToClipboard: () => Promise<void>;
+  pasteClipboard: (options?: { inPlace?: boolean; intoSelection?: boolean }) => Promise<void>;
+  clearSelectionPixels: (historyLabel?: string) => Promise<boolean>;
   copySelectionToLayer: () => Promise<void>;
   cutSelectionToLayer: () => Promise<void>;
   fillSelectionArea: (fillColor?: string) => Promise<void>;
+  strokeSelectionBorder: (strokeColor?: string, strokeWidth?: number) => Promise<void>;
   applyCropRect: (crop: CropRect | null) => void;
   updateTransform: (patch: Partial<TransformParams>, historyLabel?: string) => void;
   freeTransformActive: boolean;
@@ -310,6 +332,7 @@ interface EditorContextValue {
   resizeActiveDocument: (width: number, height: number) => Promise<void>;
   resizeActiveCanvas: (width: number, height: number, anchor: CanvasAnchor9, fill: string | 'transparent') => Promise<void>;
   savePenPath: (points: BezierAnchor[], closed: boolean, name?: string) => void;
+  updateSavedPath: (pathId: string, points: BezierAnchor[], closed: boolean) => void;
   strokeSavedPath: (pathId: string) => Promise<void>;
   fillSavedPath: (pathId: string) => Promise<void>;
   selectionFromSavedPath: (pathId: string) => void;
@@ -368,6 +391,8 @@ interface EditorContextValue {
   setShowBottomFilmstrip: (v: boolean) => void;
   showLeftToolbar: boolean;
   setShowLeftToolbar: (v: boolean) => void;
+  showHomeScreen: boolean;
+  setShowHomeScreen: (v: boolean) => void;
   exportModalOpen: boolean;
   setExportModalOpen: (v: boolean) => void;
   batchModalOpen: boolean;
@@ -496,19 +521,24 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [brushFlow, setBrushFlow] = useState<number>(100);
   const [brushSpacing, setBrushSpacing] = useState<number>(15);
   const [brushSmoothing, setBrushSmoothing] = useState<number>(50);
+  const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>('source-over');
+  const [pressureSensitivity, setPressureSensitivity] = useState<boolean>(true);
   const [eyedropperSampleSize, setEyedropperSampleSize] = useState<EyedropperSampleSize>('point');
   const [cloneSampleAllLayers, setCloneSampleAllLayers] = useState<boolean>(true);
   const [cloneAligned, setCloneAligned] = useState<boolean>(true);
   const [penToolMode, setPenToolMode] = useState<PenToolMode>('path');
+  const [editingPathId, setEditingPathId] = useState<string | null>(null);
   const [autoSelectLayer, setAutoSelectLayer] = useState<boolean>(true);
   const [proofProfile, setProofProfile] = useState<ProofProfile>('srgb');
   const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
   const [dodgeBurnMode, setDodgeBurnMode] = useState<'dodge' | 'burn' | 'sponge'>('dodge');
   const [quickMaskMode, setQuickMaskMode] = useState<boolean>(false);
-  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'badge' | 'line'>('rounded');
+  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon'>('rounded');
   const [toolTolerance, setToolTolerance] = useState<number>(32);
   const [wandContiguous, setWandContiguous] = useState<boolean>(true);
-  const [gradientType, setGradientType] = useState<'linear' | 'radial'>('linear');
+  const [bucketSampleAllLayers, setBucketSampleAllLayers] = useState<boolean>(true);
+  const [gradientType, setGradientType] = useState<GradientType>('linear');
+  const [gradientColorMode, setGradientColorMode] = useState<GradientColorMode>('fg-transparent');
   const [clonePickMode, setClonePickMode] = useState<boolean>(false);
   const [selectionMode, setSelectionMode] = useState<SelectionCombineMode>('new');
   const [selectionFeather, setSelectionFeather] = useState<number>(0);
@@ -518,6 +548,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>('none');
   const [splitPosition, setSplitPosition] = useState<number>(50);
   const [selection, setSelection] = useState<SelectionRect | null>(null);
+  const [clipboard, setClipboard] = useState<CanvasClipboardData | null>(null);
   const [sampledColor, setSampledColor] = useState<string>('#f59e0b');
   const [isPreviewDragging, setIsPreviewDragging] = useState<boolean>(false);
   const [activeLocalMaskId, setActiveLocalMaskId] = useState<string | null>(null);
@@ -549,6 +580,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState<boolean>(false);
   const [showBottomFilmstrip, setShowBottomFilmstrip] = useState<boolean>(true);
   const [showLeftToolbar, setShowLeftToolbar] = useState<boolean>(true);
+  const [showHomeScreen, setShowHomeScreen] = useState<boolean>(false);
   const [savedWorkspacePreset, setSavedWorkspacePreset] = useState<string>('Preset Studio');
   const [savedLayouts, setSavedLayouts] = useState<
     Array<{ name: string; rightPanelTab: RightPanelTab; showBottomFilmstrip: boolean; showLeftToolbar: boolean }>
@@ -857,33 +889,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return viewportWidth < 860;
   }, [platformMode, viewportWidth]);
 
-  // Load initial sample photo + saved projects from IndexedDB
+  // Load saved projects from IndexedDB while launching cleanly into the Photoshop Home Screen (no file opened)
   useEffect(() => {
     let mounted = true;
     (async () => {
       const projects = await loadAllProjectsFromDb();
       if (!mounted) return;
       setSavedProjects(projects);
-
-      // Always open a crisp sample photo immediately so beginners can click presets right away
-      const defaultSample = SAMPLE_PHOTOS[1]; // Alpine Golden Lake
-      try {
-        const loaded = await urlToDataUrl(defaultSample.url, 1600);
-        if (!mounted) return;
-        const doc = createDocumentFromData(defaultSample.name, loaded.dataUrl, loaded.width, loaded.height);
-        if (defaultSample.exif) {
-          doc.exif = { ...defaultSample.exif };
-        }
-        documentsRef.current = [doc];
-        activeDocIdRef.current = doc.id;
-        setDocuments([doc]);
-        setActiveDocId(doc.id);
-        const initState = createInitialGlobalHistoryState(settingsRef.current, doc);
-        globalHistoryRef.current = initState;
-        setGlobalHistoryState(initState);
-      } catch {
-        // Fallback if sample fails
-      }
+      const initState = createInitialGlobalHistoryState(settingsRef.current, null);
+      globalHistoryRef.current = initState;
+      setGlobalHistoryState(initState);
     })();
     return () => {
       mounted = false;
@@ -1014,6 +1029,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeDocIdRef.current = doc.id;
     setDocuments(nextDocs);
     setActiveDocId(doc.id);
+    setShowHomeScreen(false);
     recordGlobalHistory({ label: `Open ${name}`, kind: 'image', doc });
     setRecommendations([]);
     setRecommendationSummary(null);
@@ -1038,6 +1054,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeDocIdRef.current = doc.id;
       setDocuments(nextDocs);
       setActiveDocId(doc.id);
+      setShowHomeScreen(false);
       recordGlobalHistory({ label: `Open ${name}`, kind: 'image', doc });
       setRecommendations([]);
       setRecommendationSummary(null);
@@ -1068,6 +1085,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeDocIdRef.current = restored.id;
         setDocuments(nextDocs);
         setActiveDocId(restored.id);
+        setShowHomeScreen(false);
         recordGlobalHistory({ label: `Open ${restored.name}`, kind: 'image', doc: restored });
         showToast(`Opened project ${restored.name}`);
         continue;
@@ -1082,6 +1100,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeDocIdRef.current = doc.id;
       setDocuments(nextDocs);
       setActiveDocId(doc.id);
+      setShowHomeScreen(false);
       recordGlobalHistory({ label: `Import ${loaded.name}`, kind: 'image', doc });
       setRecommendations([]);
       setRecommendationSummary(null);
@@ -1096,14 +1115,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [recordGlobalHistory, showToast]);
 
   const closeDocument = useCallback((id: string) => {
-    setDocuments((prev) => {
-      const next = prev.filter((d) => d.id !== id);
-      if (activeDocId === id) {
-        setActiveDocId(next[0]?.id ?? null);
-      }
-      return next;
-    });
-  }, [activeDocId]);
+    const next = documentsRef.current.filter((d) => d.id !== id);
+    documentsRef.current = next;
+    if (activeDocIdRef.current === id) {
+      const nextId = next[0]?.id ?? null;
+      activeDocIdRef.current = nextId;
+      setActiveDocId(nextId);
+    }
+    setDocuments(next);
+  }, []);
 
   const openProjectRecord = useCallback((project: PhotoDocument) => {
     setDocuments((prev) => {
@@ -1112,6 +1132,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return [...prev, project];
     });
     setActiveDocId(project.id);
+    setShowHomeScreen(false);
     showToast(`Restored ${project.name}`);
   }, [showToast]);
 
@@ -1165,6 +1186,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     setDocuments((prev) => [...prev, doc]);
     setActiveDocId(doc.id);
+    setShowHomeScreen(false);
     showToast(`Opened ${doc.name}`);
   }, [showToast]);
 
@@ -1602,19 +1624,43 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const targetIds = validIds.length > 0 ? validIds : [activeDoc.selectedLayerId];
       const boxes = activeDoc.layers
         .filter((l) => targetIds.includes(l.id) && l.type !== 'adjustment' && l.type !== 'group')
-        .map((l) => ({
-          id: l.id,
-          x: l.x ?? (l.type === 'text' ? 0.5 : 0),
-          y: l.y ?? (l.type === 'text' ? 0.5 : 0),
-          width: l.width ?? (l.type === 'text' ? 0 : 1),
-          height: l.height ?? (l.type === 'text' ? 0 : 1),
-        }));
+        .map((l) => {
+          const measured = measureLayerBoundingBox(l, activeDoc.width, activeDoc.height);
+          return {
+            id: l.id,
+            x: measured.x,
+            y: measured.y,
+            width: measured.width,
+            height: measured.height,
+            textAnchorOffsetX:
+              l.type === 'text'
+                ? (l.x ?? 0.5) - measured.x
+                : 0,
+            textAnchorOffsetY:
+              l.type === 'text'
+                ? (l.y ?? 0.5) - measured.y
+                : 0,
+          };
+        });
       if (boxes.length === 0) return;
+      const boxMap = new Map(boxes.map((b) => [b.id, b]));
       const aligned = computeAlignedLayerPositions(boxes, mode);
       mutateActiveDoc(
         (doc) => ({
           ...doc,
-          layers: doc.layers.map((l) => (aligned[l.id] ? { ...l, x: aligned[l.id].x, y: aligned[l.id].y } : l)),
+          layers: doc.layers.map((l) => {
+            const nextPos = aligned[l.id];
+            if (!nextPos) return l;
+            const origBox = boxMap.get(l.id);
+            if (l.type === 'text' && origBox) {
+              return {
+                ...l,
+                x: nextPos.x + origBox.textAnchorOffsetX,
+                y: nextPos.y + origBox.textAnchorOffsetY,
+              };
+            }
+            return { ...l, x: nextPos.x, y: nextPos.y };
+          }),
         }),
         `Align Layers (${mode})`
       );
@@ -2287,6 +2333,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeDocIdRef.current = doc.id;
       setDocuments(nextDocs);
       setActiveDocId(doc.id);
+      setShowHomeScreen(false);
       recordGlobalHistory({ label: `New Document (${cleanW}×${cleanH})`, kind: 'image', doc });
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -2449,94 +2496,459 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc]
   );
 
-  const copySelectionToLayer = useCallback(async () => {
-    if (!activeDoc) return;
-    const flat = document.createElement('canvas');
-    await renderDocumentToCanvas(flat, {
-      originalDataUrl: activeDoc.originalDataUrl,
-      width: activeDoc.width,
-      height: activeDoc.height,
-      activePreset,
-      presetIntensity: activeDoc.presetIntensity,
-      manualAdjustments: activeDoc.manualAdjustments,
-      layers: activeDoc.layers,
-      crop: null,
-      transform: activeDoc.transform,
-      maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
-      applyEdits: true,
-    });
-    const out = document.createElement('canvas');
-    out.width = flat.width;
-    out.height = flat.height;
-    const ctx = out.getContext('2d');
-    if (!ctx) return;
+  const buildDocSpaceSelectionMask = useCallback(
+    (docWidth: number, docHeight: number, crop: CropRect | null, sel: SelectionRect, featherPx: number) => {
+      const fullMask = document.createElement('canvas');
+      fullMask.width = docWidth;
+      fullMask.height = docHeight;
+      const fmCtx = fullMask.getContext('2d');
+      if (!fmCtx) return null;
 
-    if (selection) {
-      const maskC = document.createElement('canvas');
-      maskC.width = out.width;
-      maskC.height = out.height;
-      const mCtx = maskC.getContext('2d');
-      if (mCtx) {
-        mCtx.fillStyle = '#ffffff';
-        if (selection.shape === 'wand' && selection.wandMask) {
-          const { width: mw, height: mh, mask } = selection.wandMask;
-          const tmp = document.createElement('canvas');
-          tmp.width = mw;
-          tmp.height = mh;
-          const tCtx = tmp.getContext('2d');
-          if (tCtx) {
-            const imgD = tCtx.createImageData(mw, mh);
-            for (let p = 0; p < mask.length; p++) {
-              const a = mask[p] ? 255 : 0;
-              imgD.data[p * 4] = 255;
-              imgD.data[p * 4 + 1] = 255;
-              imgD.data[p * 4 + 2] = 255;
-              imgD.data[p * 4 + 3] = a;
-            }
-            tCtx.putImageData(imgD, 0, 0);
-            mCtx.drawImage(tmp, 0, 0, out.width, out.height);
+      if (crop) {
+        const cw = Math.max(1, Math.round(docWidth * crop.width));
+        const ch = Math.max(1, Math.round(docHeight * crop.height));
+        const croppedMask = buildSelectionMaskCanvas(sel, cw, ch, featherPx);
+        if (croppedMask) {
+          fmCtx.drawImage(
+            croppedMask,
+            crop.x * docWidth,
+            crop.y * docHeight,
+            crop.width * docWidth,
+            crop.height * docHeight
+          );
+        }
+      } else {
+        const mask = buildSelectionMaskCanvas(sel, docWidth, docHeight, featherPx);
+        if (mask) {
+          fmCtx.drawImage(mask, 0, 0);
+        }
+      }
+      return fullMask;
+    },
+    []
+  );
+
+  const resolveSelectionTargetLayer = useCallback((doc: PhotoDocument): LayerItem | null => {
+    const selected = doc.layers.find((l) => l.id === doc.selectedLayerId) ?? null;
+    if (
+      selected &&
+      (selected.type === 'image' ||
+        selected.type === 'paint' ||
+        selected.type === 'text' ||
+        selected.type === 'shape')
+    ) {
+      return selected;
+    }
+    if (selected?.type === 'group') {
+      const child = doc.layers.find(
+        (l) =>
+          l.parentId === selected.id &&
+          l.visible &&
+          (l.type === 'image' || l.type === 'paint' || l.type === 'text' || l.type === 'shape')
+      );
+      if (child) return child;
+    }
+    return (
+      doc.layers.find(
+        (l) =>
+          l.visible &&
+          (l.type === 'image' || l.type === 'paint' || l.type === 'text' || l.type === 'shape')
+      ) ?? selected
+    );
+  }, []);
+
+  const captureSelectionPayload = useCallback(
+    async (merged = false): Promise<CanvasClipboardData | null> => {
+      if (!activeDoc) return null;
+      const targetLayer = resolveSelectionTargetLayer(activeDoc);
+      const crop = activeDoc.crop;
+
+      const sx = selection ? Math.max(0, Math.min(1, selection.x)) : 0;
+      const sy = selection ? Math.max(0, Math.min(1, selection.y)) : 0;
+      const sw = selection ? Math.max(0.01, Math.min(1 - sx, selection.width)) : 1;
+      const sh = selection ? Math.max(0.01, Math.min(1 - sy, selection.height)) : 1;
+
+      const docX = crop ? crop.x + sx * crop.width : sx;
+      const docY = crop ? crop.y + sy * crop.height : sy;
+      const docW = crop ? sw * crop.width : sw;
+      const docH = crop ? sh * crop.height : sh;
+
+      const layersToRender: LayerItem[] =
+        merged || !targetLayer
+          ? activeDoc.layers
+          : targetLayer.type === 'group'
+            ? activeDoc.layers.filter(
+                (l) => l.id === targetLayer.id || l.parentId === targetLayer.id
+              )
+            : targetLayer.type === 'adjustment'
+              ? activeDoc.layers
+              : [{ ...targetLayer, visible: true, parentId: undefined }];
+
+      const flat = document.createElement('canvas');
+      const flatTestCtx = flat.getContext('2d');
+      if (!flatTestCtx) {
+        // Headless fallback (e.g. jsdom without 2D canvas implementation)
+        return {
+          dataUrl: targetLayer?.rasterDataUrl || activeDoc.originalDataUrl,
+          x: docX,
+          y: docY,
+          width: docW,
+          height: docH,
+          sourceLayerName: merged ? 'Merged Canvas' : (targetLayer?.name ?? 'Layer'),
+          fromSelection: Boolean(selection),
+        };
+      }
+
+      await renderDocumentToCanvas(flat, {
+        originalDataUrl: activeDoc.originalDataUrl,
+        width: activeDoc.width,
+        height: activeDoc.height,
+        activePreset,
+        presetIntensity: activeDoc.presetIntensity,
+        manualAdjustments: activeDoc.manualAdjustments,
+        layers: layersToRender,
+        crop: activeDoc.crop,
+        transform: activeDoc.transform,
+        maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
+        applyEdits: true,
+      });
+
+      const masked = document.createElement('canvas');
+      masked.width = flat.width;
+      masked.height = flat.height;
+      const mCtx = masked.getContext('2d');
+      if (!mCtx) return null;
+
+      mCtx.drawImage(flat, 0, 0);
+      if (selection) {
+        const selMask = buildSelectionMaskCanvas(
+          selection,
+          masked.width,
+          masked.height,
+          selectionFeather
+        );
+        if (selMask) {
+          mCtx.globalCompositeOperation = 'destination-in';
+          mCtx.drawImage(selMask, 0, 0);
+          mCtx.globalCompositeOperation = 'source-over';
+        }
+      }
+
+      const px = Math.max(0, Math.min(masked.width - 1, Math.round(sx * masked.width)));
+      const py = Math.max(0, Math.min(masked.height - 1, Math.round(sy * masked.height)));
+      const pw = Math.max(1, Math.min(masked.width - px, Math.round(sw * masked.width)));
+      const ph = Math.max(1, Math.min(masked.height - py, Math.round(sh * masked.height)));
+
+      const out = document.createElement('canvas');
+      out.width = pw;
+      out.height = ph;
+      const oCtx = out.getContext('2d');
+      if (!oCtx) return null;
+      oCtx.drawImage(masked, px, py, pw, ph, 0, 0, pw, ph);
+
+      return {
+        dataUrl: out.toDataURL('image/png'),
+        x: docX,
+        y: docY,
+        width: docW,
+        height: docH,
+        sourceLayerName: merged ? 'Merged Canvas' : (targetLayer?.name ?? 'Layer'),
+        fromSelection: Boolean(selection),
+      };
+    },
+    [activeDoc, activePreset, resolveSelectionTargetLayer, selection, selectionFeather]
+  );
+
+  const clearSelectionPixels = useCallback(
+    async (historyLabel?: string): Promise<boolean> => {
+      if (!activeDoc) return false;
+      const targetLayer = resolveSelectionTargetLayer(activeDoc);
+      if (!targetLayer) return false;
+      if (targetLayer.locked) {
+        showToast(`"${targetLayer.name}" is locked — unlock layer to clear pixels`);
+        return false;
+      }
+
+      // If no selection marquee is active, clearing a whole non-only layer removes or hides its content
+      if (!selection) {
+        const label = historyLabel ?? 'Clear Layer';
+        if (activeDoc.layers.length > 1 && targetLayer.type !== 'image') {
+          mutateActiveDoc(
+            (doc) => {
+              const remaining = doc.layers.filter((l) => l.id !== targetLayer.id);
+              return {
+                ...doc,
+                layers: remaining,
+                selectedLayerId: remaining[0]?.id ?? doc.selectedLayerId,
+              };
+            },
+            label
+          );
+          showToast(`Removed layer "${targetLayer.name}"`);
+          return true;
+        }
+        const blankUrl = createBlankDocumentDataUrl(activeDoc.width, activeDoc.height, 'transparent');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) =>
+              l.id === targetLayer.id ? { ...l, rasterDataUrl: blankUrl } : l
+            ),
+          }),
+          label
+        );
+        showToast(`Cleared "${targetLayer.name}"`);
+        return true;
+      }
+
+      const w = activeDoc.width;
+      const h = activeDoc.height;
+      const testCanvas = document.createElement('canvas');
+      testCanvas.width = w;
+      testCanvas.height = h;
+      const testCtx = testCanvas.getContext('2d');
+      const isUnmovedFullPaint =
+        targetLayer.type === 'paint' &&
+        Boolean(targetLayer.rasterDataUrl) &&
+        Math.abs(targetLayer.x ?? 0) < 0.002 &&
+        Math.abs(targetLayer.y ?? 0) < 0.002 &&
+        Math.abs((targetLayer.width ?? 1) - 1) < 0.005 &&
+        Math.abs((targetLayer.height ?? 1) - 1) < 0.005 &&
+        Math.abs(targetLayer.rotation ?? 0) < 0.01 &&
+        Math.abs(targetLayer.skewX ?? 0) < 0.01 &&
+        Math.abs(targetLayer.skewY ?? 0) < 0.01;
+
+      if (!testCtx) {
+        // Headless jsdom fallback
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) => {
+              if (l.id !== targetLayer.id) return l;
+              if (isUnmovedFullPaint) {
+                return { ...l, rasterDataUrl: activeDoc.originalDataUrl };
+              }
+              return {
+                ...l,
+                hasMask: true,
+                maskEnabled: true,
+                maskDataUrl: l.maskDataUrl ?? activeDoc.originalDataUrl,
+              };
+            }),
+          }),
+          historyLabel ?? 'Clear Selection'
+        );
+        showToast(
+          selectionFeather > 0
+            ? `Cleared selection (${selectionFeather}px feather)`
+            : `Cleared selection on ${targetLayer.name}`
+        );
+        return true;
+      }
+
+      const docMask = buildDocSpaceSelectionMask(w, h, activeDoc.crop, selection, selectionFeather);
+      if (!docMask) return false;
+
+      if (isUnmovedFullPaint && targetLayer.rasterDataUrl) {
+        try {
+          const pImg = await loadImageElement(targetLayer.rasterDataUrl);
+          testCtx.drawImage(pImg, 0, 0, w, h);
+          testCtx.save();
+          testCtx.globalCompositeOperation = 'destination-out';
+          testCtx.drawImage(docMask, 0, 0);
+          testCtx.restore();
+          const nextRaster = testCanvas.toDataURL('image/png');
+          mutateActiveDoc(
+            (doc) => ({
+              ...doc,
+              layers: doc.layers.map((l) =>
+                l.id === targetLayer.id ? { ...l, rasterDataUrl: nextRaster } : l
+              ),
+            }),
+            historyLabel ?? 'Clear Selection'
+          );
+        } catch {
+          return false;
+        }
+      } else {
+        if (targetLayer.maskDataUrl) {
+          try {
+            const mImg = await loadImageElement(targetLayer.maskDataUrl);
+            testCtx.drawImage(mImg, 0, 0, w, h);
+          } catch {
+            testCtx.fillStyle = '#ffffff';
+            testCtx.fillRect(0, 0, w, h);
           }
         } else {
-          mCtx.beginPath();
-          if (selection.shape === 'ellipse') {
-            const rx = Math.max(1, (selection.width * out.width) / 2);
-            const ry = Math.max(1, (selection.height * out.height) / 2);
-            mCtx.ellipse(
-              selection.x * out.width + rx,
-              selection.y * out.height + ry,
-              rx,
-              ry,
-              0,
-              0,
-              Math.PI * 2
-            );
-          } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
-            selection.points.forEach((p, idx) => {
-              if (idx === 0) mCtx.moveTo(p.x * out.width, p.y * out.height);
-              else mCtx.lineTo(p.x * out.width, p.y * out.height);
-            });
-            mCtx.closePath();
-          } else {
-            mCtx.rect(
-              selection.x * out.width,
-              selection.y * out.height,
-              selection.width * out.width,
-              selection.height * out.height
-            );
-          }
-          mCtx.fill();
+          testCtx.fillStyle = '#ffffff';
+          testCtx.fillRect(0, 0, w, h);
         }
-
-        const featheredMask =
-          selectionFeather > 0 ? applyFeatherToCanvas(maskC, selectionFeather) : maskC;
-        ctx.drawImage(flat, 0, 0);
-        ctx.globalCompositeOperation = 'destination-in';
-        ctx.drawImage(featheredMask, 0, 0);
-        ctx.globalCompositeOperation = 'source-over';
+        testCtx.save();
+        testCtx.globalCompositeOperation = 'destination-out';
+        testCtx.drawImage(docMask, 0, 0);
+        testCtx.restore();
+        const nextMask = testCanvas.toDataURL('image/png');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) =>
+              l.id === targetLayer.id
+                ? { ...l, hasMask: true, maskEnabled: true, maskDataUrl: nextMask }
+                : l
+            ),
+          }),
+          historyLabel ?? 'Clear Selection'
+        );
       }
-    } else {
-      ctx.drawImage(flat, 0, 0);
+
+      showToast(
+        selectionFeather > 0
+          ? `Cleared selection (${selectionFeather}px feather)`
+          : `Cleared selection on "${targetLayer.name}"`
+      );
+      return true;
+    },
+    [activeDoc, buildDocSpaceSelectionMask, mutateActiveDoc, resolveSelectionTargetLayer, selection, selectionFeather, showToast]
+  );
+
+  const copySelectionToClipboard = useCallback(
+    async (merged = false): Promise<CanvasClipboardData | null> => {
+      const payload = await captureSelectionPayload(merged);
+      if (!payload) return null;
+      setClipboard(payload);
+      // Best-effort OS clipboard sync when browser permits without throwing
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+        try {
+          const res = await fetch(payload.dataUrl);
+          const blob = await res.blob();
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        } catch {
+          // App clipboard already succeeded; ignore OS permission restrictions inside iframes
+        }
+      }
+      showToast(
+        payload.fromSelection
+          ? `${merged ? 'Copied merged selection' : `Copied selection from "${payload.sourceLayerName}"`}`
+          : `${merged ? 'Copied merged canvas' : `Copied "${payload.sourceLayerName}"`}`
+      );
+      return payload;
+    },
+    [captureSelectionPayload, showToast]
+  );
+
+  const cutSelectionToClipboard = useCallback(async () => {
+    if (!activeDoc) return;
+    const targetLayer = resolveSelectionTargetLayer(activeDoc);
+    if (targetLayer?.locked) {
+      showToast(`"${targetLayer.name}" is locked — unlock layer to cut`);
+      return;
     }
+    const payload = await captureSelectionPayload(false);
+    if (!payload) return;
+    setClipboard(payload);
+    const cleared = await clearSelectionPixels(
+      selection ? 'Cut Selection (Ctrl+X)' : 'Cut Layer (Ctrl+X)'
+    );
+    if (cleared) {
+      if (selection) {
+        setSelection(null);
+      }
+      showToast(
+        selection
+          ? `Cut selection from "${payload.sourceLayerName}"`
+          : `Cut "${payload.sourceLayerName}" to clipboard`
+      );
+    }
+  }, [activeDoc, captureSelectionPayload, clearSelectionPixels, resolveSelectionTargetLayer, selection, showToast]);
+
+  const pasteClipboard = useCallback(
+    async (options?: { inPlace?: boolean; intoSelection?: boolean }) => {
+      if (!activeDoc) return;
+      if (!clipboard) {
+        showToast('Clipboard is empty — Copy (Ctrl+C) or Cut (Ctrl+X) first');
+        return;
+      }
+
+      const inPlace = Boolean(options?.inPlace);
+      const intoSelection = Boolean(options?.intoSelection && selection);
+
+      let pasteX = clipboard.x;
+      let pasteY = clipboard.y;
+      if (!inPlace && !intoSelection && clipboard.fromSelection && clipboard.width < 0.96 && clipboard.height < 0.96) {
+        pasteX = Math.min(Math.max(0, 1 - clipboard.width), clipboard.x + 0.02);
+        pasteY = Math.min(Math.max(0, 1 - clipboard.height), clipboard.y + 0.02);
+      }
+
+      let maskDataUrl: string | undefined;
+      if (intoSelection && selection) {
+        const docMask = buildDocSpaceSelectionMask(
+          activeDoc.width,
+          activeDoc.height,
+          activeDoc.crop,
+          selection,
+          selectionFeather
+        );
+        if (docMask) {
+          maskDataUrl = docMask.toDataURL('image/png');
+        }
+      }
+
+      const layerId = makeId('layer');
+      const label = intoSelection
+        ? 'Paste Into Selection'
+        : inPlace
+          ? 'Paste in Place (Ctrl+Shift+V)'
+          : 'Paste (Ctrl+V)';
+      const layerName = intoSelection
+        ? `${clipboard.sourceLayerName} (Clipped)`
+        : `${clipboard.sourceLayerName} Copy`;
+
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            {
+              id: layerId,
+              name: layerName,
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              blendMode: 'source-over',
+              rasterDataUrl: clipboard.dataUrl,
+              x: pasteX,
+              y: pasteY,
+              width: clipboard.width,
+              height: clipboard.height,
+              ...(maskDataUrl
+                ? {
+                    hasMask: true,
+                    maskEnabled: true,
+                    maskDataUrl,
+                  }
+                : {}),
+            },
+            ...doc.layers,
+          ],
+          selectedLayerId: layerId,
+        }),
+        label
+      );
+      showToast(
+        intoSelection
+          ? 'Pasted into active selection mask'
+          : inPlace
+            ? 'Pasted in place as new layer'
+            : 'Pasted as new layer'
+      );
+    },
+    [activeDoc, buildDocSpaceSelectionMask, clipboard, mutateActiveDoc, selection, selectionFeather, showToast]
+  );
+
+  const copySelectionToLayer = useCallback(async () => {
+    if (!activeDoc) return;
+    const payload = await captureSelectionPayload(false);
+    if (!payload) return;
 
     const layerId = makeId('layer');
     mutateActiveDoc(
@@ -2545,17 +2957,17 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         layers: [
           {
             id: layerId,
-            name: selection ? 'Selection Copy' : 'Stamped Visible Layer',
+            name: selection ? `${payload.sourceLayerName} Copy` : `${payload.sourceLayerName} Duplicate`,
             type: 'paint',
             visible: true,
             locked: false,
             opacity: 100,
             blendMode: 'source-over',
-            rasterDataUrl: out.toDataURL('image/png'),
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
+            rasterDataUrl: payload.dataUrl,
+            x: payload.x,
+            y: payload.y,
+            width: payload.width,
+            height: payload.height,
           },
           ...doc.layers,
         ],
@@ -2564,92 +2976,50 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       selection ? 'Layer via Copy (Ctrl+J)' : 'Duplicate Visible to Layer'
     );
     showToast(selection ? 'Copied selection to new layer' : 'Created duplicate visible layer');
-  }, [activeDoc, activePreset, mutateActiveDoc, selection, selectionFeather, showToast]);
+  }, [activeDoc, captureSelectionPayload, mutateActiveDoc, selection, showToast]);
 
   const cutSelectionToLayer = useCallback(async () => {
     if (!activeDoc || !selection) {
       showToast('Make a selection first to cut to layer');
       return;
     }
-    await copySelectionToLayer();
-    // Punch feathered/sharp hole in base canvas inside selection
-    const img = await loadImageElement(activeDoc.originalDataUrl);
-    const c = document.createElement('canvas');
-    c.width = activeDoc.width;
-    c.height = activeDoc.height;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-
-    const maskC = document.createElement('canvas');
-    maskC.width = c.width;
-    maskC.height = c.height;
-    const mCtx = maskC.getContext('2d');
-    if (mCtx) {
-      mCtx.fillStyle = '#ffffff';
-      if (selection.shape === 'wand' && selection.wandMask) {
-        const { width: mw, height: mh, mask } = selection.wandMask;
-        const tmp = document.createElement('canvas');
-        tmp.width = mw;
-        tmp.height = mh;
-        const tCtx = tmp.getContext('2d');
-        if (tCtx) {
-          const imgD = tCtx.createImageData(mw, mh);
-          for (let p = 0; p < mask.length; p++) {
-            const a = mask[p] ? 255 : 0;
-            imgD.data[p * 4] = 255;
-            imgD.data[p * 4 + 1] = 255;
-            imgD.data[p * 4 + 2] = 255;
-            imgD.data[p * 4 + 3] = a;
-          }
-          tCtx.putImageData(imgD, 0, 0);
-          mCtx.drawImage(tmp, 0, 0, c.width, c.height);
-        }
-      } else {
-        mCtx.beginPath();
-        if (selection.shape === 'ellipse') {
-          const rx = Math.max(1, (selection.width * c.width) / 2);
-          const ry = Math.max(1, (selection.height * c.height) / 2);
-          mCtx.ellipse(
-            selection.x * c.width + rx,
-            selection.y * c.height + ry,
-            rx,
-            ry,
-            0,
-            0,
-            Math.PI * 2
-          );
-        } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
-          selection.points.forEach((p, idx) => {
-            if (idx === 0) mCtx.moveTo(p.x * c.width, p.y * c.height);
-            else mCtx.lineTo(p.x * c.width, p.y * c.height);
-          });
-          mCtx.closePath();
-        } else {
-          mCtx.rect(
-            selection.x * c.width,
-            selection.y * c.height,
-            selection.width * c.width,
-            selection.height * c.height
-          );
-        }
-        mCtx.fill();
-      }
-      const featheredMask =
-        selectionFeather > 0 ? applyFeatherToCanvas(maskC, selectionFeather) : maskC;
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.drawImage(featheredMask, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
+    const targetLayer = resolveSelectionTargetLayer(activeDoc);
+    if (targetLayer?.locked) {
+      showToast(`"${targetLayer.name}" is locked — unlock layer to cut`);
+      return;
     }
+    const payload = await captureSelectionPayload(false);
+    if (!payload) return;
+    await clearSelectionPixels();
+
+    const layerId = makeId('layer');
     mutateActiveDoc(
       (doc) => ({
         ...doc,
-        originalDataUrl: c.toDataURL('image/png'),
+        layers: [
+          {
+            id: layerId,
+            name: `${payload.sourceLayerName} Cut`,
+            type: 'paint',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+            rasterDataUrl: payload.dataUrl,
+            x: payload.x,
+            y: payload.y,
+            width: payload.width,
+            height: payload.height,
+          },
+          ...doc.layers,
+        ],
+        selectedLayerId: layerId,
       }),
-      'Layer via Cut'
+      'Layer via Cut (Ctrl+Shift+J)'
     );
+    setSelection(null);
     showToast('Cut selection to new layer');
-  }, [activeDoc, copySelectionToLayer, mutateActiveDoc, selection, selectionFeather, showToast]);
+  }, [activeDoc, captureSelectionPayload, clearSelectionPixels, mutateActiveDoc, resolveSelectionTargetLayer, selection, showToast]);
 
   const fillSelectionArea = useCallback(
     async (fillColor?: string) => {
@@ -2659,36 +3029,61 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       c.width = activeDoc.width;
       c.height = activeDoc.height;
       const ctx = c.getContext('2d');
-      if (!ctx) return;
+      let layerX = 0;
+      let layerY = 0;
+      let layerW = 1;
+      let layerH = 1;
+      let rasterDataUrl = activeDoc.originalDataUrl;
 
-      if (selection) {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        if (selection.shape === 'ellipse') {
-          const rx = Math.max(1, (selection.width * c.width) / 2);
-          const ry = Math.max(1, (selection.height * c.height) / 2);
-          ctx.ellipse(selection.x * c.width + rx, selection.y * c.height + ry, rx, ry, 0, 0, Math.PI * 2);
-        } else if (selection.shape === 'lasso' && selection.points && selection.points.length > 2) {
-          selection.points.forEach((p, idx) => {
-            if (idx === 0) ctx.moveTo(p.x * c.width, p.y * c.height);
-            else ctx.lineTo(p.x * c.width, p.y * c.height);
-          });
-          ctx.closePath();
+      if (ctx) {
+        if (selection) {
+          const sx = Math.max(0, Math.min(1, selection.x));
+          const sy = Math.max(0, Math.min(1, selection.y));
+          const sw = Math.max(0.01, Math.min(1 - sx, selection.width));
+          const sh = Math.max(0.01, Math.min(1 - sy, selection.height));
+          const crop = activeDoc.crop;
+          layerX = crop ? crop.x + sx * crop.width : sx;
+          layerY = crop ? crop.y + sy * crop.height : sy;
+          layerW = crop ? sw * crop.width : sw;
+          layerH = crop ? sh * crop.height : sh;
+
+          const baseW = crop ? Math.max(1, Math.round(activeDoc.width * crop.width)) : activeDoc.width;
+          const baseH = crop ? Math.max(1, Math.round(activeDoc.height * crop.height)) : activeDoc.height;
+          const full = document.createElement('canvas');
+          full.width = baseW;
+          full.height = baseH;
+          const fCtx = full.getContext('2d');
+          if (fCtx) {
+            fCtx.fillStyle = color;
+            fCtx.fillRect(0, 0, baseW, baseH);
+            const selMask = buildSelectionMaskCanvas(selection, baseW, baseH, selectionFeather);
+            if (selMask) {
+              fCtx.globalCompositeOperation = 'destination-in';
+              fCtx.drawImage(selMask, 0, 0);
+              fCtx.globalCompositeOperation = 'source-over';
+            }
+            const px = Math.max(0, Math.min(baseW - 1, Math.round(sx * baseW)));
+            const py = Math.max(0, Math.min(baseH - 1, Math.round(sy * baseH)));
+            const pw = Math.max(1, Math.min(baseW - px, Math.round(sw * baseW)));
+            const ph = Math.max(1, Math.min(baseH - py, Math.round(sh * baseH)));
+            c.width = pw;
+            c.height = ph;
+            ctx.drawImage(full, px, py, pw, ph, 0, 0, pw, ph);
+            rasterDataUrl = c.toDataURL('image/png');
+          }
         } else {
-          ctx.rect(
-            selection.x * c.width,
-            selection.y * c.height,
-            selection.width * c.width,
-            selection.height * c.height
-          );
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, c.width, c.height);
+          rasterDataUrl = c.toDataURL('image/png');
         }
-        ctx.fill();
-      } else {
-        ctx.fillStyle = color;
-        ctx.fillRect(0, 0, c.width, c.height);
+      } else if (selection) {
+        const crop = activeDoc.crop;
+        layerX = crop ? crop.x + selection.x * crop.width : selection.x;
+        layerY = crop ? crop.y + selection.y * crop.height : selection.y;
+        layerW = crop ? selection.width * crop.width : selection.width;
+        layerH = crop ? selection.height * crop.height : selection.height;
       }
 
-      const finalC = selection && selectionFeather > 0 ? applyFeatherToCanvas(c, selectionFeather) : c;
       const layerId = makeId('layer');
       mutateActiveDoc(
         (doc) => ({
@@ -2702,11 +3097,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               locked: false,
               opacity: 100,
               blendMode: 'source-over',
-              rasterDataUrl: finalC.toDataURL('image/png'),
-              x: 0,
-              y: 0,
-              width: 1,
-              height: 1,
+              rasterDataUrl,
+              x: layerX,
+              y: layerY,
+              width: layerW,
+              height: layerH,
             },
             ...doc.layers,
           ],
@@ -2714,9 +3109,99 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         'Fill Selection'
       );
-      showToast('Filled area on new layer');
+      showToast(selection ? 'Filled selection on new layer' : 'Filled canvas on new layer');
     },
     [activeDoc, brushColor, mutateActiveDoc, selection, selectionFeather, showToast]
+  );
+
+  const strokeSelectionBorder = useCallback(
+    async (strokeColor?: string, strokeWidth?: number) => {
+      if (!activeDoc || !selection) {
+        showToast('Create a selection first to stroke its border');
+        return;
+      }
+      const color = strokeColor ?? brushColor;
+      const lw = Math.max(1, Math.round(strokeWidth ?? Math.max(2, brushSize * 0.25)));
+      const crop = activeDoc.crop;
+      const baseW = crop ? Math.max(1, Math.round(activeDoc.width * crop.width)) : activeDoc.width;
+      const baseH = crop ? Math.max(1, Math.round(activeDoc.height * crop.height)) : activeDoc.height;
+
+      const c = document.createElement('canvas');
+      c.width = baseW;
+      c.height = baseH;
+      const ctx = c.getContext('2d');
+      let rasterDataUrl = activeDoc.originalDataUrl;
+
+      if (ctx) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        if (selection.shape === 'ellipse') {
+          const rx = Math.max(1, (selection.width * baseW) / 2);
+          const ry = Math.max(1, (selection.height * baseH) / 2);
+          ctx.beginPath();
+          ctx.ellipse(selection.x * baseW + rx, selection.y * baseH + ry, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (selection.shape === 'lasso' && selection.points && selection.points.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(selection.points[0].x * baseW, selection.points[0].y * baseH);
+          for (let i = 1; i < selection.points.length; i++) {
+            ctx.lineTo(selection.points[i].x * baseW, selection.points[i].y * baseH);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        } else if (selection.shape === 'wand' && selection.wandMask) {
+          const selMask = buildSelectionMaskCanvas(selection, baseW, baseH, 0);
+          if (selMask) {
+            const expanded = applyFeatherToCanvas(selMask, Math.max(1, lw * 0.5));
+            ctx.drawImage(expanded, 0, 0);
+            ctx.globalCompositeOperation = 'source-in';
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, baseW, baseH);
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.drawImage(selMask, 0, 0);
+            ctx.globalCompositeOperation = 'source-over';
+          }
+        } else {
+          ctx.strokeRect(
+            selection.x * baseW,
+            selection.y * baseH,
+            selection.width * baseW,
+            selection.height * baseH
+          );
+        }
+        rasterDataUrl = c.toDataURL('image/png');
+      }
+
+      const layerId = makeId('layer');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            {
+              id: layerId,
+              name: `Selection Stroke (${lw}px)`,
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              blendMode: 'source-over',
+              rasterDataUrl,
+              x: crop ? crop.x : 0,
+              y: crop ? crop.y : 0,
+              width: crop ? crop.width : 1,
+              height: crop ? crop.height : 1,
+            },
+            ...doc.layers,
+          ],
+          selectedLayerId: layerId,
+        }),
+        'Stroke Selection'
+      );
+      showToast(`Stroked selection (${lw}px)`);
+    },
+    [activeDoc, brushColor, brushSize, mutateActiveDoc, selection, showToast]
   );
 
   const savePenPath = useCallback(
@@ -2739,6 +3224,23 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Saved "${item.name}" to Paths panel`);
     },
     [activeDoc?.savedPaths?.length, mutateActiveDoc, showToast]
+  );
+
+  const updateSavedPath = useCallback(
+    (pathId: string, points: BezierAnchor[], closed: boolean) => {
+      if (points.length < 2) return;
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          savedPaths: (doc.savedPaths ?? []).map((item) =>
+            item.id === pathId ? { ...item, points, closed } : item
+          ),
+        }),
+        'Edit Pen Path Nodes'
+      );
+      showToast('Updated vector path nodes');
+    },
+    [mutateActiveDoc, showToast]
   );
 
   const strokeSavedPath = useCallback(
@@ -2838,28 +3340,34 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (pathId: string) => {
       const p = activeDoc?.savedPaths?.find((item) => item.id === pathId);
       if (!p || p.points.length < 3) return;
-      let minX = 1;
-      let maxX = 0;
-      let minY = 1;
-      let maxY = 0;
-      for (const pt of p.points) {
-        minX = Math.min(minX, pt.x);
-        maxX = Math.max(maxX, pt.x);
-        minY = Math.min(minY, pt.y);
-        maxY = Math.max(maxY, pt.y);
+      const nextMask = rasterizeBezierSelectionMask(p.points, p.closed, 160, 160);
+      const wandSel = selectionFromBinaryMask(nextMask, 160, 160);
+      if (wandSel) {
+        setSelection({
+          ...wandSel,
+          points: p.points.map((pt) => ({ x: pt.x, y: pt.y })),
+          maskDataUrl: createWandHighlightDataUrl(nextMask, 160, 160),
+        });
+      } else {
+        let minX = 1;
+        let maxX = 0;
+        let minY = 1;
+        let maxY = 0;
+        for (const pt of p.points) {
+          minX = Math.min(minX, pt.x);
+          maxX = Math.max(maxX, pt.x);
+          minY = Math.min(minY, pt.y);
+          maxY = Math.max(maxY, pt.y);
+        }
+        setSelection({
+          x: minX,
+          y: minY,
+          width: Math.max(0.02, maxX - minX),
+          height: Math.max(0.02, maxY - minY),
+          shape: 'lasso',
+          points: p.points.map((pt) => ({ x: pt.x, y: pt.y })),
+        });
       }
-      const nextMask = new Uint8Array(160 * 160);
-      const resSel = selectionFromBinaryMask(nextMask, 160, 160);
-      void resSel;
-      setSelection({
-        x: minX,
-        y: minY,
-        width: Math.max(0.02, maxX - minX),
-        height: Math.max(0.02, maxY - minY),
-        shape: 'lasso',
-        points: p.points.map((pt) => ({ x: pt.x, y: pt.y })),
-        maskDataUrl: createWandHighlightDataUrl(nextMask, 160, 160),
-      });
       showToast(`Loaded selection from "${p.name}"`);
     },
     [activeDoc?.savedPaths, showToast]
@@ -3723,6 +4231,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       setDocuments((prev) => [...prev, doc]);
       setActiveDocId(doc.id);
+      setShowHomeScreen(false);
       showToast(`Created design from "${tpl.name}"`);
     },
     [activeDoc?.originalDataUrl, showToast]
@@ -3918,6 +4427,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushSpacing,
     brushSmoothing,
     setBrushSmoothing,
+    brushBlendMode,
+    setBrushBlendMode,
+    pressureSensitivity,
+    setPressureSensitivity,
     eyedropperSampleSize,
     setEyedropperSampleSize,
     cloneSampleAllLayers,
@@ -3926,6 +4439,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCloneAligned,
     penToolMode,
     setPenToolMode,
+    editingPathId,
+    setEditingPathId,
     autoSelectLayer,
     setAutoSelectLayer,
     proofProfile,
@@ -3940,8 +4455,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToolTolerance: setToolToleranceTracked,
     wandContiguous,
     setWandContiguous,
+    bucketSampleAllLayers,
+    setBucketSampleAllLayers,
     gradientType,
     setGradientType,
+    gradientColorMode,
+    setGradientColorMode,
     clonePickMode,
     setClonePickMode,
     selectionMode,
@@ -3960,14 +4479,20 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSplitPosition,
     selection,
     setSelection,
+    clipboard,
     invertActiveSelection,
     modifyActiveSelection,
     saveActiveSelectionChannel,
     loadSavedSelectionChannel,
     deleteSavedSelectionChannel,
+    copySelectionToClipboard,
+    cutSelectionToClipboard,
+    pasteClipboard,
+    clearSelectionPixels,
     copySelectionToLayer,
     cutSelectionToLayer,
     fillSelectionArea,
+    strokeSelectionBorder,
     applyCropRect,
     updateTransform,
     freeTransformActive,
@@ -3992,6 +4517,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     resizeActiveDocument,
     resizeActiveCanvas,
     savePenPath,
+    updateSavedPath,
     strokeSavedPath,
     fillSavedPath,
     selectionFromSavedPath,
@@ -4046,6 +4572,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowBottomFilmstrip: setShowBottomFilmstripTracked,
     showLeftToolbar,
     setShowLeftToolbar: setShowLeftToolbarTracked,
+    showHomeScreen,
+    setShowHomeScreen,
     exportModalOpen,
     setExportModalOpen,
     batchModalOpen,

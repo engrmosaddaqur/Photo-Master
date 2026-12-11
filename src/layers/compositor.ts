@@ -11,6 +11,7 @@ import {
   TransformParams,
 } from '../types/editor';
 import { loadImageElement } from '../services/samplePhotos';
+import { warpPerspectiveCanvas } from '../services/pixelTools';
 
 export interface RenderOptions {
   originalDataUrl: string;
@@ -153,6 +154,23 @@ function renderShapeLayerToContext(
     if (layer.shapeKind === 'circle') {
       lCtx.beginPath();
       lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
+      lCtx.fill();
+      if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
+    } else if (layer.shapeKind === 'polygon') {
+      const cx = sx + sw / 2;
+      const cy = sy + sh / 2;
+      const rx = Math.abs(sw) / 2;
+      const ry = Math.abs(sh) / 2;
+      const sides = 6;
+      lCtx.beginPath();
+      for (let s = 0; s < sides; s++) {
+        const ang = (s * Math.PI * 2) / sides - Math.PI / 2;
+        const px = cx + Math.cos(ang) * rx;
+        const py = cy + Math.sin(ang) * ry;
+        if (s === 0) lCtx.moveTo(px, py);
+        else lCtx.lineTo(px, py);
+      }
+      lCtx.closePath();
       lCtx.fill();
       if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
     } else if (layer.shapeKind === 'line') {
@@ -398,11 +416,15 @@ export async function renderDocumentToCanvas(
     if (!lCtx) continue;
 
     const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
+    const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
+    const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
+    const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
     const drawRotated = (cx: number, cy: number, fn: () => void) => {
-      if (Math.abs(rotRad) > 0.001) {
+      if (Math.abs(rotRad) > 0.001 || hasSkew) {
         lCtx.save();
         lCtx.translate(cx, cy);
-        lCtx.rotate(rotRad);
+        if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
+        if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
         lCtx.translate(-cx, -cy);
         fn();
         lCtx.restore();
@@ -413,25 +435,19 @@ export async function renderDocumentToCanvas(
 
     if (layer.type === 'image') {
       const srcAsset = layer.rasterDataUrl || originalDataUrl;
-      const cacheKey = `${srcAsset.slice(0, 48)}:${srcAsset.length}:${renderW}x${renderH}:${layer.x ?? 0}:${layer.y ?? 0}:${layer.width ?? 1}:${layer.height ?? 1}:${layer.rotation ?? 0}:${baseParamsSig}`;
+      const cacheKey = `${srcAsset.slice(0, 48)}:${srcAsset.length}:${renderW}x${renderH}:${layer.x ?? 0}:${layer.y ?? 0}:${layer.width ?? 1}:${layer.height ?? 1}:${layer.rotation ?? 0}:${layer.skewX ?? 0}:${layer.skewY ?? 0}:${baseParamsSig}`;
       const cached = gradedLayerCache.get(cacheKey);
       if (cached && cached.width === renderW && cached.height === renderH) {
         lCtx.putImageData(cached, 0, 0);
       } else {
         const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
-        if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
-          const lx = layer.x * renderW;
-          const ly = layer.y * renderH;
-          const lw = layer.width * renderW;
-          const lh = layer.height * renderH;
-          drawRotated(lx + lw / 2, ly + lh / 2, () => {
-            lCtx.drawImage(img, lx, ly, lw, lh);
-          });
-        } else {
-          drawRotated(renderW / 2, renderH / 2, () => {
-            lCtx.drawImage(img, 0, 0, renderW, renderH);
-          });
-        }
+        const lx = (layer.x ?? 0) * renderW;
+        const ly = (layer.y ?? 0) * renderH;
+        const lw = (layer.width ?? 1) * renderW;
+        const lh = (layer.height ?? 1) * renderH;
+        drawRotated(lx + lw / 2, ly + lh / 2, () => {
+          lCtx.drawImage(img, lx, ly, lw, lh);
+        });
         const imgData = lCtx.getImageData(0, 0, renderW, renderH);
         const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, baseEffectiveParams);
         const gradedImageData = new ImageData(new Uint8ClampedArray(processed), renderW, renderH);
@@ -706,11 +722,15 @@ export async function renderLayerOrGroupToCanvas(
     if (!lCtx) continue;
 
     const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
+    const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
+    const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
+    const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
     const drawRotated = (cx: number, cy: number, fn: () => void) => {
-      if (Math.abs(rotRad) > 0.001) {
+      if (Math.abs(rotRad) > 0.001 || hasSkew) {
         lCtx.save();
         lCtx.translate(cx, cy);
-        lCtx.rotate(rotRad);
+        if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
+        if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
         lCtx.translate(-cx, -cy);
         fn();
         lCtx.restore();
@@ -785,8 +805,9 @@ function applyTransformToCanvas(
   const hasStraighten = Math.abs(t.straighten) > 0.05;
   const hasFlip = t.flipH || t.flipV;
   const hasPersp = Math.abs(t.perspectiveV) > 0.1 || Math.abs(t.perspectiveH) > 0.1;
+  const hasPerspQuad = Boolean(t.perspectiveQuad);
 
-  if (!hasRot && !hasStraighten && !hasFlip && !hasPersp) {
+  if (!hasRot && !hasStraighten && !hasFlip && !hasPersp && !hasPerspQuad) {
     return src;
   }
 
@@ -859,6 +880,10 @@ function applyTransformToCanvas(
         }
       }
     }
+  }
+
+  if (hasPerspQuad && t.perspectiveQuad) {
+    current = warpPerspectiveCanvas(current, t.perspectiveQuad);
   }
 
   return current;

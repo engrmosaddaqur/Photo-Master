@@ -17,6 +17,7 @@ import {
   CanvasAnchor9,
   LiquifyWarpOp,
 } from '../services/photoshopOps';
+import { applyLiquifyWarpAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
 
 const DOC_PRESETS = [
@@ -692,7 +693,7 @@ export const LiquifyModal: React.FC = () => {
       if (!ctx) return;
       ctx.drawImage(img, 0, 0, ow, oh);
       const src = ctx.getImageData(0, 0, ow, oh);
-      const warped = applyLiquifyWarpBuffer(src.data, ow, oh, opsRef.current);
+      const warped = await applyLiquifyWarpAsync(src.data, ow, oh, opsRef.current);
       ctx.putImageData(new ImageData(new Uint8ClampedArray(warped), ow, oh), 0, 0);
       applyLiquifyResult(c.toDataURL('image/png'));
       setLiquifyModalOpen(false);

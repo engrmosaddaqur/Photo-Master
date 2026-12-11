@@ -5,6 +5,7 @@ import {
   ProjectFilePmaster,
 } from '../types/editor';
 import { renderDocumentToCanvas, renderLayerOrGroupToCanvas } from '../layers/compositor';
+import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf';
 
@@ -244,31 +245,15 @@ export function formatExportFilename(
   return `${stem}.${ext}`;
 }
 
-function applyOutputSharpenPass(canvas: HTMLCanvasElement, amount = 0.28): void {
+async function applyOutputSharpenPass(canvas: HTMLCanvasElement, amount = 0.28): Promise<void> {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const w = canvas.width;
   const h = canvas.height;
   if (w < 3 || h < 3) return;
   const imgData = ctx.getImageData(0, 0, w, h);
-  const src = new Uint8ClampedArray(imgData.data);
-  const out = imgData.data;
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = (y * w + x) * 4;
-      for (let c = 0; c < 3; c++) {
-        const blur =
-          (src[((y - 1) * w + x) * 4 + c] +
-            src[((y + 1) * w + x) * 4 + c] +
-            src[(y * w + x - 1) * 4 + c] +
-            src[(y * w + x + 1) * 4 + c]) *
-          0.25;
-        const val = src[i + c] + (src[i + c] - blur) * amount;
-        out[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
-      }
-    }
-  }
-  ctx.putImageData(imgData, 0, 0);
+  const sharpened = await applyOutputSharpenAsync(imgData.data, w, h, amount);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(sharpened), w, h), 0, 0);
 }
 
 function drawExportWatermark(
@@ -371,7 +356,7 @@ export async function exportDocumentBlob(
   ctx.drawImage(fullCanvas, dx, dy, drawW, drawH);
 
   if (options.sharpen) {
-    applyOutputSharpenPass(finalCanvas, 0.3);
+    await applyOutputSharpenPass(finalCanvas, 0.3);
   }
   if (options.watermark?.enabled && options.watermark.text.trim()) {
     drawExportWatermark(ctx, outW, outH, options.watermark);

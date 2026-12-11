@@ -28,6 +28,11 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'undo', keys: ['Ctrl / Cmd', 'Z'], action: 'Undo', description: 'Step backward across image and settings history', category: 'Editing & History' },
   { id: 'redo-shift', keys: ['Ctrl / Cmd', 'Shift', 'Z'], action: 'Redo', description: 'Step forward across image and settings history', category: 'Editing & History' },
   { id: 'redo-y', keys: ['Ctrl / Cmd', 'Y'], action: 'Redo (Alt)', description: 'Alternative redo shortcut', category: 'Editing & History' },
+  { id: 'copy', keys: ['Ctrl / Cmd', 'C'], action: 'Copy Selection / Layer', description: 'Copy selected region on active layer to clipboard', category: 'Editing & History' },
+  { id: 'copy-merged', keys: ['Ctrl / Cmd', 'Shift', 'C'], action: 'Copy Merged', description: 'Copy flattened composite pixels inside selection', category: 'Editing & History' },
+  { id: 'cut', keys: ['Ctrl / Cmd', 'X'], action: 'Cut Selection / Layer', description: 'Copy selection to clipboard and clear pixels on active layer', category: 'Editing & History' },
+  { id: 'paste', keys: ['Ctrl / Cmd', 'V'], action: 'Paste Layer', description: 'Paste clipboard pixels as a new movable layer', category: 'Editing & History' },
+  { id: 'paste-in-place', keys: ['Ctrl / Cmd', 'Shift', 'V'], action: 'Paste in Place', description: 'Paste clipboard pixels at their exact source coordinates', category: 'Editing & History' },
   { id: 'reset-all', keys: ['Shift', 'Backspace'], action: 'Reset All Edits', description: 'Revert all adjustments to original while keeping history', category: 'Editing & History' },
   { id: 'new-doc', keys: ['Ctrl / Cmd', 'N'], action: 'New Blank Document', description: 'Create a new blank multi-layer canvas', category: 'Editing & History' },
   { id: 'save', keys: ['Ctrl / Cmd', 'S'], action: 'Save Project', description: 'Save current document locally with layers & presets', category: 'Editing & History' },
@@ -63,7 +68,11 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'invert-selection', keys: ['Ctrl / Cmd', 'Shift', 'I'], action: 'Inverse Selection', description: 'Invert active selection mask region', category: 'Selection & Crop' },
   { id: 'select-and-mask', keys: ['Alt', 'Ctrl / Cmd', 'R'], action: 'Select & Mask', description: 'Open interactive Select & Mask matte refinement workspace', category: 'Selection & Crop' },
   { id: 'invert-mask', keys: ['Ctrl / Cmd', 'I'], action: 'Invert Layer Mask', description: 'Invert active layer mask reveal/hide areas', category: 'Selection & Crop' },
-  { id: 'copy-layer', keys: ['Ctrl / Cmd', 'J'], action: 'Copy Selection to Layer', description: 'Lift active selection into a new image layer', category: 'Selection & Crop' },
+  { id: 'copy-layer', keys: ['Ctrl / Cmd', 'J'], action: 'Layer via Copy', description: 'Lift active selection into a new image layer', category: 'Selection & Crop' },
+  { id: 'cut-layer', keys: ['Ctrl / Cmd', 'Shift', 'J'], action: 'Layer via Cut', description: 'Cut active selection into a new layer and clear source', category: 'Selection & Crop' },
+  { id: 'clear-selection', keys: ['Del / Backspace'], action: 'Clear Selection Pixels', description: 'Delete selected pixels on active layer', category: 'Selection & Crop' },
+  { id: 'fill-fg', keys: ['Alt', 'Backspace'], action: 'Fill Foreground Color', description: 'Fill active selection or canvas with foreground color', category: 'Selection & Crop' },
+  { id: 'fill-bg', keys: ['Ctrl / Cmd', 'Backspace'], action: 'Fill Background Color', description: 'Fill active selection or canvas with background color', category: 'Selection & Crop' },
   { id: 'tool-move', keys: ['V'], action: 'Move Tool', description: 'Reposition text and shape layers with Smart Guides', category: 'Selection & Crop' },
   { id: 'tool-marquee', keys: ['M'], action: 'Rectangular Marquee', description: 'Draw rectangular selection region', category: 'Selection & Crop' },
   { id: 'tool-elliptical-marquee', keys: ['Shift', 'M'], action: 'Elliptical Marquee', description: 'Draw oval or circular selection region', category: 'Selection & Crop' },
@@ -124,6 +133,14 @@ export interface ShortcutMatchResult {
   action?:
     | 'undo'
     | 'redo'
+    | 'copy'
+    | 'copy-merged'
+    | 'cut'
+    | 'paste'
+    | 'paste-in-place'
+    | 'clear-selection-pixels'
+    | 'fill-foreground'
+    | 'fill-background'
     | 'export'
     | 'save'
     | 'new-document'
@@ -134,6 +151,7 @@ export interface ShortcutMatchResult {
     | 'invert-mask'
     | 'select-and-mask'
     | 'copy-selection-layer'
+    | 'cut-selection-layer'
     | 'toggle-rulers'
     | 'swap-colors'
     | 'reset-colors'
@@ -178,6 +196,21 @@ export function resolveKeyboardShortcut(params: {
   const mod = ctrlKey || metaKey;
   const lower = key.toLowerCase();
 
+  if (mod && shiftKey && lower === 'c') {
+    return { handled: true, action: 'copy-merged' };
+  }
+  if (mod && !shiftKey && lower === 'c') {
+    return { handled: true, action: 'copy' };
+  }
+  if (mod && !shiftKey && lower === 'x') {
+    return { handled: true, action: 'cut' };
+  }
+  if (mod && shiftKey && lower === 'v') {
+    return { handled: true, action: 'paste-in-place' };
+  }
+  if (mod && !shiftKey && lower === 'v') {
+    return { handled: true, action: 'paste' };
+  }
   if (mod && lower === 'z') {
     return { handled: true, action: shiftKey ? 'redo' : 'undo' };
   }
@@ -208,7 +241,10 @@ export function resolveKeyboardShortcut(params: {
   if (mod && !shiftKey && lower === 'i') {
     return { handled: true, action: 'invert-mask' };
   }
-  if (mod && lower === 'j') {
+  if (mod && shiftKey && lower === 'j') {
+    return { handled: true, action: 'cut-selection-layer' };
+  }
+  if (mod && !shiftKey && lower === 'j') {
     return { handled: true, action: 'copy-selection-layer' };
   }
   if (mod && altKey && !shiftKey && lower === 'r') {
@@ -227,14 +263,20 @@ export function resolveKeyboardShortcut(params: {
     return { handled: true, action: 'zoom-reset' };
   }
   if (mod && key === 'Backspace') {
-    return { handled: true, action: 'reset-all' };
+    return { handled: true, action: 'fill-background' };
   }
 
+  if (!mod && altKey && key === 'Backspace') {
+    return { handled: true, action: 'fill-foreground' };
+  }
   if (!mod && altKey && !shiftKey && lower === 'l') {
     return { handled: true, action: 'tool', tool: 'polygonal-lasso' };
   }
 
   if (!mod && !altKey) {
+    if (!shiftKey && (key === 'Delete' || key === 'Backspace')) {
+      return { handled: true, action: 'clear-selection-pixels' };
+    }
     if (key === '?' || (shiftKey && key === '/')) {
       return { handled: true, action: 'shortcuts-help' };
     }
@@ -377,7 +419,15 @@ export const GlobalShortcuts: React.FC = () => {
     setClonePickMode,
     invertActiveSelection,
     invertLayerMask,
+    copySelectionToClipboard,
+    cutSelectionToClipboard,
+    pasteClipboard,
+    clearSelectionPixels,
     copySelectionToLayer,
+    cutSelectionToLayer,
+    fillSelectionArea,
+    brushColor,
+    backgroundColor,
     showRulers,
     setShowRulers,
     swapFgBgColors,
@@ -434,6 +484,9 @@ export const GlobalShortcuts: React.FC = () => {
       if (match.action === 'nudge-layer' && activeTool !== 'move') {
         return;
       }
+      if (match.action === 'clear-selection-pixels' && !selection && (!activeDoc || activeDoc.layers.length <= 1)) {
+        return;
+      }
       if (tag === 'BUTTON' && match.action === 'apply-crop') {
         return;
       }
@@ -451,6 +504,30 @@ export const GlobalShortcuts: React.FC = () => {
           if (canRedo) {
             redo();
           }
+          break;
+        case 'copy':
+          void copySelectionToClipboard(false);
+          break;
+        case 'copy-merged':
+          void copySelectionToClipboard(true);
+          break;
+        case 'cut':
+          void cutSelectionToClipboard();
+          break;
+        case 'paste':
+          void pasteClipboard({ inPlace: false });
+          break;
+        case 'paste-in-place':
+          void pasteClipboard({ inPlace: true });
+          break;
+        case 'clear-selection-pixels':
+          void clearSelectionPixels();
+          break;
+        case 'fill-foreground':
+          void fillSelectionArea(brushColor);
+          break;
+        case 'fill-background':
+          void fillSelectionArea(backgroundColor);
           break;
         case 'reset-all':
           if (activeDoc) {
@@ -487,7 +564,10 @@ export const GlobalShortcuts: React.FC = () => {
           setSelectAndMaskModalOpen(true);
           break;
         case 'copy-selection-layer':
-          copySelectionToLayer();
+          void copySelectionToLayer();
+          break;
+        case 'cut-selection-layer':
+          void cutSelectionToLayer();
           break;
         case 'toggle-rulers':
           setShowRulers(!showRulers);
@@ -514,10 +594,10 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         }
         case 'zoom-in':
-          setZoom(Math.min(4, Number((zoom + 0.25).toFixed(2))));
+          setZoom(Math.min(8, Number((zoom * 1.2).toFixed(2))));
           break;
         case 'zoom-out':
-          setZoom(Math.max(0.25, Number((zoom - 0.25).toFixed(2))));
+          setZoom(Math.max(0.15, Number((zoom / 1.2).toFixed(2))));
           break;
         case 'zoom-reset':
           setZoom(1);
@@ -553,7 +633,12 @@ export const GlobalShortcuts: React.FC = () => {
           if (clonePickMode) { setClonePickMode(false); cancelled.push('Clone Source'); }
           if (freeTransformActive) { setFreeTransformActive(false); cancelled.push('Free Transform'); }
           if (quickMaskMode) { setQuickMaskMode(false); cancelled.push('Quick Mask'); }
-          if (selection) { setSelection(null); cancelled.push('Selection'); }
+          const closedTransientOverlay =
+            cancelled.includes('Context Menu') ||
+            cancelled.includes('Active Stroke') ||
+            cancelled.includes('Polygonal Lasso') ||
+            cancelled.includes('Pen Path');
+          if (selection && !closedTransientOverlay) { setSelection(null); cancelled.push('Selection'); }
           if (comparisonMode === 'fullscreen') { setComparisonMode('none'); cancelled.push('Fullscreen Compare'); }
           if (screenMode === 'fullscreen') { setScreenMode('standard'); cancelled.push('Full Screen'); }
 
@@ -659,13 +744,15 @@ export const GlobalShortcuts: React.FC = () => {
                 !sel.locked &&
                 (sel.type === 'text' ||
                   sel.type === 'shape' ||
-                  ((sel.type === 'image' || sel.type === 'paint') && Boolean(sel.rasterDataUrl)))
+                  sel.type === 'image' ||
+                  sel.type === 'paint')
               ) {
+                const defaultOrigin = sel.type === 'image' || sel.type === 'paint' ? 0 : 0.5;
                 updateLayerProps(
                   sel.id,
                   {
-                    x: Math.max(-0.5, Math.min(0.98, (sel.x ?? 0.5) + match.nudgeDelta.dx)),
-                    y: Math.max(-0.5, Math.min(0.98, (sel.y ?? 0.5) + match.nudgeDelta.dy)),
+                    x: Math.max(-0.5, Math.min(0.98, (sel.x ?? defaultOrigin) + match.nudgeDelta.dx)),
+                    y: Math.max(-0.5, Math.min(0.98, (sel.y ?? defaultOrigin) + match.nudgeDelta.dy)),
                   },
                   true
                 );
@@ -685,16 +772,23 @@ export const GlobalShortcuts: React.FC = () => {
     allPresets,
     applyCropRect,
     applyPreset,
+    backgroundColor,
     batchModalOpen,
+    brushColor,
     brushSize,
     cameraModalOpen,
     canRedo,
     canUndo,
     canvasSizeModalOpen,
+    clearSelectionPixels,
     clonePickMode,
     comparisonMode,
+    copySelectionToClipboard,
     copySelectionToLayer,
+    cutSelectionToClipboard,
+    cutSelectionToLayer,
     exportModalOpen,
+    fillSelectionArea,
     freeTransformActive,
     imageSizeModalOpen,
     invertActiveSelection,
@@ -702,6 +796,7 @@ export const GlobalShortcuts: React.FC = () => {
     isPaintingMask,
     liquifyModalOpen,
     newDocModalOpen,
+    pasteClipboard,
     quickMaskMode,
     redo,
     resetAllEdits,

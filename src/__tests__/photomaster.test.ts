@@ -11,7 +11,13 @@ import {
   interpolateParameters,
   sampleLocalMaskWeight,
 } from '../preset-engine/engine';
-import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
+import {
+  applyPixelPipelineAsync,
+  applyLiquifyWarpAsync,
+  applyOutputSharpenAsync,
+  computeSelectAndMaskAsync,
+  synthesizeHealingAsync,
+} from '../preset-engine/workerClient';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
   analyzeImageMetrics,
@@ -32,16 +38,21 @@ import { LayerItem, PhotoDocument } from '../types/editor';
 import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import { filterShortcuts } from '../components/ShortcutsModal';
 import {
+  applyAntiAliasedFloodFillRgba,
   computeFloodFillRegion,
   computeSelectAndMaskBuffer,
   computeWaveformAndParade,
   isPointInSelection,
   mapDisplayNormToDocNorm,
+  measureLayerBoundingBox,
+  rasterizeBezierSelectionMask,
   rgbToHsbCmyk,
+  solveHomographyMatrix,
   synthesizeHealingLayerBuffer,
   synthesizeRetouchLayerBuffer,
   synthesizeSharpenLayerBuffer,
   synthesizeSmudgeLayerBuffer,
+  warpPerspectiveBuffer,
 } from '../services/pixelTools';
 import { buildBatchDocument, formatBatchFilename } from '../services/batchProcessor';
 import { extractExifFromJpegBytes, formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
@@ -1562,3 +1573,203 @@ describe('Raster Studio Polish: Polygonal Lasso, Select & Mask, Scopes, Color Ga
   });
 });
 
+describe('Universal Tool Execution System: Homography, Bezier Masks, AA Flood Fill, Text Bounds & Worker Fallbacks', () => {
+  it('solves planar 3x3 homography and warps perspective quad buffers accurately', () => {
+    const w = 16;
+    const h = 16;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        // Distinct quadrants: top-left red, top-right green, bottom-right blue, bottom-left yellow
+        if (x < 8 && y < 8) {
+          src[idx] = 240;
+          src[idx + 1] = 20;
+          src[idx + 2] = 20;
+        } else if (x >= 8 && y < 8) {
+          src[idx] = 20;
+          src[idx + 1] = 220;
+          src[idx + 2] = 30;
+        } else if (x >= 8 && y >= 8) {
+          src[idx] = 20;
+          src[idx + 1] = 40;
+          src[idx + 2] = 240;
+        } else {
+          src[idx] = 240;
+          src[idx + 1] = 220;
+          src[idx + 2] = 20;
+        }
+        src[idx + 3] = 255;
+      }
+    }
+
+    // Identity quad preserves source colors at quadrant centers
+    const HId = solveHomographyMatrix(
+      [
+        { x: 0, y: 0 },
+        { x: w - 1, y: 0 },
+        { x: w - 1, y: h - 1 },
+        { x: 0, y: h - 1 },
+      ],
+      [
+        { x: 0, y: 0 },
+        { x: w - 1, y: 0 },
+        { x: w - 1, y: h - 1 },
+        { x: 0, y: h - 1 },
+      ]
+    );
+    expect(HId).toHaveLength(9);
+    const outId = warpPerspectiveBuffer(src, w, h, {
+      tl: { x: 0, y: 0 },
+      tr: { x: 1, y: 0 },
+      br: { x: 1, y: 1 },
+      bl: { x: 0, y: 1 },
+    });
+    expect(outId[(2 * w + 2) * 4]).toBeGreaterThan(200);
+    expect(outId[(2 * w + 12) * 4 + 1]).toBeGreaterThan(180);
+
+    // Sub-quad sampling strictly inside red quadrant yields red across the whole warped output
+    const redQuadOut = warpPerspectiveBuffer(src, w, h, {
+      tl: { x: 0.05, y: 0.05 },
+      tr: { x: 0.4, y: 0.05 },
+      br: { x: 0.4, y: 0.4 },
+      bl: { x: 0.05, y: 0.4 },
+    });
+    expect(redQuadOut[(5 * w + 5) * 4]).toBeGreaterThan(200);
+    expect(redQuadOut[(5 * w + 5) * 4 + 1]).toBeLessThan(60);
+  });
+
+  it('rasterizes bezier path selections cleanly inside the contour and zero outside', () => {
+    const mask = rasterizeBezierSelectionMask(
+      [
+        { x: 0.25, y: 0.25, outX: 0.5, outY: 0.15 },
+        { x: 0.75, y: 0.25, inX: 0.5, inY: 0.15 },
+        { x: 0.75, y: 0.75 },
+        { x: 0.25, y: 0.75 },
+      ],
+      true,
+      40,
+      40
+    );
+    expect(mask[20 * 40 + 20]).toBe(1); // center inside
+    expect(mask[1 * 40 + 1]).toBe(0); // corner outside
+  });
+
+  it('performs anti-aliased flood fill honoring selection bounds with 1px soft boundary fringe', () => {
+    const w = 20;
+    const h = 20;
+    const img = makeSyntheticBuffer(w, h, [20, 30, 40, 255]);
+    // Put a wall column at x = 14 with contrasting color
+    for (let y = 0; y < h; y++) {
+      const idx = (y * w + 14) * 4;
+      img[idx] = 240;
+      img[idx + 1] = 240;
+      img[idx + 2] = 240;
+    }
+
+    // Fill only inside selection [0.1, 0.1, 0.4, 0.8] -> x in [2..10)
+    const result = applyAntiAliasedFloodFillRgba(
+      img,
+      w,
+      h,
+      Math.round(0.2 * w),
+      Math.round(0.5 * h),
+      [255, 80, 0],
+      25,
+      true,
+      { x: 0.1, y: 0.1, width: 0.4, height: 0.8, shape: 'rect' }
+    );
+    expect(result.filledCount).toBeGreaterThan(0);
+
+    // Inside fill & selection (x=5, y=10)
+    expect(result.data[(10 * w + 5) * 4]).toBe(255);
+    expect(result.data[(10 * w + 5) * 4 + 3]).toBe(255);
+    // Outside selection (x=12, y=10) remains untouched (transparent in fill overlay)
+    expect(result.data[(10 * w + 12) * 4 + 3]).toBe(0);
+    // 1px soft anti-aliased boundary pixel at selection edge x=9 has reduced alpha (<255)
+    expect(result.data[(10 * w + 9) * 4 + 3]).toBeLessThan(255);
+    expect(result.data[(10 * w + 9) * 4 + 3]).toBeGreaterThan(100);
+  });
+
+  it('computes accurate bounding boxes for text and standard layers', () => {
+    const textLayer: LayerItem = {
+      id: 't1',
+      name: 'Title',
+      type: 'text',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'source-over',
+      x: 0.5,
+      y: 0.5,
+      textContent: 'STUDIO PRO',
+      fontSize: 80,
+      fontFamily: 'Plus Jakarta Sans',
+    };
+    const textBounds = measureLayerBoundingBox(textLayer, 1000, 800);
+    expect(textBounds.width).toBeGreaterThan(0.15);
+    expect(textBounds.height).toBeGreaterThan(0.08);
+    expect(textBounds.x).toBeLessThan(0.5);
+    expect(textBounds.y).toBeLessThan(0.5);
+
+    const shapeLayer: LayerItem = {
+      id: 's1',
+      name: 'Box',
+      type: 'shape',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'source-over',
+      x: 0.2,
+      y: 0.3,
+      width: 0.4,
+      height: 0.25,
+    };
+    expect(measureLayerBoundingBox(shapeLayer, 1000, 800)).toEqual({
+      x: 0.2,
+      y: 0.3,
+      width: 0.4,
+      height: 0.25,
+    });
+  });
+
+  it('runs worker client async fallbacks seamlessly for healing, liquify, select-and-mask, and output sharpen', async () => {
+    const w = 16;
+    const h = 16;
+    const buf = makeSyntheticBuffer(w, h, [120, 120, 120, 255]);
+    buf[(8 * w + 8) * 4] = 240;
+
+    const healed = await synthesizeHealingAsync(buf, w, h, [{ x: 0.5, y: 0.5 }], 8, 100);
+    expect(healed.length).toBe(w * h * 4);
+
+    const liquified = await applyLiquifyWarpAsync(buf, w, h, [
+      { x: 0.4, y: 0.5, dx: 0.1, dy: 0, radius: 0.3, strength: 0.7, mode: 'push' },
+    ]);
+    expect(liquified.length).toBe(w * h * 4);
+
+    const sam = await computeSelectAndMaskAsync(
+      buf,
+      w,
+      h,
+      { x: 0.2, y: 0.2, width: 0.6, height: 0.6, shape: 'rect' },
+      { edgeRadius: 0, smooth: 0, feather: 0, contrast: 0, shiftEdge: 0, invert: false }
+    );
+    expect(sam.alphaBuffer.length).toBe(w * h);
+
+    const sharpened = await applyOutputSharpenAsync(buf, w, h, 0.5);
+    expect(sharpened.length).toBe(w * h * 4);
+  });
+
+  it('resolves selection clipboard, Layer via Cut, fill, and Delete/Backspace shortcuts', () => {
+    expect(resolveKeyboardShortcut({ key: 'c', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('copy');
+    expect(resolveKeyboardShortcut({ key: 'C', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action).toBe('copy-merged');
+    expect(resolveKeyboardShortcut({ key: 'x', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('cut');
+    expect(resolveKeyboardShortcut({ key: 'v', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('paste');
+    expect(resolveKeyboardShortcut({ key: 'V', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action).toBe('paste-in-place');
+    expect(resolveKeyboardShortcut({ key: 'J', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action).toBe('cut-selection-layer');
+    expect(resolveKeyboardShortcut({ key: 'Delete', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }).action).toBe('clear-selection-pixels');
+    expect(resolveKeyboardShortcut({ key: 'Backspace', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false }).action).toBe('clear-selection-pixels');
+    expect(resolveKeyboardShortcut({ key: 'Backspace', ctrlKey: false, metaKey: false, shiftKey: false, altKey: true }).action).toBe('fill-foreground');
+    expect(resolveKeyboardShortcut({ key: 'Backspace', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('fill-background');
+  });
+});

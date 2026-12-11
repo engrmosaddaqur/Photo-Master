@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
 import { DEFAULT_TONE_CURVE } from '../preset-engine/engine';
 import { EditorProvider, useEditor } from '../state/EditorContext';
@@ -52,6 +52,9 @@ const OpenDocHarness: React.FC = () => {
     setQuickMaskMode,
     screenMode,
     setScreenMode,
+    clipboard,
+    selection,
+    toastMessage,
   } = useEditor();
   return (
     <div>
@@ -99,6 +102,10 @@ const OpenDocHarness: React.FC = () => {
       <span data-testid="free-transform-active">{String(freeTransformActive)}</span>
       <span data-testid="quick-mask-active">{String(quickMaskMode)}</span>
       <span data-testid="screen-mode">{screenMode}</span>
+      <span data-testid="layer-count">{activeDoc?.layers.length ?? 0}</span>
+      <span data-testid="clipboard-source">{clipboard?.sourceLayerName ?? 'empty'}</span>
+      <span data-testid="selection-active">{String(Boolean(selection))}</span>
+      <span data-testid="toast-msg">{toastMessage ?? ''}</span>
     </div>
   );
 };
@@ -386,9 +393,9 @@ describe('UI Components Integration', () => {
     expect(screen.getByTitle('Align Left Edges')).toBeTruthy();
     expect(screen.getByTitle('Distribute Horizontally')).toBeTruthy();
 
-    // Select flyout opens Polygonal Lasso
-    const selectSlotBtn = screen.getByTitle(/Rectangular Marquee/i);
-    fireEvent.contextMenu(selectSlotBtn);
+    // Lasso flyout opens Polygonal Lasso
+    const lassoSlotBtn = screen.getByTitle(/Lasso Tool/i);
+    fireEvent.contextMenu(lassoSlotBtn);
     fireEvent.click(screen.getByRole('button', { name: /Polygonal Lasso/i }));
     expect(screen.getByTestId('active-tool').textContent).toBe('polygonal-lasso');
 
@@ -413,4 +420,377 @@ describe('UI Components Integration', () => {
     expect(screen.getByRole('dialog', { name: 'Select and Mask Workspace' })).toBeTruthy();
     expect(screen.getByText('Select & Mask Edge Refinement')).toBeTruthy();
   });
+
+  it('exposes universal tool options: 5-mode Gradient, Brush blend/pressure, Bucket Sample All Layers, Perspective Crop & Paths Edit Nodes', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // Brush tool -> Blend Mode select + Pressure toggle
+    fireEvent.keyDown(window, { key: 'b' });
+    const blendSelect = screen.getByLabelText('Brush Blend Mode') as HTMLSelectElement;
+    fireEvent.change(blendSelect, { target: { value: 'multiply' } });
+    expect(blendSelect.value).toBe('multiply');
+    const pressureBtn = screen.getByRole('button', { name: 'Pressure' });
+    fireEvent.click(pressureBtn);
+
+    // Gradient tool -> all 5 modes + 3 color modes
+    fireEvent.keyDown(window, { key: 'g' });
+    expect(screen.getByRole('button', { name: 'linear' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'radial' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'angle' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'reflected' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'diamond' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'FG→Trans' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'FG→BG' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'B&W' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'diamond' }));
+
+    // Paint Bucket -> Sample All Layers toggle
+    fireEvent.keyDown(window, { key: 'k' });
+    const sampleBtn = screen.getByRole('button', { name: /Sample: All Layers/i });
+    fireEvent.click(sampleBtn);
+    expect(screen.getByRole('button', { name: /Sample: Current/i })).toBeTruthy();
+
+    // Perspective Crop -> Apply Perspective & Reset Pins buttons
+    fireEvent.keyDown(window, { key: 'C', shiftKey: true });
+    expect(screen.getByTestId('active-tool').textContent).toBe('perspective-crop');
+    expect(screen.getAllByRole('button', { name: 'Apply Perspective' }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('button', { name: 'Reset Pins' })).toBeTruthy();
+  });
+
+  it('supports Edit Nodes button inside PathsPanel for interactive Pen path editing', () => {
+    const PathHarness: React.FC = () => {
+      const { activeDoc, savePenPath, editingPathId, activeTool, createNewDocument } = useEditor();
+      const firstPathId = activeDoc?.savedPaths?.[0]?.id ?? null;
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() => createNewDocument('path-doc.jpg', 800, 600, 'white')}
+          >
+            Init Path Doc
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              savePenPath(
+                [
+                  { x: 0.2, y: 0.2 },
+                  { x: 0.8, y: 0.2 },
+                  { x: 0.5, y: 0.8 },
+                ],
+                true,
+                'Hero Cutout'
+              )
+            }
+          >
+            Add Saved Path
+          </button>
+          <div data-testid="editing-path-id">{editingPathId ?? 'none'}</div>
+          <div data-testid="first-path-id">{firstPathId ?? 'none'}</div>
+          <div data-testid="path-active-tool">{activeTool}</div>
+          <div data-testid="path-count">{activeDoc?.savedPaths?.length ?? 0}</div>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <PathHarness />
+        <PathsPanel />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Init Path Doc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Saved Path' }));
+    expect(screen.getByTestId('path-count').textContent).toBe('1');
+    const savedId = screen.getByTestId('first-path-id').textContent;
+
+    const editBtn = screen.getByRole('button', { name: /Edit Nodes/i });
+    fireEvent.click(editBtn);
+    expect(screen.getByTestId('editing-path-id').textContent).toBe(savedId);
+    expect(screen.getByTestId('path-active-tool').textContent).toBe('pen');
+    expect(screen.getByText('Editing')).toBeTruthy();
+  });
+
+  it('launches into Home Screen (UI1) when no file is opened, switches to left-docked UI2 on open, and supports smooth mouse-wheel zoom', async () => {
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    // UI1: No file opened -> HomeScreen renders, Docked Tools Bar is absent
+    expect(screen.getByRole('button', { name: 'New file' })).toBeTruthy();
+    expect(screen.getByText('Hands-on tutorials')).toBeTruthy();
+    expect(screen.queryByLabelText('Docked Tools Bar')).toBeNull();
+
+    // Opening a document transitions into UI2 with left-docked Tools Bar and Home button
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+    expect(screen.getByLabelText('Docked Tools Bar')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Home Screen' })).toBeTruthy();
+
+    // Smooth mouse-wheel zoom in & out over canvas viewport updates zoom percentage
+    const viewport = screen.getByTestId('canvas-stage-viewport');
+    const zoomSelect = screen.getByLabelText('Canvas Zoom Percentage') as HTMLSelectElement;
+    expect(zoomSelect.value).toBe('100');
+
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    expect(Number(zoomSelect.value)).toBeGreaterThan(100);
+
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    fireEvent.wheel(viewport, { deltaY: 120 });
+    expect(Number(zoomSelect.value)).toBeLessThan(100);
+
+    // Home icon opens UI1 Home Screen while allowing return to the open document
+    fireEvent.click(screen.getByRole('button', { name: 'Home Screen' }));
+    expect(screen.getByText('Hands-on tutorials')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Back to studio-test\.jpg/i }));
+    expect(screen.getByLabelText('Docked Tools Bar')).toBeTruthy();
+
+    // Closing the last open document automatically returns to UI1 Home Screen
+    fireEvent.click(screen.getByTitle('Close Active Document'));
+    expect(screen.getByRole('button', { name: 'New file' })).toBeTruthy();
+    expect(screen.queryByLabelText('Docked Tools Bar')).toBeNull();
+  });
+
+  it('supports Rulers On/Off toggle, two-finger touch pinch-to-zoom, line-mode wheel zoom, and left-docked tool interaction', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    const viewport = screen.getByTestId('canvas-stage-viewport');
+    expect(viewport.style.touchAction).toBe('none');
+
+    // Rulers default ON and can be toggled OFF & ON via the Options Bar Rulers button
+    expect(screen.getByRole('button', { name: 'Horizontal Canvas Ruler' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Vertical Canvas Ruler' })).toBeTruthy();
+
+    const rulersBtn = screen.getByRole('button', { name: 'Toggle Rulers' });
+    fireEvent.click(rulersBtn);
+    expect(screen.queryByRole('button', { name: 'Horizontal Canvas Ruler' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Vertical Canvas Ruler' })).toBeNull();
+
+    fireEvent.click(rulersBtn);
+    expect(screen.getByRole('button', { name: 'Horizontal Canvas Ruler' })).toBeTruthy();
+
+    // Line-mode mouse wheel (deltaMode: 1) zooms smoothly in and out
+    const zoomSelect = screen.getByLabelText('Canvas Zoom Percentage') as HTMLSelectElement;
+    expect(zoomSelect.value).toBe('100');
+    fireEvent.wheel(viewport, { deltaY: -3, deltaMode: 1 });
+    expect(Number(zoomSelect.value)).toBeGreaterThan(100);
+    fireEvent.wheel(viewport, { deltaY: 3, deltaMode: 1 });
+    fireEvent.wheel(viewport, { deltaY: 3, deltaMode: 1 });
+    fireEvent.wheel(viewport, { deltaY: 3, deltaMode: 1 });
+    expect(Number(zoomSelect.value)).toBeLessThan(100);
+
+    // Reset zoom and verify two-finger touch pinch-to-zoom
+    fireEvent.click(screen.getByRole('button', { name: 'Fit 100%' }));
+    expect(zoomSelect.value).toBe('100');
+
+    fireEvent.pointerDown(viewport, { pointerId: 1, clientX: 200, clientY: 200, pointerType: 'touch' });
+    fireEvent.pointerDown(viewport, { pointerId: 2, clientX: 260, clientY: 200, pointerType: 'touch' });
+    fireEvent.pointerMove(viewport, { pointerId: 1, clientX: 160, clientY: 200, pointerType: 'touch' });
+    fireEvent.pointerMove(viewport, { pointerId: 2, clientX: 300, clientY: 200, pointerType: 'touch' });
+    expect(Number(zoomSelect.value)).toBeGreaterThan(180);
+
+    fireEvent.pointerMove(viewport, { pointerId: 2, clientX: 220, clientY: 200, pointerType: 'touch' });
+    fireEvent.pointerMove(viewport, { pointerId: 1, clientX: 195, clientY: 200, pointerType: 'touch' });
+    expect(Number(zoomSelect.value)).toBeLessThan(100);
+
+    fireEvent.pointerUp(viewport, { pointerId: 1, pointerType: 'touch' });
+    fireEvent.pointerUp(viewport, { pointerId: 2, pointerType: 'touch' });
+
+    // Left-docked Zoom tool works on pasteboard click & Move/Crop/Brush arm cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Fit 100%' }));
+    const toolsBar = screen.getByLabelText('Docked Tools Bar');
+    fireEvent.click(within(toolsBar).getByTitle(/Zoom Tool/i));
+    expect(screen.getByTestId('active-tool').textContent).toBe('zoom');
+    fireEvent.pointerDown(viewport, { pointerId: 3, clientX: 240, clientY: 240 });
+    fireEvent.pointerUp(viewport, { pointerId: 3, clientX: 240, clientY: 240 });
+    expect(Number(zoomSelect.value)).toBeGreaterThan(100);
+
+    fireEvent.click(within(toolsBar).getByTitle(/Crop Tool/i));
+    expect(screen.getByTestId('active-tool').textContent).toBe('crop');
+    expect(screen.getByRole('button', { name: /Apply Crop/i })).toBeTruthy();
+
+    fireEvent.click(within(toolsBar).getByTitle(/Move \(V\)/i));
+    expect(screen.getByTestId('active-tool').textContent).toBe('move');
+  });
+
+  it('provides right-click canvas context menu and keyboard shortcuts (Copy, Cut, Paste, Layer via Copy/Cut, Fill, Clear) after selecting any canvas area or layer', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    const viewport = screen.getByTestId('canvas-stage-viewport');
+
+    // Select all canvas via Ctrl+A, then right-click canvas to inspect selection context menu
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Select & Mask/i })).toBeTruthy());
+
+    fireEvent.contextMenu(viewport, { clientX: 280, clientY: 220 });
+    const ctxMenu = await waitFor(() => screen.getByRole('menu', { name: 'Canvas Context Menu' }));
+    expect(within(ctxMenu).getByText('Copy Merged')).toBeTruthy();
+    expect(within(ctxMenu).getByText('Layer via Copy')).toBeTruthy();
+    expect(within(ctxMenu).getByText('Layer via Cut')).toBeTruthy();
+    expect(within(ctxMenu).getByText('Fill with Foreground')).toBeTruthy();
+    expect(within(ctxMenu).getByText('Stroke Selection')).toBeTruthy();
+    expect(within(ctxMenu).getByText('Clear Selected Pixels')).toBeTruthy();
+
+    // Escape closes the right-click Context Menu FIRST without wiping out the active selection
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Canvas Context Menu' })).toBeNull());
+    expect(screen.getByRole('button', { name: /Select & Mask/i })).toBeTruthy();
+
+    // Re-open right-click menu and trigger Copy -> creates clipboard, then Paste via Ctrl+V
+    fireEvent.contextMenu(viewport, { clientX: 280, clientY: 220 });
+    const ctxMenu2 = await waitFor(() => screen.getByRole('menu', { name: 'Canvas Context Menu' }));
+    fireEvent.click(within(ctxMenu2).getByText('Copy').closest('button')!);
+    await waitFor(() => expect(screen.getByTestId('toast-msg').textContent).toMatch(/Copied selection/i));
+    expect(screen.getByTestId('clipboard-source').textContent).not.toBe('empty');
+
+    const beforePasteLayers = Number(screen.getByTestId('layer-count').textContent);
+    fireEvent.keyDown(window, { key: 'v', ctrlKey: true });
+    await waitFor(() => expect(Number(screen.getByTestId('layer-count').textContent)).toBe(beforePasteLayers + 1));
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Pasted as new layer/i);
+
+    // Test Ctrl+Shift+C (Copy Merged) -> Ctrl+Shift+V (Paste in Place) on the pasted layer
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId('clipboard-source').textContent).toBe('Merged Canvas'));
+    fireEvent.keyDown(window, { key: 'v', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(Number(screen.getByTestId('layer-count').textContent)).toBe(beforePasteLayers + 2));
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Pasted in place/i);
+
+    // Test Layer via Copy (Ctrl+J) and Layer via Cut (Ctrl+Shift+J)
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    await waitFor(() => expect(Number(screen.getByTestId('layer-count').textContent)).toBe(beforePasteLayers + 3));
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(Number(screen.getByTestId('layer-count').textContent)).toBe(beforePasteLayers + 4));
+    expect(screen.getByTestId('selection-active').textContent).toBe('false');
+
+    // Test Cut (Ctrl+X) clears active selection and copies to clipboard
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    expect(screen.getByTestId('selection-active').textContent).toBe('true');
+    fireEvent.keyDown(window, { key: 'x', ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId('selection-active').textContent).toBe('false'));
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Cut selection/i);
+
+    // Test Delete clears selected region after selection
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Select & Mask/i })).toBeTruthy());
+    fireEvent.keyDown(window, { key: 'Delete' });
+    await waitFor(() => expect(screen.getByTestId('toast-msg').textContent).toMatch(/Cleared selection/i));
+  });
+
+  it('renders all 20 Photoshop left-toolbar groups, flyout sub-tools, and executes canvas actions', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    const toolsBar = screen.getByLabelText('Docked Tools Bar');
+    // Verify all 20 top-level Photoshop toolbar slots exist in order
+    const expectedSlots = [
+      /^Move \(V\)/i,
+      /^Rectangular Marquee Tool/i,
+      /^Lasso Tool/i,
+      /^Quick Selection Tool/i,
+      /^Crop Tool/i,
+      /^Eyedropper Tool/i,
+      /^Spot Healing Brush Tool/i,
+      /^Brush Tool/i,
+      /^Clone Stamp Tool/i,
+      /^History Brush Tool/i,
+      /^Eraser Tool/i,
+      /^Gradient Tool/i,
+      /^Blur Tool/i,
+      /^Dodge Tool/i,
+      /^Pen Tool/i,
+      /^Horizontal Type Tool/i,
+      /^Path Selection Tool/i,
+      /^Rectangle Tool/i,
+      /^Hand Tool/i,
+      /^Zoom Tool/i,
+    ];
+    for (const pattern of expectedSlots) {
+      expect(within(toolsBar).getByTitle(pattern)).toBeTruthy();
+    }
+
+    // 1. Dodge/Burn/Sponge flyout -> Burn Tool
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/^Dodge Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Burn Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('dodge-burn');
+
+    // 2. Shape flyout -> Polygon Tool
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/^Rectangle Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Polygon Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('shape');
+    expect(screen.getByRole('button', { name: 'polygon' })).toBeTruthy();
+
+    // 3. Marquee flyout -> Single Row Marquee executes a 1-row selection on canvas click
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/Rectangular Marquee Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Single Row Marquee Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('single-row-marquee');
+
+    const viewport = screen.getByTestId('canvas-stage-viewport');
+    const stage = viewport.querySelector('canvas') ?? viewport;
+    fireEvent.pointerDown(stage, { clientX: 200, clientY: 160, pointerId: 1 });
+    fireEvent.pointerUp(stage, { clientX: 200, clientY: 160, pointerId: 1 });
+    expect(screen.getByTestId('selection-active').textContent).toBe('true');
+
+    // 4. Eyedropper flyout -> Count Tool drops numbered badge on canvas
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/Eyedropper Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Count Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('count');
+    fireEvent.pointerDown(stage, { clientX: 210, clientY: 180, pointerId: 1 });
+    fireEvent.pointerUp(stage, { clientX: 210, clientY: 180, pointerId: 1 });
+    expect(screen.getByTestId('count-marker-pin').textContent).toBe('1');
+
+    // 5. Note Tool drops annotation note pin on canvas
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/Count Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Note Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('note');
+    fireEvent.pointerDown(stage, { clientX: 240, clientY: 190, pointerId: 1 });
+    fireEvent.pointerUp(stage, { clientX: 240, clientY: 190, pointerId: 1 });
+    expect(screen.getByTestId('canvas-note-pin')).toBeTruthy();
+
+    // 6. Hand flyout -> Rotate View Tool activates and shows Rotate options
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/Hand Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Rotate View Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('rotate-view');
+    expect(screen.getByRole('button', { name: /Reset View/i })).toBeTruthy();
+  });
 });
+
