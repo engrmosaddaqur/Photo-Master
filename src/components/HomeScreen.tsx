@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Home,
   Image as ImageIcon,
+  Images,
   LayoutTemplate,
   Lightbulb,
   Plus,
@@ -145,6 +146,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
     setActiveTool,
     setRightPanelTab,
     setRightPanelCollapsed,
+    openBatchModal,
     showToast,
   } = useEditor();
 
@@ -287,6 +289,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
           >
             <LayoutTemplate className="w-4 h-4 shrink-0" />
             <span>Templates</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openBatchModal(activeDoc ? [`doc-${activeDoc.id}`] : [])}
+            className="w-full px-3 py-2 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap"
+          >
+            <Images className="w-4 h-4 shrink-0 text-amber-500" />
+            <span>Batch Studio</span>
           </button>
         </nav>
 

@@ -16,6 +16,7 @@ import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { ExportModal } from '../components/ExportModal';
 import { MultiPhotoMergeModal } from '../components/MultiPhotoMergeModal';
+import { BatchProcessModal } from '../components/BatchProcessModal';
 import { AndroidWorkspace } from '../components/AndroidWorkspace';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
 
@@ -920,4 +921,72 @@ describe('UI Components Integration', () => {
     expect(screen.getByLabelText('Mobile Brush Size')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Liquify/i })).toBeTruthy();
   });
+
+  it('launches Universal Batch Photo Studio from Desktop Home & Mobile and supports presets, recipes, framing, and 8 export formats', async () => {
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <DesktopWorkspace />
+        <BatchProcessModal />
+      </EditorProvider>
+    );
+
+    // Home Screen exposes Batch Studio entry point directly
+    fireEvent.click(screen.getByRole('button', { name: 'Batch Studio' }));
+    expect(await screen.findByText('Universal Batch Photo Studio')).toBeTruthy();
+
+    // Quick Recipe selection applies 4:5 crop & framing automatically
+    const recipeSelect = screen.getByLabelText('Batch Recipe') as HTMLSelectElement;
+    fireEvent.change(recipeSelect, { target: { value: 'recipe-social-45' } });
+    expect(screen.getByText(/4:5 crop/i)).toBeTruthy();
+
+    // Preset & Color tab: Action Macro + Custom Grade modes & manual Exposure slider
+    fireEvent.click(screen.getByRole('button', { name: 'Action Macro' }));
+    expect(screen.getByLabelText('Select Action Macro')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Custom Grade' }));
+    const exposureSlider = screen.getByLabelText('Exposure') as HTMLInputElement;
+    fireEvent.change(exposureSlider, { target: { value: '24' } });
+    expect(exposureSlider.value).toBe('24');
+
+    // Size & Framing tab: Aspect crop, Max Edge, Rotate 90°, Watermark
+    fireEvent.click(screen.getByRole('button', { name: 'Size & Framing' }));
+    fireEvent.click(screen.getByRole('button', { name: '16:9' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Max Edge' }));
+    fireEvent.click(screen.getByRole('button', { name: '90°' }));
+    fireEvent.click(screen.getByLabelText('Batch Watermark Signature'));
+    expect(screen.getByLabelText('Watermark text')).toBeTruthy();
+
+    // Export & Metadata tab: 8 formats (TIFF/PSD), ICC profile, Trim marks, Rename
+    fireEvent.click(screen.getByRole('button', { name: 'Export & Metadata' }));
+    fireEvent.click(screen.getByRole('button', { name: 'TIFF' }));
+    expect(screen.getByLabelText('ICC Color Profile')).toBeTruthy();
+    expect(screen.getByLabelText('Include Print Trim & Crop Marks')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Batch Rename Output Files'));
+    expect(screen.getByText(/\.tiff/i)).toBeTruthy();
+
+    // Close Batch Studio, open active document, re-open Batch Studio, and Sync Active Photo
+    fireEvent.click(screen.getByLabelText('Close batch processor'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+    fireEvent.click(screen.getByRole('button', { name: 'Home Screen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Batch Studio' }));
+    const syncBtn = await screen.findByRole('button', { name: /Sync Active Photo/i });
+    fireEvent.click(syncBtn);
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Synced look & tone/i);
+    fireEvent.click(screen.getByLabelText('Close batch processor'));
+
+    cleanup();
+
+    // AndroidWorkspace exposes Batch Studio button on Home tab
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <AndroidWorkspace />
+        <BatchProcessModal />
+      </EditorProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Batch Studio' }));
+    expect(await screen.findByText('Universal Batch Photo Studio')).toBeTruthy();
+  });
 });
+

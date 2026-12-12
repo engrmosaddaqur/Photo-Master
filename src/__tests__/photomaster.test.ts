@@ -54,7 +54,18 @@ import {
   synthesizeSmudgeLayerBuffer,
   warpPerspectiveBuffer,
 } from '../services/pixelTools';
-import { buildBatchDocument, formatBatchFilename } from '../services/batchProcessor';
+import {
+  BUILTIN_BATCH_RECIPES,
+  buildBatchDocument,
+  computeBatchCropRect,
+  deleteCustomBatchRecipe,
+  formatBatchFilename,
+  loadSavedBatchRecipes,
+  mergeBatchAdjustments,
+  resolveActionMacroForBatch,
+  resolveBatchTargetSize,
+  saveCustomBatchRecipe,
+} from '../services/batchProcessor';
 import { extractExifFromJpegBytes, formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
 import { summarizeHistoryEntry } from '../panels/HistoryPanel';
 import { computeRgbHistogram } from '../components/RgbHistogram';
@@ -1773,3 +1784,109 @@ describe('Universal Tool Execution System: Homography, Bezier Masks, AA Flood Fi
     expect(resolveKeyboardShortcut({ key: 'Backspace', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('fill-background');
   });
 });
+
+describe('Universal Batch Photo Processing Engine', () => {
+  it('computes centered normalized CropRects across aspect ratios without mutating matching images', () => {
+    const crop45 = computeBatchCropRect(1600, 1200, '4:5');
+    expect(crop45).not.toBeNull();
+    expect(crop45!.width).toBeCloseTo(0.6, 3);
+    expect(crop45!.height).toBe(1);
+    expect(crop45!.x).toBeCloseTo(0.2, 3);
+    expect(crop45!.y).toBe(0);
+
+    const crop169 = computeBatchCropRect(1200, 1600, '16:9');
+    expect(crop169).not.toBeNull();
+    expect(crop169!.width).toBe(1);
+    expect(crop169!.height).toBeCloseTo((1200 / (16 / 9)) / 1600, 3);
+
+    expect(computeBatchCropRect(1080, 1350, '4:5')).toBeNull();
+    expect(computeBatchCropRect(1600, 1200, 'original')).toBeNull();
+  });
+
+  it('resolves output pixel dimensions across preset, max-edge, rotation, crop, and custom aspect inference', () => {
+    expect(resolveBatchTargetSize(1600, 1200, { resizeMode: 'original' })).toEqual({});
+
+    expect(
+      resolveBatchTargetSize(1600, 1200, {
+        resizeMode: 'preset',
+        resizePresetId: 'ig-portrait',
+      })
+    ).toEqual({ targetWidth: 1080, targetHeight: 1350 });
+
+    const squareRotated = resolveBatchTargetSize(2000, 1000, {
+      resizeMode: 'max-edge',
+      maxLongEdge: 1200,
+      aspectCrop: '1:1',
+      rotation90: 90,
+    });
+    expect(squareRotated).toEqual({ targetWidth: 1200, targetHeight: 1200 });
+
+    const widthOnly = resolveBatchTargetSize(1600, 800, {
+      resizeMode: 'custom',
+      targetWidth: 800,
+    });
+    expect(widthOnly).toEqual({ targetWidth: 800, targetHeight: 400 });
+  });
+
+  it('merges AI auto-enhance adjustments, manual tone overrides, transform, and macro metadata cleanly', async () => {
+    const merged = mergeBatchAdjustments(
+      { exposure: 12, contrast: 8 },
+      { exposure: 6, clarity: 18, saturation: 0 }
+    );
+    expect(merged).toEqual({ exposure: 18, contrast: 8, clarity: 18 });
+
+    const resolvedMacro = await resolveActionMacroForBatch({
+      macro: {
+        id: 'm-test',
+        name: 'Editorial Crisp',
+        steps: [
+          { kind: 'preset', label: 'Preset', payload: { presetId: 'cinema-teal-orange', intensity: 70 } },
+          { kind: 'adjustment', label: 'Clarity +15', payload: { clarity: 15 } },
+          { kind: 'rotate', label: 'Rotate 90', payload: { rotation90: 90 } },
+        ],
+      },
+      allPresets: BUILTIN_PRESETS,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    expect(resolvedMacro.preset?.id).toBe('cinema-teal-orange');
+    expect(resolvedMacro.presetIntensity).toBe(70);
+    expect(resolvedMacro.adjustments.clarity).toBe(15);
+    expect(resolvedMacro.rotation90).toBe(90);
+
+    const doc = buildBatchDocument({
+      name: 'editorial.jpg',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1600,
+      height: 1200,
+      preset: BUILTIN_PRESETS[0],
+      presetIntensity: 75,
+      autoEnhanceParams: { exposure: 10 },
+      autoEnhanceMode: 'balanced',
+      manualOverrides: { clarity: 14 },
+      macroName: 'Editorial Crisp',
+      crop: { x: 0.2, y: 0, width: 0.6, height: 1 },
+      transform: { rotation90: 90, flipH: true },
+    });
+    expect(doc.manualAdjustments).toEqual({ exposure: 10, clarity: 14 });
+    expect(doc.transform?.rotation90).toBe(90);
+    expect(doc.transform?.flipH).toBe(true);
+    expect(doc.crop?.width).toBeCloseTo(0.6, 3);
+    expect(doc.history[0].label).toContain('Macro (Editorial Crisp)');
+    expect(doc.history[0].label).toContain('Custom Tone');
+  });
+
+  it('persists and deletes custom universal batch recipes and ships built-in recipes', () => {
+    expect(BUILTIN_BATCH_RECIPES.length).toBeGreaterThanOrEqual(4);
+    const saved = saveCustomBatchRecipe({
+      name: 'Client Print Pack',
+      description: '300 DPI TIFF with bleed',
+      config: { mode: 'preset', exportFormat: 'tiff', dpi: 300, bleedMm: 3 },
+    });
+    const loaded = loadSavedBatchRecipes();
+    expect(loaded.some((r) => r.id === saved.id && r.name === 'Client Print Pack')).toBe(true);
+
+    const afterDelete = deleteCustomBatchRecipe(saved.id);
+    expect(afterDelete.some((r) => r.id === saved.id)).toBe(false);
+  });
+});
+

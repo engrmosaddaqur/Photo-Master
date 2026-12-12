@@ -296,6 +296,12 @@ export const AndroidWorkspace: React.FC = () => {
               <Images className="w-3.5 h-3.5 text-amber-500" /> Multi-Merge
             </button>
             <button
+              onClick={() => openBatchModal(activeDoc ? [`doc-${activeDoc.id}`] : [])}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Images className="w-3.5 h-3.5 text-sky-500" /> Batch Studio
+            </button>
+            <button
               onClick={async () => {
                 const sugs = await runAutoCropAnalysis();
                 if (sugs[0]) applyAutoCropSuggestion(sugs[0]);
@@ -563,6 +569,12 @@ export const AndroidWorkspace: React.FC = () => {
                     className="min-h-[44px] px-5 rounded-xl bg-amber-500 text-zinc-950 text-sm font-semibold"
                   >
                     Start Editing
+                  </button>
+                  <button
+                    onClick={() => openBatchModal(activeDoc ? [`doc-${activeDoc.id}`] : [])}
+                    className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-sm font-medium flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Images className="w-4 h-4 text-amber-500" /> Batch Studio
                   </button>
                   {activeDoc && (
                     <button

@@ -78,9 +78,13 @@ export async function deleteProjectFromDb(id: string): Promise<void> {
   }
 }
 
+const MEMORY_META_FALLBACK = new Map<string, string>();
+
 export async function saveMetaValue<T>(key: string, value: T): Promise<void> {
+  const serialized = JSON.stringify(value);
+  MEMORY_META_FALLBACK.set(key, serialized);
   try {
-    localStorage.setItem(`pm_${key}`, JSON.stringify(value));
+    localStorage.setItem(`pm_${key}`, serialized);
   } catch {
     // ignore
   }
@@ -100,10 +104,19 @@ export async function saveMetaValue<T>(key: string, value: T): Promise<void> {
 export function loadLocalMeta<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(`pm_${key}`);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    if (raw) return JSON.parse(raw) as T;
   } catch {
-    return fallback;
+    // fallback to memory map
   }
+  const mem = MEMORY_META_FALLBACK.get(key);
+  if (mem !== undefined) {
+    try {
+      return JSON.parse(mem) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
 }
 
 export function saveCustomPresetsLocal(presets: PresetDefinition[]): void {
