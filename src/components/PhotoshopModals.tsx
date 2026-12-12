@@ -550,11 +550,12 @@ export const CanvasSizeModal: React.FC = () => {
 export const LiquifyModal: React.FC = () => {
   const { activeDoc, liquifyModalOpen, setLiquifyModalOpen, applyLiquifyResult } = useEditor();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [mode, setMode] = useState<'push' | 'bloat' | 'pucker'>('push');
+  const [mode, setMode] = useState<'push' | 'bloat' | 'pucker' | 'twirl-cw' | 'twirl-ccw'>('push');
   const [radius, setRadius] = useState(0.14);
   const [strength, setStrength] = useState(0.6);
   const [opsCount, setOpsCount] = useState(0);
   const [isApplying, setIsApplying] = useState(false);
+  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
 
   const previewBufferRef = useRef<{
     orig: Uint8ClampedArray;
@@ -634,14 +635,16 @@ export const LiquifyModal: React.FC = () => {
     draggingRef.current = true;
     const pt = getNormPoint(e);
     lastPtRef.current = pt;
-    if (mode === 'bloat' || mode === 'pucker') {
+    setHoverPos(pt);
+    if (mode !== 'push') {
       applySinglePreviewOp({ x: pt.x, y: pt.y, dx: 0, dy: 0, radius, mode, strength });
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!draggingRef.current || !lastPtRef.current) return;
     const pt = getNormPoint(e);
+    setHoverPos(pt);
+    if (!draggingRef.current || !lastPtRef.current) return;
     const dx = pt.x - lastPtRef.current.x;
     const dy = pt.y - lastPtRef.current.y;
     if (Math.hypot(dx, dy) < 0.008) return;
@@ -734,14 +737,28 @@ export const LiquifyModal: React.FC = () => {
 
         <div className="p-4 flex flex-col md:flex-row gap-4 flex-1 overflow-y-auto items-center justify-center">
           <div className="flex-1 flex items-center justify-center bg-zinc-100 dark:bg-zinc-950 rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 min-h-[300px]">
-            <canvas
-              ref={canvasRef}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              className="max-w-full max-h-[440px] rounded shadow-lg cursor-crosshair touch-none"
-            />
+            <div className="relative inline-block">
+              <canvas
+                ref={canvasRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                onPointerLeave={() => setHoverPos(null)}
+                className="max-w-full max-h-[440px] rounded shadow-lg cursor-crosshair touch-none block"
+              />
+              {hoverPos && (
+                <div
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+                  style={{
+                    left: `${hoverPos.x * 100}%`,
+                    top: `${hoverPos.y * 100}%`,
+                    width: `${Math.round(radius * 200)}%`,
+                    aspectRatio: '1 / 1',
+                  }}
+                />
+              )}
+            </div>
           </div>
 
           <div className="w-full md:w-56 shrink-0 space-y-4 text-xs">
@@ -750,18 +767,24 @@ export const LiquifyModal: React.FC = () => {
                 Warp Tool
               </div>
               <div className="grid grid-cols-3 gap-1">
-                {(['push', 'bloat', 'pucker'] as const).map((m) => (
+                {([
+                  ['push', 'Push'],
+                  ['bloat', 'Bloat'],
+                  ['pucker', 'Pucker'],
+                  ['twirl-cw', 'Twirl CW'],
+                  ['twirl-ccw', 'Twirl CCW'],
+                ] as const).map(([id, label]) => (
                   <button
-                    key={m}
+                    key={id}
                     type="button"
-                    onClick={() => setMode(m)}
-                    className={`py-1.5 px-2 rounded-lg border capitalize font-medium ${
-                      mode === m
+                    onClick={() => setMode(id)}
+                    className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-medium ${
+                      mode === id
                         ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
                         : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
                     }`}
                   >
-                    {m}
+                    {label}
                   </button>
                 ))}
               </div>

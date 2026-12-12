@@ -9,6 +9,8 @@ import {
   triggerBlobDownload,
 } from '../export/exporter';
 
+import { PrintIccProfile } from '../services/proFormats';
+
 const TEMPLATE_TOKENS = ['{name}', '{preset}', '{w}', '{h}', '{date}'];
 
 export const ExportModal: React.FC = () => {
@@ -19,6 +21,10 @@ export const ExportModal: React.FC = () => {
   const [customWidth, setCustomWidth] = useState<number>(0);
   const [customHeight, setCustomHeight] = useState<number>(0);
   const [dpi, setDpi] = useState<number>(300);
+  const [iccProfile, setIccProfile] = useState<PrintIccProfile>('srgb');
+  const [bleedMm, setBleedMm] = useState<number>(0);
+  const [cropMarks, setCropMarks] = useState<boolean>(false);
+  const [selectedArtboardId, setSelectedArtboardId] = useState<string>('');
   const [transparentBg, setTransparentBg] = useState<boolean>(false);
   const [filenameTemplate, setFilenameTemplate] = useState<string>('{name}-photomaster');
   const [outputSharpen, setOutputSharpen] = useState<boolean>(false);
@@ -56,13 +62,15 @@ export const ExportModal: React.FC = () => {
     if (!exportModalOpen || !activeDoc) return;
     const pixels = (customWidth || activeDoc.width) * (customHeight || activeDoc.height);
     const bytesPerPixel =
-      format === 'bmp' || format === 'tiff'
+      format === 'bmp' || format === 'tiff' || format === 'psd'
         ? 3
         : format === 'png'
           ? 1.4
-          : format === 'pdf'
-            ? 0.45
-            : (quality / 100) * 0.48;
+          : format === 'svg'
+            ? 0.9
+            : format === 'pdf'
+              ? 0.45
+              : (quality / 100) * 0.48;
     setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel) / 1024)));
   }, [exportModalOpen, activeDoc, customWidth, customHeight, format, quality]);
 
@@ -88,6 +96,11 @@ export const ExportModal: React.FC = () => {
         filenameTemplate,
         presetName: activePreset?.name,
         sharpen: outputSharpen,
+        iccProfile,
+        bleedMm,
+        cropMarks,
+        dpi,
+        artboardId: selectedArtboardId || undefined,
         watermark: watermarkEnabled
           ? {
               enabled: true,
@@ -130,6 +143,7 @@ export const ExportModal: React.FC = () => {
           </div>
           <button
             type="button"
+            aria-label="Close export"
             onClick={() => setExportModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >
@@ -143,8 +157,8 @@ export const ExportModal: React.FC = () => {
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
               File Format
             </label>
-            <div className="grid grid-cols-6 gap-1.5">
-              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf'] as ExportFormat[]).map((f) => (
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg'] as ExportFormat[]).map((f) => (
                 <button
                   type="button"
                   key={f}
@@ -160,6 +174,38 @@ export const ExportModal: React.FC = () => {
               ))}
             </div>
           </div>
+
+          {(activeDoc.artboards?.length ?? 0) > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">
+                Target Artboard
+              </label>
+              <select
+                aria-label="Target Artboard"
+                value={selectedArtboardId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedArtboardId(id);
+                  const found = activeDoc.artboards?.find((ab) => ab.id === id);
+                  if (found) {
+                    setCustomWidth(Math.max(16, Math.round(found.width * activeDoc.width)));
+                    setCustomHeight(Math.max(16, Math.round(found.height * activeDoc.height)));
+                  } else {
+                    setCustomWidth(activeDoc.width);
+                    setCustomHeight(activeDoc.height);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 text-xs"
+              >
+                <option value="">Entire Document ({activeDoc.width}×{activeDoc.height})</option>
+                {activeDoc.artboards?.map((ab) => (
+                  <option key={ab.id} value={ab.id}>
+                    {ab.name} ({Math.round(ab.width * activeDoc.width)}×{Math.round(ab.height * activeDoc.height)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Filename Token Template */}
           <div className="space-y-1.5">
@@ -288,6 +334,53 @@ export const ExportModal: React.FC = () => {
               </label>
             )}
           </div>
+
+          {/* Print & Color Prep */}
+          {format !== 'psd' && format !== 'svg' && (
+            <div className="p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+              <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                Print & Color Space Prep
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">ICC Color Profile</label>
+                  <select
+                    aria-label="ICC Color Profile"
+                    value={iccProfile}
+                    onChange={(e) => setIccProfile(e.target.value as PrintIccProfile)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="srgb">sRGB IEC61966-2.1</option>
+                    <option value="display-p3">Display P3 Wide Gamut</option>
+                    <option value="adobe-rgb">Adobe RGB (1998)</option>
+                    <option value="cmyk-fogra39">Coated CMYK FOGRA39</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Bleed Margin</label>
+                  <select
+                    aria-label="Bleed Margin"
+                    value={bleedMm}
+                    onChange={(e) => setBleedMm(Number(e.target.value))}
+                    className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+                  >
+                    <option value={0}>0 mm (No Bleed)</option>
+                    <option value={3}>3 mm (Standard Print)</option>
+                    <option value={5}>5 mm (Heavy Press)</option>
+                  </select>
+                </div>
+              </div>
+              <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                <span>Include Trim & Crop Marks</span>
+                <input
+                  type="checkbox"
+                  checked={cropMarks}
+                  onChange={(e) => setCropMarks(e.target.checked)}
+                  className="accent-amber-500 w-4 h-4"
+                />
+              </label>
+            </div>
+          )}
 
           {/* Watermark Overlay */}
           <div className="p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2">

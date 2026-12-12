@@ -97,6 +97,8 @@ export type WorkerOpRequest =
         contrast: number;
         shiftEdge: number;
         invert?: boolean;
+        hairEdgeBoost?: number;
+        decontaminateColors?: boolean;
       };
     }
   | {

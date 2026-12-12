@@ -103,6 +103,7 @@ export const LayersPanel: React.FC = () => {
     toggleSelectLayerMulti,
     convertLayerToSmartObject,
     setSelectAndMaskModalOpen,
+    runFrequencySeparation,
   } = useEditor();
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -422,8 +423,8 @@ export const LayersPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* Mask Painting, fx Styles & Auto-Blend Row */}
-          <div className="flex items-center gap-1 pt-0.5">
+          {/* Mask Painting, fx Styles, Frequency Separation & Auto-Blend Row */}
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
             <button
               type="button"
               onClick={() => handleAutoBlend()}
@@ -432,7 +433,15 @@ export const LayersPanel: React.FC = () => {
               className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-amber-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-amber-500/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Blend className="w-3 h-3 text-amber-500" />
-              {isBlending ? 'Blending...' : 'Auto-Blend Stacked Layers'}
+              {isBlending ? 'Blending...' : 'Auto-Blend'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runFrequencySeparation()}
+              title="Split Portrait into Low Frequency (Tone) & High Frequency (Texture) Retouch Layers"
+              className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-sky-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-sky-500/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+            >
+              Freq Sep
             </button>
             <button
               type="button"

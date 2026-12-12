@@ -8,10 +8,13 @@ import {
   ActionMacroStep,
   AlignLayerMode,
   AndroidTabId,
+  AppLanguage,
+  ArtboardItem,
   AutoCropSuggestion,
   AutoEnhanceMode,
   BezierAnchor,
   BlendMode,
+  BrushPresetItem,
   CanvasClipboardData,
   CanvasGuide,
   ChannelVisibility,
@@ -29,6 +32,7 @@ import {
   PresetDefinition,
   PresetParameters,
   PresetRecommendation,
+  PressureCurveMode,
   ProofProfile,
   RecommendationSummary,
   RightPanelTab,
@@ -78,8 +82,10 @@ import { renderDocumentToCanvas } from '../layers/compositor';
 import {
   BUILTIN_ACTION_MACROS,
   CanvasAnchor9,
+  combineVectorPathsBoolean,
   computeAlignedLayerPositions,
   createBlankDocumentDataUrl,
+  createFrequencySeparationBuffers,
   invertSelectionMask,
   modifySelectionBounds,
   resizeDataUrlCanvasBounds,
@@ -103,6 +109,30 @@ import {
   pushGlobalHistoryEntry,
   stepGlobalHistory,
 } from './historyManager';
+import { getLanguageDir } from '../i18n/translations';
+import {
+  isGpuAccelerationEnabled as getEngineGpuEnabled,
+  setGpuAccelerationEnabled as setEngineGpuEnabled,
+} from '../preset-engine/webglEngine';
+import {
+  ExtractedRawPayload,
+  RawDevelopSettings,
+  extractRawFilePreviewAndMetadata,
+  isPsdFilename,
+  isRawCameraFilename,
+  isSvgFilename,
+  parsePsdToDocument,
+  parseSvgToLayers,
+  rgbaPixelsToDataUrl,
+} from '../services/proFormats';
+import {
+  BUILTIN_BRUSH_PRESETS,
+  parseAbrBrushFile,
+} from '../services/brushLibrary';
+import {
+  parseWorkspaceSyncPackage,
+  serializeWorkspaceSyncPackage,
+} from '../services/workspaceSync';
 
 export interface AiDenoiseResult {
   recommendedDenoise: number;
@@ -125,6 +155,10 @@ interface EditorContextValue {
   setAndroidTab: (t: AndroidTabId) => void;
   androidEditorOpen: boolean;
   setAndroidEditorOpen: (open: boolean) => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
+  gpuAccelerationEnabled: boolean;
+  setGpuAccelerationEnabled: (v: boolean) => void;
 
   // Documents & Projects
   documents: PhotoDocument[];
@@ -246,6 +280,13 @@ interface EditorContextValue {
   setBrushBlendMode: (m: BlendMode) => void;
   pressureSensitivity: boolean;
   setPressureSensitivity: (v: boolean) => void;
+  pressureCurve: PressureCurveMode;
+  setPressureCurve: (c: PressureCurveMode) => void;
+  brushPresets: BrushPresetItem[];
+  customBrushes: BrushPresetItem[];
+  activeBrushPresetId: string;
+  applyBrushPreset: (id: string) => void;
+  importAbrOrBrushFile: (file: File) => Promise<number>;
   eyedropperSampleSize: EyedropperSampleSize;
   setEyedropperSampleSize: (s: EyedropperSampleSize) => void;
   cloneSampleAllLayers: boolean;
@@ -260,6 +301,8 @@ interface EditorContextValue {
   setAutoSelectLayer: (v: boolean) => void;
   proofProfile: ProofProfile;
   setProofProfile: (p: ProofProfile) => void;
+  showGamutWarning: boolean;
+  setShowGamutWarning: (v: boolean) => void;
   dodgeBurnMode: 'dodge' | 'burn' | 'sponge';
   setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
   quickMaskMode: boolean;
@@ -337,6 +380,12 @@ interface EditorContextValue {
   fillSavedPath: (pathId: string) => Promise<void>;
   selectionFromSavedPath: (pathId: string) => void;
   deleteSavedPath: (pathId: string) => void;
+  combinePathsBoolean: (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect') => void;
+  convertPathToVectorMask: (pathId: string) => void;
+  addArtboard: (name?: string, widthRatio?: number, heightRatio?: number) => void;
+  selectArtboard: (id: string | null) => void;
+  deleteArtboard: (id: string) => void;
+  runFrequencySeparation: () => Promise<void>;
   applyLiquifyResult: (dataUrl: string) => void;
   actionMacros: ActionMacro[];
   isRecordingAction: boolean;
@@ -421,6 +470,22 @@ interface EditorContextValue {
   setLiquifyModalOpen: (v: boolean) => void;
   selectAndMaskModalOpen: boolean;
   setSelectAndMaskModalOpen: (v: boolean) => void;
+  rawDevelopModalOpen: boolean;
+  setRawDevelopModalOpen: (v: boolean) => void;
+  pendingRawImport: ExtractedRawPayload | null;
+  setPendingRawImport: (p: ExtractedRawPayload | null) => void;
+  openDevelopedRawDocument: (opts: {
+    fileName: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    cameraMakeModel?: string;
+    rawSettings?: RawDevelopSettings;
+  }) => void;
+  multiMergeModalOpen: boolean;
+  setMultiMergeModalOpen: (v: boolean) => void;
+  exportWorkspaceSync: () => string;
+  importWorkspaceSync: (rawJson: string) => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
 }
@@ -523,6 +588,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [brushSmoothing, setBrushSmoothing] = useState<number>(50);
   const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>('source-over');
   const [pressureSensitivity, setPressureSensitivity] = useState<boolean>(true);
+  const [pressureCurve, setPressureCurve] = useState<PressureCurveMode>(() =>
+    loadLocalMeta<PressureCurveMode>('pressure_curve', 'linear')
+  );
+  const [customBrushes, setCustomBrushes] = useState<BrushPresetItem[]>(() =>
+    loadLocalMeta<BrushPresetItem[]>('custom_brushes', [])
+  );
+  const [activeBrushPresetId, setActiveBrushPresetId] = useState<string>('brush-soft-round');
+  const [language, setLanguageState] = useState<AppLanguage>(() =>
+    loadLocalMeta<AppLanguage>('app_language', 'en')
+  );
+  const [gpuAccelerationEnabled, setGpuAccelerationState] = useState<boolean>(() => {
+    const stored = loadLocalMeta<boolean>('gpu_acceleration', true);
+    setEngineGpuEnabled(stored);
+    return getEngineGpuEnabled();
+  });
+  const [showGamutWarning, setShowGamutWarning] = useState<boolean>(false);
   const [eyedropperSampleSize, setEyedropperSampleSize] = useState<EyedropperSampleSize>('point');
   const [cloneSampleAllLayers, setCloneSampleAllLayers] = useState<boolean>(true);
   const [cloneAligned, setCloneAligned] = useState<boolean>(true);
@@ -606,6 +687,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [canvasSizeModalOpen, setCanvasSizeModalOpen] = useState<boolean>(false);
   const [liquifyModalOpen, setLiquifyModalOpen] = useState<boolean>(false);
   const [selectAndMaskModalOpen, setSelectAndMaskModalOpen] = useState<boolean>(false);
+  const [rawDevelopModalOpen, setRawDevelopModalOpen] = useState<boolean>(false);
+  const [pendingRawImport, setPendingRawImport] = useState<ExtractedRawPayload | null>(null);
+  const [multiMergeModalOpen, setMultiMergeModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -723,6 +807,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     saveMetaValue('theme', theme);
   }, [resolvedTheme, theme]);
+
+  // Language & RTL sync with <html> attributes
+  useEffect(() => {
+    const root = document.documentElement;
+    root.lang = language;
+    root.dir = getLanguageDir(language);
+    saveMetaValue('app_language', language);
+  }, [language]);
+
+  const setLanguage = useCallback((lang: AppLanguage) => {
+    setLanguageState(lang);
+  }, []);
+
+  const setGpuAccelerationEnabled = useCallback((v: boolean) => {
+    setEngineGpuEnabled(v);
+    setGpuAccelerationState(v);
+    saveMetaValue('gpu_acceleration', v);
+  }, []);
+
+  const setPressureCurvePersisted = useCallback((c: PressureCurveMode) => {
+    setPressureCurve(c);
+    saveMetaValue('pressure_curve', c);
+  }, []);
 
   const setThemeMode = useCallback(
     (m: ThemeMode) => {
@@ -1068,10 +1175,116 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [recordGlobalHistory, showToast]
   );
 
+  const openDevelopedRawDocument = useCallback(
+    (opts: {
+      fileName: string;
+      dataUrl: string;
+      width: number;
+      height: number;
+      cameraMakeModel?: string;
+    }) => {
+      const doc = createDocumentFromData(opts.fileName, opts.dataUrl, opts.width, opts.height);
+      if (opts.cameraMakeModel) {
+        doc.exif = { cameraMakeModel: opts.cameraMakeModel };
+      }
+      const nextDocs = [...documentsRef.current, doc];
+      documentsRef.current = nextDocs;
+      activeDocIdRef.current = doc.id;
+      setDocuments(nextDocs);
+      setActiveDocId(doc.id);
+      setShowHomeScreen(false);
+      setAndroidEditorOpen(true);
+      recordGlobalHistory({ label: `Open ${opts.fileName}`, kind: 'image', doc });
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      showToast(`Opened ${opts.fileName}`);
+    },
+    [recordGlobalHistory, showToast]
+  );
+
+  const exportWorkspaceSync = useCallback(() => {
+    return serializeWorkspaceSyncPackage({
+      settings: {
+        theme,
+        language,
+        gpuAccelerationEnabled,
+        pressureCurve,
+        showRulers,
+      },
+      customPresets,
+      customBrushes,
+      customActionMacros,
+      projects: savedProjects,
+    });
+  }, [
+    customActionMacros,
+    customBrushes,
+    customPresets,
+    gpuAccelerationEnabled,
+    language,
+    pressureCurve,
+    savedProjects,
+    showRulers,
+    theme,
+  ]);
+
+  const importWorkspaceSync = useCallback(
+    (rawJson: string) => {
+      const pkg = parseWorkspaceSyncPackage(rawJson);
+      setTheme(pkg.settings.theme);
+      setLanguageState(pkg.settings.language);
+      setGpuAccelerationEnabled(pkg.settings.gpuAccelerationEnabled);
+      setPressureCurvePersisted(pkg.settings.pressureCurve);
+      setShowRulers(pkg.settings.showRulers);
+
+      if (pkg.customPresets.length > 0) {
+        setCustomPresets((prev) => {
+          const ids = new Set(prev.map((p) => p.id));
+          const merged = [...prev, ...pkg.customPresets.filter((p) => !ids.has(p.id))];
+          saveCustomPresetsLocal(merged);
+          return merged;
+        });
+      }
+      if (pkg.customBrushes.length > 0) {
+        setCustomBrushes((prev) => {
+          const ids = new Set(prev.map((b) => b.id));
+          const merged = [...prev, ...pkg.customBrushes.filter((b) => !ids.has(b.id))];
+          saveMetaValue('custom_brushes', merged);
+          return merged;
+        });
+      }
+      if (pkg.customActionMacros.length > 0) {
+        setCustomActionMacros((prev) => {
+          const ids = new Set(prev.map((m) => m.id));
+          const merged = [...prev, ...pkg.customActionMacros.filter((m) => !ids.has(m.id))];
+          saveMetaValue('custom_action_macros', merged);
+          return merged;
+        });
+      }
+      if (pkg.projects.length > 0) {
+        pkg.projects.forEach((p) => saveProjectToDb(p));
+        setSavedProjects((prev) => {
+          const ids = new Set(prev.map((p) => p.id));
+          return [...pkg.projects.filter((p) => !ids.has(p.id)), ...prev];
+        });
+      }
+      showToast(
+        `Synced workspace from ${pkg.deviceLabel} (${pkg.customPresets.length} presets, ${pkg.projects.length} projects)`
+      );
+    },
+    [setGpuAccelerationEnabled, setPressureCurvePersisted, showToast]
+  );
+
   const importImageFiles = useCallback(async (files: FileList | File[]) => {
     const arr = Array.from(files);
     for (const file of arr) {
-      if (file.name.toLowerCase().endsWith('.pmaster')) {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.pmsync')) {
+        const text = await file.text();
+        importWorkspaceSync(text);
+        continue;
+      }
+      if (lowerName.endsWith('.pmaster')) {
         const text = await file.text();
         const parsed = parsePmasterProject(text);
         const restored: PhotoDocument = {
@@ -1088,6 +1301,52 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setShowHomeScreen(false);
         recordGlobalHistory({ label: `Open ${restored.name}`, kind: 'image', doc: restored });
         showToast(`Opened project ${restored.name}`);
+        continue;
+      }
+      if (isPsdFilename(file.name)) {
+        const buf = await file.arrayBuffer();
+        const parsed = await parsePsdToDocument(buf, file.name);
+        const psdDoc = createDocumentFromData(file.name, parsed.originalDataUrl, parsed.width, parsed.height);
+        if (parsed.layers.length > 0) {
+          psdDoc.layers = parsed.layers;
+          psdDoc.selectedLayerId = parsed.layers[0].id;
+        }
+        const nextDocs = [...documentsRef.current, psdDoc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = psdDoc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(psdDoc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open PSD ${psdDoc.name}`, kind: 'image', doc: psdDoc });
+        showToast(`Opened PSD (${psdDoc.layers.length} layers)`);
+        continue;
+      }
+      if (isSvgFilename(file.name)) {
+        const svgText = await file.text();
+        const parsed = await parseSvgToLayers(svgText, file.name);
+        const doc = createDocumentFromData(file.name, parsed.originalDataUrl, parsed.width, parsed.height);
+        if (parsed.layers.length > 0) {
+          doc.layers = [...parsed.layers, ...doc.layers];
+          doc.selectedLayerId = parsed.layers[0].id;
+        }
+        const nextDocs = [...documentsRef.current, doc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = doc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(doc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open SVG ${file.name}`, kind: 'image', doc });
+        showToast(`Imported SVG (${parsed.layers.length} element layers)`);
+        continue;
+      }
+      if (isRawCameraFilename(file.name)) {
+        const buf = await file.arrayBuffer();
+        const extracted = await extractRawFilePreviewAndMetadata(buf, file.name);
+        setPendingRawImport(extracted);
+        setRawDevelopModalOpen(true);
+        showToast(`Loaded RAW ${file.name} into Develop Studio`);
         continue;
       }
       const loaded = await fileToDataUrl(file, 2200);
@@ -1112,7 +1371,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : `Imported ${loaded.name}`
       );
     }
-  }, [recordGlobalHistory, showToast]);
+  }, [importWorkspaceSync, recordGlobalHistory, showToast]);
 
   const closeDocument = useCallback((id: string) => {
     const next = documentsRef.current.filter((d) => d.id !== id);
@@ -3383,6 +3642,228 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc]
   );
 
+  const combinePathsBoolean = useCallback(
+    (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect') => {
+      if (!activeDoc) return;
+      const a = activeDoc.savedPaths?.find((p) => p.id === pathAId);
+      const b = activeDoc.savedPaths?.find((p) => p.id === pathBId);
+      if (!a || !b) return;
+      const resultPts = combineVectorPathsBoolean(a.points, b.points, op);
+      if (resultPts.length < 3) {
+        showToast(`Boolean ${op} produced an empty region`);
+        return;
+      }
+      const nextPath: VectorPathItem = {
+        id: makeId('path'),
+        name: `${a.name} ${op.toUpperCase()} ${b.name}`,
+        points: resultPts,
+        closed: true,
+        createdAt: Date.now(),
+      };
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          savedPaths: [nextPath, ...(doc.savedPaths ?? [])],
+        }),
+        `Path Boolean: ${op}`
+      );
+      showToast(`Created boolean path (${op})`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const convertPathToVectorMask = useCallback(
+    (pathId: string) => {
+      if (!activeDoc) return;
+      const p = activeDoc.savedPaths?.find((item) => item.id === pathId);
+      if (!p || p.points.length < 3) return;
+      const mask = rasterizeBezierSelectionMask(p.points, true, 160, 160);
+      const rgba = new Uint8ClampedArray(160 * 160 * 4);
+      for (let i = 0; i < 160 * 160; i++) {
+        const p4 = i * 4;
+        rgba[p4] = 255;
+        rgba[p4 + 1] = 255;
+        rgba[p4 + 2] = 255;
+        rgba[p4 + 3] = mask[i] ? 255 : 0;
+      }
+      const maskUrl = rgbaPixelsToDataUrl(rgba, 160, 160);
+      const targetId = activeDoc.selectedLayerId ?? activeDoc.layers[0]?.id;
+      if (!targetId) return;
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) =>
+            l.id === targetId
+              ? { ...l, hasMask: true, maskEnabled: true, maskDataUrl: maskUrl }
+              : l
+          ),
+        }),
+        `Vector Mask: ${p.name}`
+      );
+      showToast(`Applied "${p.name}" as layer mask`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const addArtboard = useCallback(
+    (name?: string, widthRatio = 0.44, heightRatio = 0.72) => {
+      if (!activeDoc) return;
+      const existing = activeDoc.artboards ?? [];
+      const idx = existing.length;
+      const ab: ArtboardItem = {
+        id: makeId('ab'),
+        name: name?.trim() || `Artboard ${idx + 1}`,
+        x: idx === 0 ? 0.04 : Math.min(0.54, 0.04 + (idx % 2) * 0.48),
+        y: idx < 2 ? 0.08 : 0.14,
+        width: Math.max(0.15, Math.min(0.95, widthRatio)),
+        height: Math.max(0.15, Math.min(0.95, heightRatio)),
+        backgroundColor: '#ffffff',
+      };
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          artboards: [...(doc.artboards ?? []), ab],
+          activeArtboardId: ab.id,
+        }),
+        `Add ${ab.name}`
+      );
+      showToast(`Added ${ab.name}`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const selectArtboard = useCallback(
+    (id: string | null) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        activeArtboardId: id ?? undefined,
+      }));
+    },
+    [mutateActiveDoc]
+  );
+
+  const deleteArtboard = useCallback(
+    (id: string) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          artboards: (doc.artboards ?? []).filter((a) => a.id !== id),
+          activeArtboardId: doc.activeArtboardId === id ? undefined : doc.activeArtboardId,
+        }),
+        'Delete Artboard'
+      );
+    },
+    [mutateActiveDoc]
+  );
+
+  const runFrequencySeparation = useCallback(async () => {
+    if (!activeDoc) return;
+    const img = await loadImageElement(activeDoc.originalDataUrl);
+    const maxDim = 960;
+    const sc = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(32, Math.round(img.width * sc));
+    const h = Math.max(32, Math.round(img.height * sc));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, w, h);
+    const src = ctx.getImageData(0, 0, w, h);
+    const { lowFreq, highFreq } = createFrequencySeparationBuffers(src.data, w, h, 5);
+    const lowUrl = rgbaPixelsToDataUrl(lowFreq, w, h);
+    const highUrl = rgbaPixelsToDataUrl(highFreq, w, h);
+
+    const lowId = makeId('layer');
+    const highId = makeId('layer');
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        layers: [
+          {
+            id: highId,
+            name: 'High Frequency (Texture)',
+            type: 'image',
+            visible: true,
+            locked: false,
+            opacity: 85,
+            blendMode: 'hard-light',
+            rasterDataUrl: highUrl,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+          },
+          {
+            id: lowId,
+            name: 'Low Frequency (Color/Tone)',
+            type: 'image',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+            rasterDataUrl: lowUrl,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+          },
+          ...doc.layers,
+        ],
+        selectedLayerId: lowId,
+      }),
+      'Filter: Frequency Separation'
+    );
+    showToast('Created Low (Tone) & High (Texture) Frequency Separation layers');
+  }, [activeDoc, mutateActiveDoc, showToast]);
+
+  const brushPresets = useMemo(
+    () => [...customBrushes, ...BUILTIN_BRUSH_PRESETS],
+    [customBrushes]
+  );
+
+  const applyBrushPreset = useCallback(
+    (id: string) => {
+      const found = brushPresets.find((b) => b.id === id);
+      if (!found) return;
+      setActiveBrushPresetId(found.id);
+      setBrushSize(found.size);
+      setBrushHardness(found.hardness);
+      setBrushOpacity(found.opacity ?? 85);
+      setBrushFlow(found.flow);
+      setBrushSpacing(found.spacing);
+      setBrushSmoothing(found.smoothing);
+      setBrushBlendMode(found.blendMode);
+      showToast(`Brush: ${found.name}`);
+    },
+    [brushPresets, showToast]
+  );
+
+  const importAbrOrBrushFile = useCallback(
+    async (file: File) => {
+      const buf = await file.arrayBuffer();
+      const imported = parseAbrBrushFile(buf, file.name);
+      setCustomBrushes((prev) => {
+        const next = [...imported, ...prev];
+        saveMetaValue('custom_brushes', next);
+        return next;
+      });
+      if (imported[0]) {
+        setActiveBrushPresetId(imported[0].id);
+        setBrushSize(imported[0].size);
+        setBrushHardness(imported[0].hardness);
+        setBrushOpacity(imported[0].opacity ?? 85);
+        setBrushFlow(imported[0].flow);
+        setBrushSpacing(imported[0].spacing);
+        setBrushSmoothing(imported[0].smoothing);
+        setBrushBlendMode(imported[0].blendMode);
+      }
+      showToast(`Imported ${imported.length} brushes from ${file.name}`);
+      return imported.length;
+    },
+    [showToast]
+  );
+
   const applyLiquifyResult = useCallback(
     (dataUrl: string) => {
       mutateActiveDoc(
@@ -4429,8 +4910,19 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushSmoothing,
     brushBlendMode,
     setBrushBlendMode,
+    language,
+    setLanguage,
+    gpuAccelerationEnabled,
+    setGpuAccelerationEnabled,
     pressureSensitivity,
     setPressureSensitivity,
+    pressureCurve,
+    setPressureCurve: setPressureCurvePersisted,
+    brushPresets,
+    customBrushes,
+    activeBrushPresetId,
+    applyBrushPreset,
+    importAbrOrBrushFile,
     eyedropperSampleSize,
     setEyedropperSampleSize,
     cloneSampleAllLayers,
@@ -4445,6 +4937,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setAutoSelectLayer,
     proofProfile,
     setProofProfile,
+    showGamutWarning,
+    setShowGamutWarning,
     dodgeBurnMode,
     setDodgeBurnMode,
     quickMaskMode,
@@ -4522,6 +5016,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     fillSavedPath,
     selectionFromSavedPath,
     deleteSavedPath,
+    combinePathsBoolean,
+    convertPathToVectorMask,
+    addArtboard,
+    selectArtboard,
+    deleteArtboard,
+    runFrequencySeparation,
     applyLiquifyResult,
     actionMacros,
     isRecordingAction,
@@ -4602,6 +5102,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setLiquifyModalOpen,
     selectAndMaskModalOpen,
     setSelectAndMaskModalOpen,
+    rawDevelopModalOpen,
+    setRawDevelopModalOpen,
+    pendingRawImport,
+    setPendingRawImport,
+    openDevelopedRawDocument,
+    multiMergeModalOpen,
+    setMultiMergeModalOpen,
+    exportWorkspaceSync,
+    importWorkspaceSync,
     toastMessage,
     showToast,
   };

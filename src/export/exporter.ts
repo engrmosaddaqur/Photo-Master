@@ -6,8 +6,15 @@ import {
 } from '../types/editor';
 import { renderDocumentToCanvas, renderLayerOrGroupToCanvas } from '../layers/compositor';
 import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
+import {
+  encodeDocumentToPsd,
+  encodeDocumentToSvg,
+  PrintIccProfile,
+  PsdLayerInput,
+  renderPrintPrepCanvas,
+} from '../services/proFormats';
 
-export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf';
+export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg';
 
 export interface ExportDimensionPreset {
   id: string;
@@ -241,7 +248,7 @@ export function formatExportFilename(
     .replace(/^-+|-+$/g, '');
 
   const ext = params.format === 'jpeg' ? 'jpg' : params.format;
-  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf)$/i, '') || `${baseName}-photomaster`;
+  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg)$/i, '') || `${baseName}-photomaster`;
   return `${stem}.${ext}`;
 }
 
@@ -304,6 +311,11 @@ export async function exportDocumentBlob(
     presetName?: string;
     sharpen?: boolean;
     watermark?: ExportWatermarkOptions;
+    iccProfile?: PrintIccProfile;
+    bleedMm?: number;
+    cropMarks?: boolean;
+    dpi?: number;
+    artboardId?: string;
   }
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
   const fullCanvas = document.createElement('canvas');
@@ -321,8 +333,30 @@ export async function exportDocumentBlob(
     applyEdits: true,
   });
 
-  const outW = options.targetWidth && options.targetWidth > 0 ? options.targetWidth : fullCanvas.width;
-  const outH = options.targetHeight && options.targetHeight > 0 ? options.targetHeight : fullCanvas.height;
+  // Optional Artboard regional slice
+  let sourceCanvas: HTMLCanvasElement = fullCanvas;
+  const selectedArtboard = options.artboardId
+    ? doc.artboards?.find((ab) => ab.id === options.artboardId)
+    : undefined;
+  if (selectedArtboard) {
+    const sx = Math.max(0, Math.round(selectedArtboard.x * fullCanvas.width));
+    const sy = Math.max(0, Math.round(selectedArtboard.y * fullCanvas.height));
+    const sw = Math.max(16, Math.round(selectedArtboard.width * fullCanvas.width));
+    const sh = Math.max(16, Math.round(selectedArtboard.height * fullCanvas.height));
+    const abCanvas = document.createElement('canvas');
+    abCanvas.width = sw;
+    abCanvas.height = sh;
+    const abCtx = abCanvas.getContext('2d');
+    if (abCtx) {
+      abCtx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      sourceCanvas = abCanvas;
+    }
+  }
+
+  let outW =
+    options.targetWidth && options.targetWidth > 0 ? options.targetWidth : sourceCanvas.width;
+  let outH =
+    options.targetHeight && options.targetHeight > 0 ? options.targetHeight : sourceCanvas.height;
 
   const finalCanvas = document.createElement('canvas');
   finalCanvas.width = outW;
@@ -330,13 +364,19 @@ export async function exportDocumentBlob(
   const ctx = finalCanvas.getContext('2d');
   if (!ctx) throw new Error('Canvas context unavailable');
 
-  if (!options.transparentBackground && options.format !== 'png' && options.format !== 'webp') {
+  if (
+    !options.transparentBackground &&
+    options.format !== 'png' &&
+    options.format !== 'webp' &&
+    options.format !== 'psd' &&
+    options.format !== 'svg'
+  ) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, outW, outH);
   }
 
   // Cover/fit cleanly onto target dimensions
-  const srcRatio = fullCanvas.width / fullCanvas.height;
+  const srcRatio = sourceCanvas.width / sourceCanvas.height;
   const dstRatio = outW / outH;
   let drawW = outW;
   let drawH = outH;
@@ -353,7 +393,7 @@ export async function exportDocumentBlob(
       dy = (outH - drawH) / 2;
     }
   }
-  ctx.drawImage(fullCanvas, dx, dy, drawW, drawH);
+  ctx.drawImage(sourceCanvas, dx, dy, drawW, drawH);
 
   if (options.sharpen) {
     await applyOutputSharpenPass(finalCanvas, 0.3);
@@ -362,15 +402,83 @@ export async function exportDocumentBlob(
     drawExportWatermark(ctx, outW, outH, options.watermark);
   }
 
+  let exportCanvas: HTMLCanvasElement = finalCanvas;
+  const needsPrintPrep =
+    options.format !== 'psd' &&
+    options.format !== 'svg' &&
+    ((options.bleedMm ?? 0) > 0 ||
+      Boolean(options.cropMarks) ||
+      (options.iccProfile && options.iccProfile !== 'srgb'));
+
+  if (needsPrintPrep) {
+    exportCanvas = renderPrintPrepCanvas(finalCanvas, {
+      iccProfile: options.iccProfile ?? 'srgb',
+      bleedMm: options.bleedMm ?? 0,
+      cropMarks: Boolean(options.cropMarks),
+      dpi: options.dpi ?? 300,
+    });
+    outW = exportCanvas.width;
+    outH = exportCanvas.height;
+  }
+
   const q = Math.max(0.1, Math.min(1, options.quality / 100));
 
   let blob: Blob;
-  if (options.format === 'bmp') {
-    blob = encodeCanvasToBmp(finalCanvas);
+  if (options.format === 'psd') {
+    const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
+    const flatPixels = eCtx
+      ? eCtx.getImageData(0, 0, outW, outH).data
+      : new Uint8ClampedArray(outW * outH * 4);
+    const psdLayers: PsdLayerInput[] = [];
+    for (const lyr of [...doc.layers].reverse()) {
+      if (lyr.type === 'group' || lyr.type === 'adjustment') continue;
+      try {
+        const lCanvas = document.createElement('canvas');
+        const res = await renderLayerOrGroupToCanvas(lCanvas, {
+          originalDataUrl: doc.originalDataUrl,
+          width: doc.width,
+          height: doc.height,
+          activePreset,
+          presetIntensity: doc.presetIntensity,
+          manualAdjustments: doc.manualAdjustments,
+          layers: doc.layers,
+          crop: doc.crop,
+          maxPreviewDim: Math.max(outW, outH),
+          applyEdits: true,
+          targetLayerId: lyr.id,
+        });
+        if (res.renderedLayerCount > 0) {
+          const sized = document.createElement('canvas');
+          sized.width = outW;
+          sized.height = outH;
+          const sCtx = sized.getContext('2d', { willReadFrequently: true });
+          if (sCtx) {
+            sCtx.drawImage(lCanvas, 0, 0, outW, outH);
+            psdLayers.push({
+              name: lyr.name,
+              pixels: sCtx.getImageData(0, 0, outW, outH).data,
+              width: outW,
+              height: outH,
+              opacity: lyr.opacity,
+              visible: lyr.visible,
+              blendMode: lyr.blendMode,
+            });
+          }
+        }
+      } catch {
+        // Ignore single layer rasterization issues in PSD fallback
+      }
+    }
+    blob = encodeDocumentToPsd(outW, outH, flatPixels, psdLayers);
+  } else if (options.format === 'svg') {
+    const svgText = encodeDocumentToSvg(doc, exportCanvas.toDataURL('image/png'));
+    blob = new Blob([svgText], { type: 'image/svg+xml' });
+  } else if (options.format === 'bmp') {
+    blob = encodeCanvasToBmp(exportCanvas);
   } else if (options.format === 'tiff') {
-    blob = encodeCanvasToTiff(finalCanvas);
+    blob = encodeCanvasToTiff(exportCanvas);
   } else if (options.format === 'pdf') {
-    blob = await encodeCanvasToPdf(finalCanvas, q);
+    blob = await encodeCanvasToPdf(exportCanvas, q);
   } else {
     const mime =
       options.format === 'png'
@@ -379,12 +487,12 @@ export async function exportDocumentBlob(
           ? 'image/webp'
           : 'image/jpeg';
     blob = await new Promise((resolve, reject) =>
-      finalCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Export encode failed'))), mime, q)
+      exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Export encode failed'))), mime, q)
     );
   }
 
   const filename = formatExportFilename(options.filenameTemplate ?? '{name}-photomaster', {
-    docName: doc.name,
+    docName: selectedArtboard ? `${doc.name}-${selectedArtboard.name}` : doc.name,
     presetName: options.presetName ?? activePreset?.name,
     width: outW,
     height: outH,

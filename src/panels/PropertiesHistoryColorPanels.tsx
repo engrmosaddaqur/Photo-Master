@@ -299,6 +299,55 @@ export const PropertiesPanel: React.FC = () => {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    Outline ({selectedLayer.textStrokeWidth ?? 0}px)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      aria-label="Text Outline Color"
+                      value={selectedLayer.textStrokeColor ?? '#000000'}
+                      onChange={(e) =>
+                        updateLayerProps(selectedLayer.id, { textStrokeColor: e.target.value })
+                      }
+                      className="w-7 h-6 rounded bg-transparent cursor-pointer shrink-0"
+                    />
+                    <input
+                      type="range"
+                      aria-label="Text Outline Width"
+                      min={0}
+                      max={20}
+                      value={selectedLayer.textStrokeWidth ?? 0}
+                      onChange={(e) =>
+                        updateLayerProps(selectedLayer.id, { textStrokeWidth: Number(e.target.value) })
+                      }
+                      className="w-full studio-slider"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Text Warp</label>
+                  <select
+                    aria-label="Text Warp"
+                    value={selectedLayer.textWarp ?? 'none'}
+                    onChange={(e) =>
+                      updateLayerProps(
+                        selectedLayer.id,
+                        { textWarp: e.target.value as 'none' | 'arc' | 'wave' | 'flag' },
+                        true
+                      )
+                    }
+                    className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="none">None</option>
+                    <option value="arc">Arc</option>
+                    <option value="wave">Wave</option>
+                    <option value="flag">Flag</option>
+                  </select>
+                </div>
+              </div>
             </div>
           )}
 

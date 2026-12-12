@@ -1125,9 +1125,56 @@ export function drawBezierPathOnContext(
   if (closed && len >= 3) ctx.closePath();
 }
 
+export function decontaminateEdgeColorsBuffer(
+  pixels: Uint8ClampedArray,
+  alphaBuffer: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(pixels);
+  const searchRad = 4;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      const a = alphaBuffer[idx];
+      if (a <= 10 || a >= 238) continue;
+
+      let bestWeight = 0;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      for (let ky = -searchRad; ky <= searchRad; ky++) {
+        const sy = y + ky;
+        if (sy < 0 || sy >= height) continue;
+        for (let kx = -searchRad; kx <= searchRad; kx++) {
+          const sx = x + kx;
+          if (sx < 0 || sx >= width) continue;
+          const nIdx = sy * width + sx;
+          if (alphaBuffer[nIdx] < 240) continue;
+          const distSq = kx * kx + ky * ky + 0.5;
+          const w = 1 / distSq;
+          const p4 = nIdx * 4;
+          sumR += pixels[p4] * w;
+          sumG += pixels[p4 + 1] * w;
+          sumB += pixels[p4 + 2] * w;
+          bestWeight += w;
+        }
+      }
+      if (bestWeight > 0) {
+        const blend = Math.min(0.82, 1 - a / 255);
+        const p4 = idx * 4;
+        out[p4] = Math.round(pixels[p4] * (1 - blend) + (sumR / bestWeight) * blend);
+        out[p4 + 1] = Math.round(pixels[p4 + 1] * (1 - blend) + (sumG / bestWeight) * blend);
+        out[p4 + 2] = Math.round(pixels[p4 + 2] * (1 - blend) + (sumB / bestWeight) * blend);
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Computes a refined grayscale/alpha matte buffer (0..255 per pixel) for Select & Mask
- * with Edge Radius, Smooth, Feather, Contrast, and Shift Edge (-100..+100).
+ * with Edge Radius, Smooth, Feather, Contrast, Shift Edge (-100..+100), and Hair/Fur Edge Boost.
  */
 export function computeSelectAndMaskBuffer(
   pixels: Uint8ClampedArray,
@@ -1140,6 +1187,7 @@ export function computeSelectAndMaskBuffer(
     feather: number; // 0..25
     contrast: number; // 0..100
     shiftEdge: number; // -100..100
+    hairEdgeBoost?: number; // 0..100
     invert?: boolean;
   }
 ): {
@@ -1158,12 +1206,17 @@ export function computeSelectAndMaskBuffer(
     }
   }
 
-  // 2. Smooth & Edge-aware border snap (uses image luminance gradient around edge band)
+  // 2. Smooth & Edge-aware border snap + Hair/Fur wispy color-contrast matte refinement
   const smoothSteps = Math.max(0, Math.round(opts.smooth / 4));
   const edgeRad = Math.max(0, Math.round(opts.edgeRadius));
-  if (smoothSteps > 0 || edgeRad > 0) {
-    const blurRad = Math.max(1, Math.min(8, Math.round((opts.smooth + opts.edgeRadius) * 0.35)));
+  const hairBoost = Math.max(0, Math.min(100, opts.hairEdgeBoost ?? 0)) / 100;
+  if (smoothSteps > 0 || edgeRad > 0 || hairBoost > 0.01) {
+    const blurRad = Math.max(
+      1,
+      Math.min(9, Math.round((opts.smooth + opts.edgeRadius + hairBoost * 8) * 0.35))
+    );
     const next = new Float32Array(n);
+    const sigmaSq = Math.max(220, 784 - hairBoost * 420);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const p = y * width + x;
@@ -1179,18 +1232,18 @@ export function computeSelectAndMaskBuffer(
             const sx = Math.max(0, Math.min(width - 1, x + kx));
             const sp = sy * width + sx;
             let w = 1;
-            if (edgeRad > 0) {
+            if (edgeRad > 0 || hairBoost > 0.01) {
               const idxS = sp * 4;
               const lumS = 0.299 * pixels[idxS] + 0.587 * pixels[idxS + 1] + 0.114 * pixels[idxS + 2];
               const diff = Math.abs(lumS - lumC);
-              w = Math.exp(-(diff * diff) / (2 * 28 * 28));
+              w = Math.exp(-(diff * diff) / (2 * sigmaSq));
             }
             sum += matte[sp] * w;
             wSum += w;
           }
         }
         const blended = wSum > 0 ? sum / wSum : centerVal;
-        next[p] = blended;
+        next[p] = hairBoost > 0.01 ? blended * (1 - hairBoost * 0.18) + centerVal * (hairBoost * 0.18) : blended;
       }
     }
     matte = next;

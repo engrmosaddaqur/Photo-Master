@@ -47,6 +47,7 @@ import {
   combineSelections,
   computeSmartSnapGuides,
 } from '../services/photoshopOps';
+import { applyPressureResponseCurve } from '../services/brushLibrary';
 
 function isFullCanvasBaseLayer(layer: LayerItem): boolean {
   return (
@@ -168,6 +169,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     setEditingPathId,
     autoSelectLayer,
     proofProfile,
+    showGamutWarning,
+    pressureCurve,
     dodgeBurnMode,
     quickMaskMode,
     shapeKindChoice,
@@ -899,6 +902,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         transform: activeDoc.transform,
         channelVisibility,
         proofProfile,
+        showGamutWarning,
         maxPreviewDim: maxDim,
         applyEdits: true,
       });
@@ -966,6 +970,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     documents,
     isPreviewDragging,
     proofProfile,
+    showGamutWarning,
     workspaceArrangement,
   ]);
 
@@ -1305,11 +1310,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     const drawSpacedBrushDabs = (targetCtx: CanvasRenderingContext2D, diameter: number) => {
       const stepPx = Math.max(2.5, (Math.max(5, brushSpacing) / 100) * diameter);
       const stampAt = (px: number, py: number, pressure = 1) => {
-        const pScale = pressureSensitivity ? Math.max(0.28, Math.min(1.2, pressure)) : 1;
+        const curvedP = applyPressureResponseCurve(pressure, pressureCurve);
+        const pScale = pressureSensitivity ? Math.max(0.28, Math.min(1.2, curvedP)) : 1;
         const radius = Math.max(1.5, (diameter * pScale) / 2);
         targetCtx.save();
-        if (pressureSensitivity && pressure < 0.99) {
-          targetCtx.globalAlpha *= Math.max(0.3, Math.min(1, 0.35 + 0.65 * pressure));
+        if (pressureSensitivity && curvedP < 0.99) {
+          targetCtx.globalAlpha *= Math.max(0.3, Math.min(1, 0.35 + 0.65 * curvedP));
         }
         targetCtx.beginPath();
         if (brushHardness < 92) {
@@ -4705,6 +4711,41 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                   }}
                 />
               )}
+
+              {/* Multi-Artboard Frames */}
+              {(activeDoc.artboards?.length ?? 0) > 0 &&
+                activeDoc.artboards!.map((ab) => {
+                  const isActiveAb = activeDoc.activeArtboardId === ab.id;
+                  const leftPct = Math.max(0, Math.min(100, (ab.x / Math.max(1, activeDoc.width)) * 100));
+                  const topPct = Math.max(0, Math.min(100, (ab.y / Math.max(1, activeDoc.height)) * 100));
+                  const wPct = Math.max(2, Math.min(100 - leftPct, (ab.width / Math.max(1, activeDoc.width)) * 100));
+                  const hPct = Math.max(2, Math.min(100 - topPct, (ab.height / Math.max(1, activeDoc.height)) * 100));
+                  return (
+                    <div
+                      key={ab.id}
+                      data-testid="canvas-artboard-frame"
+                      className={`absolute z-10 pointer-events-none border ${
+                        isActiveAb
+                          ? 'border-sky-400 shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)]'
+                          : 'border-dashed border-zinc-400/80'
+                      }`}
+                      style={{
+                        left: `${leftPct}%`,
+                        top: `${topPct}%`,
+                        width: `${wPct}%`,
+                        height: `${hPct}%`,
+                      }}
+                    >
+                      <span
+                        className={`inline-block px-1.5 py-0.5 text-[9px] font-semibold tracking-tight ${
+                          isActiveAb ? 'bg-sky-500 text-white' : 'bg-zinc-900/80 text-zinc-200'
+                        }`}
+                      >
+                        {ab.name} ({ab.width}×{ab.height})
+                      </span>
+                    </div>
+                  );
+                })}
 
               {/* Annotation Notes Pins & Inline Editor */}
               {canvasNotes.map((note, idx) => (

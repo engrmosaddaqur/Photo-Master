@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, RotateCcw, Sliders, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { computeSelectAndMaskBuffer } from '../services/pixelTools';
+import { computeSelectAndMaskBuffer, decontaminateEdgeColorsBuffer } from '../services/pixelTools';
 import { computeSelectAndMaskAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
 import { renderDocumentToCanvas } from '../layers/compositor';
@@ -24,6 +24,8 @@ export const SelectAndMaskModal: React.FC = () => {
   const [feather, setFeather] = useState<number>(3);
   const [contrast, setContrast] = useState<number>(15);
   const [shiftEdge, setShiftEdge] = useState<number>(0);
+  const [hairEdgeBoost, setHairEdgeBoost] = useState<number>(35);
+  const [decontaminateColors, setDecontaminateColors] = useState<boolean>(true);
   const [invertMask, setInvertMask] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<PreviewViewMode>('overlay');
   const [outputMode, setOutputMode] = useState<'mask' | 'new-layer-mask'>('mask');
@@ -88,8 +90,12 @@ export const SelectAndMaskModal: React.FC = () => {
       feather,
       contrast,
       shiftEdge,
+      hairEdgeBoost,
       invert: invertMask,
     });
+    const cleanPixels = decontaminateColors
+      ? decontaminateEdgeColorsBuffer(pixels, alphaBuffer, w, h)
+      : pixels;
 
     canvas.width = w;
     canvas.height = h;
@@ -101,9 +107,9 @@ export const SelectAndMaskModal: React.FC = () => {
     for (let i = 0; i < w * h; i++) {
       const a = alphaBuffer[i] / 255;
       const p4 = i * 4;
-      const r = pixels[p4];
-      const g = pixels[p4 + 1];
-      const b = pixels[p4 + 2];
+      const r = cleanPixels[p4];
+      const g = cleanPixels[p4 + 1];
+      const b = cleanPixels[p4 + 2];
 
       if (viewMode === 'matte') {
         const v = Math.round(a * 255);
@@ -137,7 +143,7 @@ export const SelectAndMaskModal: React.FC = () => {
     if (!selectAndMaskModalOpen || !sourceCacheRef.current) return;
     drawPreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edgeRadius, smooth, feather, contrast, shiftEdge, invertMask, viewMode, selection, selectAndMaskModalOpen]);
+  }, [edgeRadius, smooth, feather, contrast, shiftEdge, hairEdgeBoost, decontaminateColors, invertMask, viewMode, selection, selectAndMaskModalOpen]);
 
   if (!selectAndMaskModalOpen || !activeDoc) return null;
 
@@ -166,6 +172,8 @@ export const SelectAndMaskModal: React.FC = () => {
         feather,
         contrast,
         shiftEdge,
+        hairEdgeBoost,
+        decontaminateColors,
         invert: invertMask,
       });
 
@@ -262,6 +270,8 @@ export const SelectAndMaskModal: React.FC = () => {
                     setFeather(3);
                     setContrast(15);
                     setShiftEdge(0);
+                    setHairEdgeBoost(35);
+                    setDecontaminateColors(true);
                     setInvertMask(false);
                   }}
                   className="text-[11px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
@@ -273,6 +283,7 @@ export const SelectAndMaskModal: React.FC = () => {
               {(
                 [
                   ['Edge Radius', edgeRadius, setEdgeRadius, 0, 20, 'px'],
+                  ['Hair / Fur Edge Boost', hairEdgeBoost, setHairEdgeBoost, 0, 100, '%'],
                   ['Smooth', smooth, setSmooth, 0, 20, 'px'],
                   ['Feather', feather, setFeather, 0, 25, 'px'],
                   ['Contrast', contrast, setContrast, 0, 100, '%'],
@@ -298,6 +309,16 @@ export const SelectAndMaskModal: React.FC = () => {
                   />
                 </div>
               ))}
+
+              <label className="flex items-center gap-2 text-xs pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={decontaminateColors}
+                  onChange={(e) => setDecontaminateColors(e.target.checked)}
+                  className="accent-amber-500 rounded"
+                />
+                <span>Decontaminate Edge Colors</span>
+              </label>
 
               <label className="flex items-center gap-2 text-xs pt-1 cursor-pointer">
                 <input

@@ -103,6 +103,7 @@ import {
   PropertiesPanel,
 } from '../panels/PropertiesHistoryColorPanels';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
+import { translate, TranslationKey } from '../i18n/translations';
 import {
   AlignLayerMode,
   BlendMode,
@@ -110,9 +111,11 @@ import {
   GradientColorMode,
   GradientType,
   LayerItem,
+  PressureCurveMode,
   ProofProfile,
   RightPanelTab,
   SelectionCombineMode,
+  TextWarpMode,
   ToolId,
 } from '../types/editor';
 
@@ -311,6 +314,20 @@ type MenuName =
   | 'Window'
   | 'Help';
 
+const MENU_LABEL_KEYS: Record<MenuName, TranslationKey> = {
+  File: 'menu.file',
+  Edit: 'menu.edit',
+  Image: 'menu.image',
+  Presets: 'menu.presets',
+  'AI Studio': 'menu.aiStudio',
+  Layer: 'menu.layer',
+  Select: 'menu.select',
+  Filter: 'menu.filter',
+  View: 'menu.view',
+  Window: 'menu.window',
+  Help: 'menu.help',
+};
+
 export const DesktopWorkspace: React.FC = () => {
   const {
     resolvedTheme,
@@ -366,8 +383,15 @@ export const DesktopWorkspace: React.FC = () => {
     setBrushSmoothing,
     brushBlendMode,
     setBrushBlendMode,
+    language,
     pressureSensitivity,
     setPressureSensitivity,
+    pressureCurve,
+    setPressureCurve,
+    brushPresets,
+    activeBrushPresetId,
+    applyBrushPreset,
+    importAbrOrBrushFile,
     eyedropperSampleSize,
     setEyedropperSampleSize,
     cloneSampleAllLayers,
@@ -382,6 +406,8 @@ export const DesktopWorkspace: React.FC = () => {
     setAutoSelectLayer,
     proofProfile,
     setProofProfile,
+    showGamutWarning,
+    setShowGamutWarning,
     dodgeBurnMode,
     setDodgeBurnMode,
     brushColor,
@@ -482,6 +508,11 @@ export const DesktopWorkspace: React.FC = () => {
     setCanvasSizeModalOpen,
     setLiquifyModalOpen,
     setSelectAndMaskModalOpen,
+    setMultiMergeModalOpen,
+    addArtboard,
+    selectArtboard,
+    deleteArtboard,
+    runFrequencySeparation,
     applyTemplateToDocument,
     showToast,
   } = useEditor();
@@ -497,6 +528,7 @@ export const DesktopWorkspace: React.FC = () => {
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const placeLayerInputRef = useRef<HTMLInputElement | null>(null);
+  const abrInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const handleCancelCommand = (e: Event) => {
@@ -619,13 +651,14 @@ export const DesktopWorkspace: React.FC = () => {
     if (menu === 'File') {
       items.push(
         { label: 'New Blank Canvas...', shortcut: 'Ctrl+N', action: () => { setNewDocModalOpen(true); close(); } },
-        { label: 'Open Image or .pmaster...', shortcut: 'Ctrl+O', action: () => { fileInputRef.current?.click(); close(); } },
+        { label: 'Open Image, RAW, PSD, SVG or .pmaster...', shortcut: 'Ctrl+O', action: () => { fileInputRef.current?.click(); close(); } },
         { label: 'Place Embedded / Stack Images...', action: () => { placeLayerInputRef.current?.click(); close(); } },
+        { label: 'Multi-Photo Merge (HDR / Pano / Focus)...', action: () => { setMultiMergeModalOpen(true); close(); } },
         { label: 'Capture from Camera...', action: () => { setCameraModalOpen(true); close(); } },
         { label: 'Batch Process Photos...', dividerBefore: true, action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally', shortcut: 'Ctrl+S', dividerBefore: true, action: () => { saveCurrentProject(); close(); } },
-        { label: 'Export Photograph...', shortcut: 'Ctrl+E', action: () => { setExportModalOpen(true); close(); } },
+        { label: 'Export Photograph / PSD / SVG / PDF...', shortcut: 'Ctrl+E', action: () => { setExportModalOpen(true); close(); } },
         ...SAMPLE_PHOTOS.slice(0, 3).map((s, idx) => ({
           label: `Open Sample: ${s.name}`,
           dividerBefore: idx === 0,
@@ -696,6 +729,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Merge Down', shortcut: 'Ctrl+E', dividerBefore: true, action: () => { if (activeDoc) mergeDownLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Flatten Image', action: () => { flattenAllLayers(); close(); } },
         { label: 'Auto-Blend Stacked Layers', action: () => { autoBlendLayers(); setRightPanelTab('layers'); close(); } },
+        { label: 'Frequency Separation (Tone + Texture)', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
+        { label: 'New Artboard', action: () => { addArtboard(); close(); } },
         { label: 'Flatten and Export Layer (PNG)', action: () => { if (activeDoc) flattenAndExportLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Delete Active Layer', dividerBefore: true, action: () => { if (activeDoc) deleteLayer(activeDoc.selectedLayerId); close(); } }
       );
@@ -713,6 +748,8 @@ export const DesktopWorkspace: React.FC = () => {
     } else if (menu === 'Filter') {
       items.push(
         { label: 'Liquify Warp Studio...', shortcut: 'Shift+Ctrl+X', action: () => { setLiquifyModalOpen(true); close(); } },
+        { label: 'Frequency Separation Retouch', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
+        { label: 'Multi-Photo Merge (HDR / Pano)...', action: () => { setMultiMergeModalOpen(true); close(); } },
         { label: 'High Pass Detail (18)', dividerBefore: true, action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 18 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Gaussian Blur', action: () => { updateManualAdjustment('creative', { blur: 4, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Motion Blur', action: () => { updateManualAdjustment('creative', { blur: 6, blurType: 'motion', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
@@ -731,7 +768,9 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Clear All Canvas Guides', action: () => { clearCanvasGuides(); close(); } },
         { label: 'Soft Proof: sRGB (Web Standard)', dividerBefore: true, checked: proofProfile === 'srgb', action: () => { setProofProfile('srgb'); close(); } },
         { label: 'Soft Proof: Display P3', checked: proofProfile === 'display-p3', action: () => { setProofProfile('display-p3'); close(); } },
+        { label: 'Soft Proof: Adobe RGB', checked: proofProfile === 'adobe-rgb', action: () => { setProofProfile('adobe-rgb'); close(); } },
         { label: 'Soft Proof: CMYK Press Sim', checked: proofProfile === 'cmyk-sim', action: () => { setProofProfile('cmyk-sim'); close(); } },
+        { label: 'CMYK Gamut Warning', checked: showGamutWarning, action: () => { setShowGamutWarning(!showGamutWarning); close(); } },
         { label: 'Channels: Show All RGB', dividerBefore: true, action: () => { setChannelVisibility({ r: true, g: true, b: true }); close(); } },
         { label: 'Channels: Solo Red / Green / Blue', action: () => { setChannelVisibility({ r: !channelVisibility.r || (channelVisibility.r && channelVisibility.g), g: false, b: false }); setRightPanelTab('channels'); close(); } },
         { label: '2-Up Vertical Canvas Split', dividerBefore: true, checked: workspaceArrangement === 'split-vertical', action: () => { setWorkspaceArrangement(workspaceArrangement === 'single' ? 'split-vertical' : 'single'); close(); } },
@@ -872,7 +911,7 @@ export const DesktopWorkspace: React.FC = () => {
                     : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#343439]'
                 }`}
               >
-                {menu}
+                {translate(language, MENU_LABEL_KEYS[menu])}
               </button>
             ))}
           </div>
@@ -1705,6 +1744,31 @@ export const DesktopWorkspace: React.FC = () => {
                       title="Text Color"
                       className="w-5 h-5 rounded cursor-pointer bg-transparent"
                     />
+                    <label className="hidden xl:flex items-center gap-1 text-[10px] text-zinc-500" title="Outline Stroke Width">
+                      Stroke
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={selectedLayer.textStrokeWidth ?? 0}
+                        onChange={(e) =>
+                          updateLayerProps(selectedLayer.id, { textStrokeWidth: Math.max(0, Number(e.target.value) || 0) }, false)
+                        }
+                        className="w-9 px-1 py-0.5 rounded font-mono-nums bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                      />
+                    </label>
+                    <select
+                      aria-label="Text Warp Style"
+                      value={selectedLayer.textWarp ?? 'none'}
+                      onChange={(e) => updateLayerProps(selectedLayer.id, { textWarp: e.target.value as TextWarpMode }, true)}
+                      title="Envelope Text Warp"
+                      className="px-1 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                    >
+                      <option value="none">No Warp</option>
+                      <option value="arc">Arc</option>
+                      <option value="wave">Wave</option>
+                      <option value="flag">Flag</option>
+                    </select>
                   </>
                 ) : (
                   <span className="text-[11px] text-zinc-500 whitespace-nowrap">
@@ -2163,6 +2227,53 @@ export const DesktopWorkspace: React.FC = () => {
                   className="accent-amber-500"
                 />
               </label>
+              <div className="space-y-1 pt-1 border-t border-zinc-200 dark:border-zinc-700">
+                <div className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">
+                  Stylus Pressure Curve
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['linear', 'soft', 'firm'] as PressureCurveMode[]).map((curve) => (
+                    <button
+                      key={curve}
+                      type="button"
+                      onClick={() => setPressureCurve(curve)}
+                      className={`py-1 rounded text-[10px] font-semibold capitalize ${
+                        pressureCurve === curve
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                      }`}
+                    >
+                      {curve}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-700">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wide">
+                    Brush Presets (.abr)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => abrInputRef.current?.click()}
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-semibold"
+                  >
+                    Import .abr
+                  </button>
+                </div>
+                <select
+                  aria-label="Brush Preset"
+                  value={activeBrushPresetId}
+                  onChange={(e) => applyBrushPreset(e.target.value)}
+                  className="w-full px-1.5 py-1 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                >
+                  {brushPresets.map((bp) => (
+                    <option key={bp.id} value={bp.id}>
+                      {bp.name} ({bp.category || bp.source})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
 
@@ -2588,6 +2699,56 @@ export const DesktopWorkspace: React.FC = () => {
               <Plus className="w-3 h-3" /> Open
             </button>
 
+            {activeDoc && (
+              <div className="flex items-center gap-1 pl-2 ml-1 border-l border-zinc-300 dark:border-[#3b3b40] shrink-0">
+                {(activeDoc.artboards?.length ?? 0) > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => selectArtboard(null)}
+                      className={`h-5 px-1.5 rounded-xs text-[10px] font-medium ${
+                        !activeDoc.activeArtboardId
+                          ? 'bg-sky-500 text-white'
+                          : 'text-zinc-500 hover:bg-zinc-200 dark:hover:bg-[#323238]'
+                      }`}
+                    >
+                      Full
+                    </button>
+                    {activeDoc.artboards!.map((ab) => (
+                      <div
+                        key={ab.id}
+                        className={`h-5 px-1.5 rounded-xs flex items-center gap-1 text-[10px] ${
+                          activeDoc.activeArtboardId === ab.id
+                            ? 'bg-sky-500 text-white font-semibold'
+                            : 'bg-zinc-200/70 dark:bg-[#2c2c32] text-zinc-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        <button type="button" onClick={() => selectArtboard(ab.id)} className="whitespace-nowrap">
+                          {ab.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteArtboard(ab.id)}
+                          title={`Remove ${ab.name}`}
+                          className="hover:text-rose-300"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => addArtboard()}
+                  title="Add Multi-Artboard Frame"
+                  className="h-5 px-1.5 rounded-xs hover:bg-zinc-200 dark:hover:bg-[#323238] text-zinc-500 text-[10px] font-medium whitespace-nowrap"
+                >
+                  + Artboard
+                </button>
+              </div>
+            )}
+
             <div className="ml-auto flex items-center gap-1 pr-1">
               {SAMPLE_PHOTOS.map((s) => (
                 <button
@@ -2941,7 +3102,7 @@ export const DesktopWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const order: ProofProfile[] = ['srgb', 'display-p3', 'cmyk-sim'];
+                const order: ProofProfile[] = ['srgb', 'display-p3', 'adobe-rgb', 'cmyk-sim'];
                 const next = order[(order.indexOf(proofProfile) + 1) % order.length];
                 setProofProfile(next);
               }}
@@ -2949,12 +3110,32 @@ export const DesktopWorkspace: React.FC = () => {
               className={`px-1.5 py-0.5 rounded-xs text-[10px] font-sans font-semibold transition-colors ${
                 proofProfile === 'cmyk-sim'
                   ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40'
-                  : proofProfile === 'display-p3'
-                    ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
-                    : 'text-zinc-500 hover:text-sky-500'
+                  : proofProfile === 'adobe-rgb'
+                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                    : proofProfile === 'display-p3'
+                      ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
+                      : 'text-zinc-500 hover:text-sky-500'
               }`}
             >
-              {proofProfile === 'cmyk-sim' ? 'Proof: CMYK' : proofProfile === 'display-p3' ? 'Proof: P3' : 'sRGB'}
+              {proofProfile === 'cmyk-sim'
+                ? 'Proof: CMYK'
+                : proofProfile === 'adobe-rgb'
+                  ? 'Proof: AdobeRGB'
+                  : proofProfile === 'display-p3'
+                    ? 'Proof: P3'
+                    : 'sRGB'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGamutWarning(!showGamutWarning)}
+              title="Toggle Live Out-of-CMYK-Gamut Overlay"
+              className={`px-1.5 py-0.5 rounded-xs text-[10px] font-sans font-semibold transition-colors ${
+                showGamutWarning
+                  ? 'bg-fuchsia-500/25 text-fuchsia-400 border border-fuchsia-500/50'
+                  : 'text-zinc-500 hover:text-fuchsia-400'
+              }`}
+            >
+              Gamut
             </button>
             <span className="text-zinc-400">·</span>
             <button
@@ -2989,7 +3170,7 @@ export const DesktopWorkspace: React.FC = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.pmaster"
+        accept="image/*,.pmaster,.psd,.svg,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
         onChange={(e) => {
           if (e.target.files?.length) importImageFiles(e.target.files);
           e.target.value = '';
@@ -3000,11 +3181,22 @@ export const DesktopWorkspace: React.FC = () => {
         ref={placeLayerInputRef}
         type="file"
         multiple
-        accept="image/*"
+        accept="image/*,.psd,.svg"
         onChange={(e) => {
           if (e.target.files?.length) {
             importImagesAsLayers(e.target.files);
           }
+          e.target.value = '';
+        }}
+        className="hidden"
+      />
+      <input
+        ref={abrInputRef}
+        type="file"
+        accept=".abr,.json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) await importAbrOrBrushFile(f);
           e.target.value = '';
         }}
         className="hidden"

@@ -1,4 +1,5 @@
 import { applyPixelPipeline } from './engine';
+import { applyWebGL2Grading } from './webglEngine';
 import { PresetParameters, SelectionRect } from '../types/editor';
 import type { PipelineWorkerResponse, WorkerOpRequest } from '../workers/pipeline.worker';
 import {
@@ -98,6 +99,10 @@ export async function applyPixelPipelineAsync(
   height: number,
   params: PresetParameters
 ): Promise<Uint8ClampedArray> {
+  const gpuOut = applyWebGL2Grading(sourceData, width, height, params);
+  if (gpuOut) {
+    return gpuOut;
+  }
   const res = await runWorkerOp(
     (jobId, buffer) => ({ type: 'pipeline', jobId, buffer, width, height, params }),
     sourceData,
@@ -279,6 +284,8 @@ export async function computeSelectAndMaskAsync(
     contrast: number;
     shiftEdge: number;
     invert?: boolean;
+    hairEdgeBoost?: number;
+    decontaminateColors?: boolean;
   }
 ): Promise<{ alphaBuffer: Uint8ClampedArray; rgbaOverlay: Uint8ClampedArray }> {
   const res = await runWorkerOp(

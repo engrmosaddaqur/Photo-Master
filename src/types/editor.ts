@@ -27,7 +27,38 @@ export type ScreenDisplayMode = 'standard' | 'fullscreen-menus' | 'fullscreen';
 
 export type WorkspaceArrangement = 'single' | 'split-vertical';
 
-export type ProofProfile = 'srgb' | 'display-p3' | 'cmyk-sim';
+export type ProofProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'cmyk-sim';
+
+export type AppLanguage = 'en' | 'bn' | 'es' | 'ar';
+
+export type PressureCurveMode = 'linear' | 'soft' | 'firm';
+
+export interface ArtboardItem {
+  id: string;
+  name: string;
+  x: number; // px in document coordinates
+  y: number;
+  width: number;
+  height: number;
+  backgroundColor?: string;
+}
+
+export type TextWarpMode = 'none' | 'arc' | 'wave' | 'flag';
+
+export interface BrushPresetItem {
+  id: string;
+  name: string;
+  category?: string;
+  size: number;
+  hardness: number;
+  opacity?: number;
+  flow: number;
+  spacing: number;
+  smoothing: number;
+  blendMode: BlendMode;
+  tipKind?: 'round' | 'chisel' | 'chalk' | 'spatter' | 'watercolor';
+  source: 'builtin' | 'abr' | 'custom';
+}
 
 export type EyedropperSampleSize = 'point' | '3x3' | '5x5';
 
@@ -335,6 +366,9 @@ export interface LayerItem {
   textAlign?: 'left' | 'center' | 'right';
   letterSpacing?: number;
   lineHeight?: number;
+  textStrokeColor?: string;
+  textStrokeWidth?: number;
+  textWarp?: TextWarpMode;
   x?: number;
   y?: number;
   width?: number;
@@ -473,6 +507,8 @@ export interface PhotoDocument {
   guides?: CanvasGuide[];
   savedPaths?: VectorPathItem[];
   savedChannels?: SavedSelectionChannel[];
+  artboards?: ArtboardItem[];
+  activeArtboardId?: string | null;
 }
 
 export interface CanvasClipboardData {

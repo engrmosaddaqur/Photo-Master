@@ -1,43 +1,60 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bandage,
+  Brush,
   Camera,
   Check,
   CheckSquare,
   Crop,
   Download,
+  Eraser,
   FolderKanban,
+  Hand,
   History as HistoryIcon,
   Home,
   Image as ImageIcon,
   Images,
+  Lasso,
   Layers,
   LayoutTemplate,
   Monitor,
   Moon,
+  MousePointer,
+  PaintBucket,
+  Pipette,
   Plus,
   Redo2,
   Save,
   Settings,
+  Shapes,
+  Share2,
   Sliders,
+  SlidersHorizontal,
   Sparkles,
   SplitSquareHorizontal,
+  SquareDashed,
+  Stamp,
   Star,
   Sun,
   Trash2,
+  Type,
   Undo2,
   Wand2,
+  Waves,
+  ZoomIn,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { PRESET_CATEGORIES } from '../presets/library';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
+import { translate } from '../i18n/translations';
 import { CanvasStage } from './CanvasStage';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
 import { HistoryPanel } from '../panels/HistoryPanel';
-import { AndroidTabId, PresetCategory } from '../types/editor';
+import { AndroidTabId, PresetCategory, ToolId } from '../types/editor';
 
 export const AndroidWorkspace: React.FC = () => {
   const {
@@ -82,6 +99,17 @@ export const AndroidWorkspace: React.FC = () => {
     setAboutModalOpen,
     setSettingsModalOpen,
     setCameraModalOpen,
+    activeTool,
+    setActiveTool,
+    brushSize,
+    setBrushSize,
+    brushOpacity,
+    setBrushOpacity,
+    setLiquifyModalOpen,
+    setSelectAndMaskModalOpen,
+    setMultiMergeModalOpen,
+    language,
+    showToast,
   } = useEditor();
 
   const [mobileCat, setMobileCat] = useState<'Favorites' | PresetCategory>('All');
@@ -159,7 +187,81 @@ export const AndroidWorkspace: React.FC = () => {
 
         {/* Bottom Thumb-Zone Controls */}
         <div className="bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 p-3 space-y-3 pb-5">
-          {/* Quick Action Strip: Auto Enhance, Recommend 5, Compare, Save */}
+          {/* Touch Studio Tools Strip */}
+          <div
+            aria-label="Mobile Studio Tools"
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-zinc-200/80 dark:border-zinc-800/80"
+          >
+            {([
+              ['move', 'Move', <MousePointer className="w-3.5 h-3.5" />],
+              ['marquee', 'Marquee', <SquareDashed className="w-3.5 h-3.5" />],
+              ['lasso', 'Lasso', <Lasso className="w-3.5 h-3.5" />],
+              ['magic-wand', 'Wand', <Wand2 className="w-3.5 h-3.5" />],
+              ['crop', 'Crop', <Crop className="w-3.5 h-3.5" />],
+              ['brush', 'Brush', <Brush className="w-3.5 h-3.5" />],
+              ['eraser', 'Eraser', <Eraser className="w-3.5 h-3.5" />],
+              ['healing', 'Heal', <Bandage className="w-3.5 h-3.5" />],
+              ['clone-stamp', 'Clone', <Stamp className="w-3.5 h-3.5" />],
+              ['gradient', 'Gradient', <PaintBucket className="w-3.5 h-3.5" />],
+              ['text', 'Text', <Type className="w-3.5 h-3.5" />],
+              ['shape', 'Shape', <Shapes className="w-3.5 h-3.5" />],
+              ['eyedropper', 'Picker', <Pipette className="w-3.5 h-3.5" />],
+              ['hand', 'Hand', <Hand className="w-3.5 h-3.5" />],
+              ['zoom', 'Zoom', <ZoomIn className="w-3.5 h-3.5" />],
+            ] as Array<[ToolId, string, React.ReactNode]>).map(([id, label, icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTool(id)}
+                className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1.5 shrink-0 transition-colors ${
+                  activeTool === id
+                    ? 'bg-sky-500 text-white font-semibold'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                {icon}
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Inline Touch Brush Controls */}
+          {(activeTool === 'brush' ||
+            activeTool === 'eraser' ||
+            activeTool === 'healing' ||
+            activeTool === 'healing-brush' ||
+            activeTool === 'clone-stamp') && (
+            <div className="grid grid-cols-2 gap-3 px-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-zinc-500 shrink-0">Size</span>
+                <input
+                  type="range"
+                  aria-label="Mobile Brush Size"
+                  min={2}
+                  max={100}
+                  value={brushSize}
+                  onChange={(e) => setBrushSize(Number(e.target.value))}
+                  className="flex-1 studio-slider"
+                />
+                <span className="font-mono-nums text-[11px] w-6 text-right">{brushSize}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-zinc-500 shrink-0">Opacity</span>
+                <input
+                  type="range"
+                  aria-label="Mobile Brush Opacity"
+                  min={10}
+                  max={100}
+                  value={brushOpacity}
+                  onChange={(e) => setBrushOpacity(Number(e.target.value))}
+                  className="flex-1 studio-slider"
+                />
+                <span className="font-mono-nums text-[11px] w-8 text-right">{brushOpacity}%</span>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Action Strip: Auto Enhance, Recommend 5, Liquify, Select&Mask, Multi-Merge, Compare, Save, Share */}
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
             <button
               onClick={() => recommendPresetsForPhoto(false)}
@@ -174,6 +276,24 @@ export const AndroidWorkspace: React.FC = () => {
               className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
             >
               <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Auto Enhance
+            </button>
+            <button
+              onClick={() => setLiquifyModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Waves className="w-3.5 h-3.5 text-sky-500" /> Liquify
+            </button>
+            <button
+              onClick={() => setSelectAndMaskModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-500" /> Select &amp; Mask
+            </button>
+            <button
+              onClick={() => setMultiMergeModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Images className="w-3.5 h-3.5 text-amber-500" /> Multi-Merge
             </button>
             <button
               onClick={async () => {
@@ -199,6 +319,22 @@ export const AndroidWorkspace: React.FC = () => {
               className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
             >
               <Save className="w-3.5 h-3.5" /> Save
+            </button>
+            <button
+              onClick={async () => {
+                if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                  try {
+                    await navigator.share({ title: activeDoc.name, text: `Edited in PHOTO MASTER: ${activeDoc.name}` });
+                    return;
+                  } catch {
+                    showToast('Opening export sheet');
+                  }
+                }
+                setExportModalOpen(true);
+              }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5 text-sky-500" /> Share
             </button>
           </div>
 
@@ -896,12 +1032,12 @@ export const AndroidWorkspace: React.FC = () => {
       {/* Fixed Bottom Navigation Bar (6 Sections, 44px+ touch hitboxes) */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-6 items-center">
         {([
-          ['home', 'Home', <Home className="w-5 h-5" />],
-          ['presets', 'Presets', <Sliders className="w-5 h-5" />],
-          ['ai-studio', 'AI Studio', <Sparkles className="w-5 h-5" />],
-          ['templates', 'Templates', <LayoutTemplate className="w-5 h-5" />],
-          ['projects', 'Projects', <FolderKanban className="w-5 h-5" />],
-          ['gallery', 'Gallery', <ImageIcon className="w-5 h-5" />],
+          ['home', translate(language, 'mobile.home'), <Home className="w-5 h-5" />],
+          ['presets', translate(language, 'mobile.presets'), <Sliders className="w-5 h-5" />],
+          ['ai-studio', translate(language, 'mobile.aiStudio'), <Sparkles className="w-5 h-5" />],
+          ['templates', translate(language, 'mobile.templates'), <LayoutTemplate className="w-5 h-5" />],
+          ['projects', translate(language, 'mobile.projects'), <FolderKanban className="w-5 h-5" />],
+          ['gallery', translate(language, 'mobile.gallery'), <ImageIcon className="w-5 h-5" />],
         ] as Array<[AndroidTabId, string, React.ReactNode]>).map(([id, label, icon]) => {
           const active = androidTab === id;
           return (
@@ -923,7 +1059,7 @@ export const AndroidWorkspace: React.FC = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.pmaster"
+        accept="image/*,.pmaster,.psd,.svg,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
         onChange={async (e) => {
           if (e.target.files?.length) {
             await importImageFiles(e.target.files);

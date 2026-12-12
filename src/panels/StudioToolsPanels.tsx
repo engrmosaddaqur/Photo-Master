@@ -206,9 +206,20 @@ export const PathsPanel: React.FC = () => {
     fillSavedPath,
     selectionFromSavedPath,
     deleteSavedPath,
+    combinePathsBoolean,
+    convertPathToVectorMask,
   } = useEditor();
 
+  const [pathAId, setPathAId] = useState<string>('');
+  const [pathBId, setPathBId] = useState<string>('');
+
   if (!activeDoc) return null;
+
+  const savedPaths = activeDoc.savedPaths ?? [];
+  const effectiveA = savedPaths.some((p) => p.id === pathAId) ? pathAId : savedPaths[0]?.id ?? '';
+  const effectiveB = savedPaths.some((p) => p.id === pathBId)
+    ? pathBId
+    : savedPaths[1]?.id ?? savedPaths[0]?.id ?? '';
 
   return (
     <div className="flex flex-col h-full overflow-y-auto p-3 space-y-3 text-xs">
@@ -233,7 +244,54 @@ export const PathsPanel: React.FC = () => {
         </button>
       </div>
 
-      {!activeDoc.savedPaths?.length ? (
+      {savedPaths.length >= 2 && (
+        <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 space-y-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Pathfinder Booleans
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              aria-label="Boolean Path A"
+              value={effectiveA}
+              onChange={(e) => setPathAId(e.target.value)}
+              className="px-2 py-1 rounded bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+            >
+              {savedPaths.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Boolean Path B"
+              value={effectiveB}
+              onChange={(e) => setPathBId(e.target.value)}
+              className="px-2 py-1 rounded bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+            >
+              {savedPaths.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {(['unite', 'subtract', 'intersect'] as const).map((op) => (
+              <button
+                key={op}
+                type="button"
+                disabled={!effectiveA || !effectiveB || effectiveA === effectiveB}
+                onClick={() => combinePathsBoolean(effectiveA, effectiveB, op)}
+                className="py-1 px-1.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-semibold capitalize disabled:opacity-40"
+              >
+                {op}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!savedPaths.length ? (
         <div className="p-4 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center space-y-2">
           <PenTool className="w-6 h-6 mx-auto text-zinc-400" />
           <div className="text-[11px] text-zinc-500">
@@ -242,7 +300,7 @@ export const PathsPanel: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {activeDoc.savedPaths.map((p) => {
+          {savedPaths.map((p) => {
             const isEditing = editingPathId === p.id;
             return (
               <div
@@ -267,7 +325,7 @@ export const PathsPanel: React.FC = () => {
                     {p.points.length} pts {p.closed ? '· Closed' : ''}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1">
+                <div className="grid grid-cols-3 gap-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -306,6 +364,13 @@ export const PathsPanel: React.FC = () => {
                     className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-0.5"
                   >
                     <FolderOpen className="w-3 h-3" /> Select
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => convertPathToVectorMask(p.id)}
+                    className="py-1 px-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center justify-center gap-0.5"
+                  >
+                    <Square className="w-3 h-3" /> To Mask
                   </button>
                   <button
                     type="button"

@@ -12,6 +12,10 @@ import {
 } from '../types/editor';
 import { loadImageElement } from '../services/samplePhotos';
 import { warpPerspectiveCanvas } from '../services/pixelTools';
+import {
+  applyIccColorProfileToPixels,
+  computeGamutWarningOverlayBuffer,
+} from '../services/proFormats';
 
 export interface RenderOptions {
   originalDataUrl: string;
@@ -27,6 +31,7 @@ export interface RenderOptions {
   applyEdits?: boolean; // false = render original before comparison
   channelVisibility?: ChannelVisibility;
   proofProfile?: ProofProfile;
+  showGamutWarning?: boolean;
 }
 
 // Lightweight offscreen LRU cache for graded base/image layers so text/brush/overlay edits stay snappy
@@ -213,21 +218,82 @@ function renderTextLayerToContext(
   const align = layer.textAlign ?? 'center';
   const color = layer.textColor ?? '#ffffff';
 
+  const strokeW = Math.max(0, layer.textStrokeWidth ?? 0) * scale;
+  const strokeCol = layer.textStrokeColor ?? '#000000';
+  const warpMode = layer.textWarp ?? 'none';
+
   drawRotated(tx, ty, () => {
     lCtx.font = `${stylePrefix}${weight} ${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
     lCtx.fillStyle = color;
-    lCtx.strokeStyle = color;
-    lCtx.textAlign = Math.abs(trackingPx) > 0.2 ? 'left' : align;
+    lCtx.textAlign = Math.abs(trackingPx) > 0.2 || warpMode !== 'none' ? 'left' : align;
     lCtx.textBaseline = 'middle';
     if (!layer.effects?.dropShadow?.enabled) {
       lCtx.shadowColor = 'rgba(0,0,0,0.45)';
       lCtx.shadowBlur = 10 * scale;
     }
 
+    const drawGlyphWithOptionalStroke = (glyph: string, gx: number, gy: number) => {
+      if (strokeW > 0.2) {
+        lCtx.save();
+        lCtx.strokeStyle = strokeCol;
+        lCtx.lineWidth = strokeW * 2;
+        lCtx.lineJoin = 'round';
+        lCtx.miterLimit = 2;
+        lCtx.strokeText(glyph, gx, gy);
+        lCtx.restore();
+      }
+      lCtx.fillText(glyph, gx, gy);
+    };
+
     const totalH = (lines.length - 1) * lHeight;
     lines.forEach((line, idx) => {
       const ly = ty - totalH / 2 + idx * lHeight;
       let measuredLineW = lCtx.measureText(line).width;
+
+      if (warpMode !== 'none' && line.length > 0) {
+        const glyphs = Array.from(line);
+        const widths = glyphs.map((g) => lCtx.measureText(g).width);
+        const totalTrackW =
+          widths.reduce((acc, w) => acc + w, 0) + Math.max(0, glyphs.length - 1) * trackingPx;
+        measuredLineW = totalTrackW;
+        let cursorOffset = 0;
+
+        for (let gi = 0; gi < glyphs.length; gi++) {
+          const gw = widths[gi];
+          const centerOffset = cursorOffset + gw / 2 - totalTrackW / 2;
+          const norm = totalTrackW > 1 ? centerOffset / (totalTrackW / 2) : 0; // -1..+1
+
+          let gx = tx + centerOffset;
+          let gy = ly;
+          let rot = 0;
+
+          if (warpMode === 'arc') {
+            const radius = Math.max(fSize * 2.2, totalTrackW * 0.85);
+            const theta = centerOffset / radius;
+            gx = tx + Math.sin(theta) * radius;
+            gy = ly + (radius - Math.cos(theta) * radius) * 0.72 - fSize * 0.35;
+            rot = theta * 0.85;
+          } else if (warpMode === 'wave') {
+            const amp = fSize * 0.38;
+            gy = ly + Math.sin(norm * Math.PI) * amp;
+            rot = Math.cos(norm * Math.PI) * 0.22;
+          } else if (warpMode === 'flag') {
+            const amp = fSize * 0.44;
+            gy = ly + Math.sin(norm * Math.PI * 1.35) * amp;
+            rot = Math.cos(norm * Math.PI * 1.35) * 0.26;
+          }
+
+          lCtx.save();
+          lCtx.textAlign = 'center';
+          lCtx.translate(gx, gy);
+          if (Math.abs(rot) > 0.002) lCtx.rotate(rot);
+          drawGlyphWithOptionalStroke(glyphs[gi], 0, 0);
+          lCtx.restore();
+
+          cursorOffset += gw + trackingPx;
+        }
+        return;
+      }
 
       if (Math.abs(trackingPx) > 0.2 && line.length > 0) {
         const glyphs = Array.from(line);
@@ -238,11 +304,11 @@ function renderTextLayerToContext(
         let cursorX =
           align === 'center' ? tx - totalTrackW / 2 : align === 'right' ? tx - totalTrackW : tx;
         for (const glyph of glyphs) {
-          lCtx.fillText(glyph, cursorX, ly);
+          drawGlyphWithOptionalStroke(glyph, cursorX, ly);
           cursorX += lCtx.measureText(glyph).width + trackingPx;
         }
       } else {
-        lCtx.fillText(line, tx, ly);
+        drawGlyphWithOptionalStroke(line, tx, ly);
       }
 
       if (layer.textDecoration === 'underline' && line.length > 0) {
@@ -251,6 +317,7 @@ function renderTextLayerToContext(
         const underY = ly + fSize * 0.44;
         lCtx.save();
         lCtx.shadowBlur = 0;
+        lCtx.strokeStyle = color;
         lCtx.lineWidth = Math.max(1.5, fSize * 0.065);
         lCtx.beginPath();
         lCtx.moveTo(startX, underY);
@@ -265,36 +332,7 @@ function renderTextLayerToContext(
 }
 
 function applyProofProfileToPixels(d: Uint8ClampedArray, profile: ProofProfile) {
-  if (profile === 'srgb') return;
-  if (profile === 'cmyk-sim') {
-    // Soft-proof U.S. Web Coated SWOP: lift deep ink blacks to paper black (~14) & compress super-saturated cyans/blues
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i];
-      const g = d[i + 1];
-      const b = d[i + 2];
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const satCompress = 0.84;
-      const cr = lum + (r - lum) * satCompress;
-      const cg = lum + (g - lum) * satCompress;
-      const cb = lum + (b - lum) * satCompress;
-      // Paper black lift & slight warm highlight paper tint
-      d[i] = Math.max(12, Math.min(250, Math.round(cr * 0.94 + 13)));
-      d[i + 1] = Math.max(12, Math.min(249, Math.round(cg * 0.94 + 12)));
-      d[i + 2] = Math.max(14, Math.min(244, Math.round(cb * 0.92 + 11)));
-    }
-  } else if (profile === 'display-p3') {
-    // Wide gamut P3 vivid chromatic extension preview
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i];
-      const g = d[i + 1];
-      const b = d[i + 2];
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const boost = 1.09;
-      d[i] = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * boost)));
-      d[i + 1] = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * boost)));
-      d[i + 2] = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * boost)));
-    }
-  }
+  applyIccColorProfileToPixels(d, profile);
 }
 
 /**
@@ -318,6 +356,7 @@ export async function renderDocumentToCanvas(
     applyEdits = true,
     channelVisibility,
     proofProfile = 'srgb',
+    showGamutWarning = false,
   } = options;
 
   const scale =
@@ -501,14 +540,27 @@ export async function renderDocumentToCanvas(
     workCtx.restore();
   }
 
-  // Apply Photoshop RGB Channel Visibility Toggle OR Soft Proof Profile Simulation
+  // Apply Photoshop RGB Channel Visibility Toggle OR Soft Proof Profile Simulation OR CMYK Gamut Warning
   const needsChannelMask =
     channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
   const needsProof = proofProfile && proofProfile !== 'srgb';
 
-  if (needsChannelMask || needsProof) {
+  if (needsChannelMask || needsProof || showGamutWarning) {
     const imgData = workCtx.getImageData(0, 0, renderW, renderH);
     const d = imgData.data;
+
+    if (showGamutWarning) {
+      const { buffer: gamutOverlay } = computeGamutWarningOverlayBuffer(d, renderW, renderH);
+      for (let i = 0; i < d.length; i += 4) {
+        const ga = gamutOverlay[i + 3];
+        if (ga > 0) {
+          const alpha = (ga / 255) * 0.78;
+          d[i] = Math.round(d[i] * (1 - alpha) + gamutOverlay[i] * alpha);
+          d[i + 1] = Math.round(d[i + 1] * (1 - alpha) + gamutOverlay[i + 1] * alpha);
+          d[i + 2] = Math.round(d[i + 2] * (1 - alpha) + gamutOverlay[i + 2] * alpha);
+        }
+      }
+    }
 
     if (needsProof) {
       applyProofProfileToPixels(d, proofProfile);

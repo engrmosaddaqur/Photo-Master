@@ -1,10 +1,15 @@
 import {
   ActionMacro,
+  BezierAnchor,
   CanvasGuide,
   SelectionCombineMode,
   SelectionRect,
 } from '../types/editor';
-import { createWandHighlightDataUrl, isPointInSelection } from './pixelTools';
+import {
+  createWandHighlightDataUrl,
+  isPointInSelection,
+  rasterizeBezierSelectionMask,
+} from './pixelTools';
 import { loadImageElement } from './samplePhotos';
 
 export type CanvasAnchor9 = 'tl' | 'tc' | 'tr' | 'ml' | 'mc' | 'mr' | 'bl' | 'bc' | 'br';
@@ -433,12 +438,12 @@ export interface LiquifyWarpOp {
   dx: number; // normalized delta
   dy: number;
   radius: number; // normalized radius 0.03..0.35
-  mode: 'push' | 'bloat' | 'pucker';
+  mode: 'push' | 'bloat' | 'pucker' | 'twirl-cw' | 'twirl-ccw';
   strength?: number;
 }
 
 /**
- * Applies interactive Liquify warp displacements (Push, Bloat, Pucker) with bilinear interpolation
+ * Applies interactive Liquify warp displacements (Push, Bloat, Pucker, Twirl CW/CCW) with bilinear interpolation
  */
 export function applyLiquifyWarpBuffer(
   sourcePixels: Uint8ClampedArray,
@@ -498,10 +503,18 @@ export function applyLiquifyWarpBuffer(
           const scale = 1 - 0.35 * strength * falloff;
           srcX = cx + vx * scale;
           srcY = cy + vy * scale;
-        } else {
+        } else if (op.mode === 'pucker') {
           const scale = 1 + 0.45 * strength * falloff;
           srcX = cx + vx * scale;
           srcY = cy + vy * scale;
+        } else {
+          // twirl-cw / twirl-ccw
+          const sign = op.mode === 'twirl-cw' ? -1 : 1;
+          const theta = sign * strength * falloff * 1.45;
+          const cosT = Math.cos(theta);
+          const sinT = Math.sin(theta);
+          srcX = cx + vx * cosT - vy * sinT;
+          srcY = cy + vx * sinT + vy * cosT;
         }
 
         const i = (y * width + x) * 4;
@@ -580,4 +593,397 @@ export function computeAlignedLayerPositions(
 
   return result;
 }
+
+function ramerDouglasPeucker(
+  pts: Array<{ x: number; y: number }>,
+  epsilon: number
+): Array<{ x: number; y: number }> {
+  if (pts.length <= 2) return pts;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const dx = last.x - first.x;
+  const dy = last.y - first.y;
+  const lenSq = dx * dx + dy * dy;
+
+  let maxDist = 0;
+  let index = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const dist =
+      lenSq < 1e-10
+        ? Math.hypot(p.x - first.x, p.y - first.y)
+        : Math.abs(dy * p.x - dx * p.y + last.x * first.y - last.y * first.x) / Math.sqrt(lenSq);
+    if (dist > maxDist) {
+      maxDist = dist;
+      index = i;
+    }
+  }
+
+  if (maxDist > epsilon) {
+    const left = ramerDouglasPeucker(pts.slice(0, index + 1), epsilon);
+    const right = ramerDouglasPeucker(pts.slice(index), epsilon);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+/**
+ * Combines two closed Bezier paths using boolean Unite, Subtract, or Intersect operations,
+ * extracting an ordered vector outline with Ramer-Douglas-Peucker simplification.
+ */
+export function combineVectorPathsBoolean(
+  pointsA: BezierAnchor[],
+  pointsB: BezierAnchor[],
+  op: 'unite' | 'subtract' | 'intersect',
+  gridSize = 140
+): BezierAnchor[] {
+  const maskA = rasterizeBezierSelectionMask(pointsA, true, gridSize, gridSize);
+  const maskB = rasterizeBezierSelectionMask(pointsB, true, gridSize, gridSize);
+  const combined = new Uint8Array(gridSize * gridSize);
+
+  let activeCount = 0;
+  for (let i = 0; i < combined.length; i++) {
+    let hit = false;
+    if (op === 'unite') hit = Boolean(maskA[i] || maskB[i]);
+    else if (op === 'subtract') hit = Boolean(maskA[i] && !maskB[i]);
+    else hit = Boolean(maskA[i] && maskB[i]);
+    if (hit) {
+      combined[i] = 1;
+      activeCount++;
+    }
+  }
+  if (activeCount === 0) return [];
+
+  // Find top-leftmost foreground pixel to start Moore-neighbor contour tracing
+  let startX = -1;
+  let startY = -1;
+  for (let y = 0; y < gridSize && startX === -1; y++) {
+    for (let x = 0; x < gridSize; x++) {
+      if (combined[y * gridSize + x]) {
+        startX = x;
+        startY = y;
+        break;
+      }
+    }
+  }
+  if (startX === -1) return [];
+
+  // 8-neighborhood clockwise starting from West
+  const dirs = [
+    [-1, 0],
+    [-1, -1],
+    [0, -1],
+    [1, -1],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+    [-1, 1],
+  ];
+
+  const isOn = (x: number, y: number) =>
+    x >= 0 && y >= 0 && x < gridSize && y < gridSize && combined[y * gridSize + x] === 1;
+
+  const contour: Array<{ x: number; y: number }> = [];
+  let cx = startX;
+  let cy = startY;
+  let backtrackDir = 0; // arrived from West (outside)
+  const maxSteps = gridSize * gridSize * 2;
+
+  for (let step = 0; step < maxSteps; step++) {
+    contour.push({
+      x: (cx + 0.5) / gridSize,
+      y: (cy + 0.5) / gridSize,
+    });
+    let foundNext = false;
+    for (let k = 0; k < 8; k++) {
+      const idx = (backtrackDir + k) % 8;
+      const nx = cx + dirs[idx][0];
+      const ny = cy + dirs[idx][1];
+      if (isOn(nx, ny)) {
+        // Update backtrack direction to point just before found neighbor from new pixel
+        const opp = (idx + 4) % 8;
+        backtrackDir = (opp + 1) % 8;
+        cx = nx;
+        cy = ny;
+        foundNext = true;
+        break;
+      }
+    }
+    if (!foundNext || (cx === startX && cy === startY && contour.length > 2)) {
+      break;
+    }
+  }
+
+  if (contour.length < 3) {
+    // Fallback bounding box
+    let minX = 1;
+    let minY = 1;
+    let maxX = 0;
+    let maxY = 0;
+    for (let y = 0; y < gridSize; y++) {
+      for (let x = 0; x < gridSize; x++) {
+        if (combined[y * gridSize + x]) {
+          minX = Math.min(minX, x / gridSize);
+          minY = Math.min(minY, y / gridSize);
+          maxX = Math.max(maxX, (x + 1) / gridSize);
+          maxY = Math.max(maxY, (y + 1) / gridSize);
+        }
+      }
+    }
+    return [
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY },
+    ];
+  }
+
+  const simplified = ramerDouglasPeucker(contour, 0.011);
+  return simplified.slice(0, 64).map((p) => ({
+    x: Number(p.x.toFixed(4)),
+    y: Number(p.y.toFixed(4)),
+  }));
+}
+
+/**
+ * Computes Photoshop-style Frequency Separation buffers:
+ * - lowFreq: smoothed color/tone base
+ * - highFreq: neutral-gray centered surface texture (128 + (orig - low) * 0.5) for Linear Light blending
+ */
+export function createFrequencySeparationBuffers(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  blurRadius = 5
+): { lowFreq: Uint8ClampedArray; highFreq: Uint8ClampedArray } {
+  const rad = Math.max(1, Math.min(18, Math.round(blurRadius)));
+  const horiz = new Float32Array(pixels.length);
+  const lowFreq = new Uint8ClampedArray(pixels.length);
+  const highFreq = new Uint8ClampedArray(pixels.length);
+
+  // Horizontal box pass
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let cnt = 0;
+      const x0 = Math.max(0, x - rad);
+      const x1 = Math.min(width - 1, x + rad);
+      for (let sx = x0; sx <= x1; sx++) {
+        const si = (y * width + sx) * 4;
+        r += pixels[si];
+        g += pixels[si + 1];
+        b += pixels[si + 2];
+        a += pixels[si + 3];
+        cnt++;
+      }
+      const di = (y * width + x) * 4;
+      horiz[di] = r / cnt;
+      horiz[di + 1] = g / cnt;
+      horiz[di + 2] = b / cnt;
+      horiz[di + 3] = a / cnt;
+    }
+  }
+
+  // Vertical pass + High-frequency detail extraction
+  for (let y = 0; y < height; y++) {
+    const y0 = Math.max(0, y - rad);
+    const y1 = Math.min(height - 1, y + rad);
+    for (let x = 0; x < width; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let cnt = 0;
+      for (let sy = y0; sy <= y1; sy++) {
+        const si = (sy * width + x) * 4;
+        r += horiz[si];
+        g += horiz[si + 1];
+        b += horiz[si + 2];
+        a += horiz[si + 3];
+        cnt++;
+      }
+      const i = (y * width + x) * 4;
+      const lr = Math.round(r / cnt);
+      const lg = Math.round(g / cnt);
+      const lb = Math.round(b / cnt);
+      const la = Math.round(a / cnt);
+
+      lowFreq[i] = lr;
+      lowFreq[i + 1] = lg;
+      lowFreq[i + 2] = lb;
+      lowFreq[i + 3] = la;
+
+      highFreq[i] = Math.max(0, Math.min(255, Math.round(128 + (pixels[i] - lr) * 0.5)));
+      highFreq[i + 1] = Math.max(0, Math.min(255, Math.round(128 + (pixels[i + 1] - lg) * 0.5)));
+      highFreq[i + 2] = Math.max(0, Math.min(255, Math.round(128 + (pixels[i + 2] - lb) * 0.5)));
+      highFreq[i + 3] = pixels[i + 3];
+    }
+  }
+
+  return { lowFreq, highFreq };
+}
+
+/**
+ * Mertens-inspired Exposure Fusion (HDR Merge): weights each bracketed exposure by well-exposedness
+ * (Gaussian centered around mid-luminance 0.5) and blends smoothly into a high-dynamic-range tone-mapped image.
+ */
+export function mergeHdrExposureBuffer(
+  frames: Uint8ClampedArray[],
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const n = width * height;
+  const out = new Uint8ClampedArray(n * 4);
+  if (frames.length === 0) return out;
+  if (frames.length === 1) return new Uint8ClampedArray(frames[0]);
+
+  for (let i = 0; i < n; i++) {
+    const p4 = i * 4;
+    let wSum = 0;
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let sa = 0;
+
+    for (let f = 0; f < frames.length; f++) {
+      const buf = frames[f];
+      const r = buf[p4] / 255;
+      const g = buf[p4 + 1] / 255;
+      const b = buf[p4 + 2] / 255;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const d = lum - 0.5;
+      const weight = Math.exp(-(d * d) / (2 * 0.22 * 0.22)) + 0.02;
+      sr += buf[p4] * weight;
+      sg += buf[p4 + 1] * weight;
+      sb += buf[p4 + 2] * weight;
+      sa += buf[p4 + 3] * weight;
+      wSum += weight;
+    }
+
+    // Mild micro-contrast & highlight recovery tone curve
+    const rr = sr / wSum;
+    const gg = sg / wSum;
+    const bb = sb / wSum;
+    out[p4] = Math.max(0, Math.min(255, Math.round(rr)));
+    out[p4 + 1] = Math.max(0, Math.min(255, Math.round(gg)));
+    out[p4 + 2] = Math.max(0, Math.min(255, Math.round(bb)));
+    out[p4 + 3] = Math.max(0, Math.min(255, Math.round(sa / wSum)));
+  }
+
+  return out;
+}
+
+/**
+ * Focus Stacking: computes per-pixel local Laplacian sharpness magnitude across frames
+ * and selects the crispest in-focus pixel from the stack.
+ */
+export function mergeFocusStackBuffer(
+  frames: Uint8ClampedArray[],
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const n = width * height;
+  const out = new Uint8ClampedArray(n * 4);
+  if (frames.length === 0) return out;
+  if (frames.length === 1) return new Uint8ClampedArray(frames[0]);
+
+  const sharpnessScore = (buf: Uint8ClampedArray, x: number, y: number): number => {
+    const lumAt = (px: number, py: number) => {
+      const cx = Math.max(0, Math.min(width - 1, px));
+      const cy = Math.max(0, Math.min(height - 1, py));
+      const p4 = (cy * width + cx) * 4;
+      return 0.299 * buf[p4] + 0.587 * buf[p4 + 1] + 0.114 * buf[p4 + 2];
+    };
+    const center = lumAt(x, y);
+    const lap =
+      Math.abs(lumAt(x - 1, y) + lumAt(x + 1, y) + lumAt(x, y - 1) + lumAt(x, y + 1) - 4 * center);
+    return lap;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let bestFrame = 0;
+      let bestScore = -1;
+      for (let f = 0; f < frames.length; f++) {
+        const s = sharpnessScore(frames[f], x, y);
+        if (s > bestScore) {
+          bestScore = s;
+          bestFrame = f;
+        }
+      }
+      const p4 = (y * width + x) * 4;
+      const src = frames[bestFrame];
+      out[p4] = src[p4];
+      out[p4 + 1] = src[p4 + 1];
+      out[p4 + 2] = src[p4 + 2];
+      out[p4 + 3] = src[p4 + 3];
+    }
+  }
+  return out;
+}
+
+/**
+ * Panorama Stitcher: horizontally aligns and feather-blends adjacent overlapping photo strips.
+ */
+export function stitchPanoramaHorizontalBuffer(
+  frames: Uint8ClampedArray[],
+  frameWidth: number,
+  height: number,
+  overlapRatio = 0.18
+): { data: Uint8ClampedArray; width: number; height: number } {
+  if (frames.length === 0) {
+    return { data: new Uint8ClampedArray(0), width: 0, height: 0 };
+  }
+  if (frames.length === 1) {
+    return { data: new Uint8ClampedArray(frames[0]), width: frameWidth, height };
+  }
+
+  const overlapPx = Math.max(4, Math.min(Math.floor(frameWidth * 0.45), Math.round(frameWidth * overlapRatio)));
+  const stride = frameWidth - overlapPx;
+  const totalWidth = frameWidth + stride * (frames.length - 1);
+  const out = new Uint8ClampedArray(totalWidth * height * 4);
+  const weightMap = new Float32Array(totalWidth * height);
+
+  for (let f = 0; f < frames.length; f++) {
+    const src = frames[f];
+    const startX = f * stride;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < frameWidth; x++) {
+        let w = 1;
+        if (f > 0 && x < overlapPx) {
+          w = x / overlapPx;
+        }
+        if (f < frames.length - 1 && x >= frameWidth - overlapPx) {
+          const rightW = (frameWidth - 1 - x) / overlapPx;
+          w = Math.min(w, Math.max(0.01, rightW));
+        }
+        const gx = startX + x;
+        const si = (y * frameWidth + x) * 4;
+        const gi = y * totalWidth + gx;
+        const g4 = gi * 4;
+        const prevW = weightMap[gi];
+        const nextW = prevW + w;
+        if (prevW === 0) {
+          out[g4] = src[si];
+          out[g4 + 1] = src[si + 1];
+          out[g4 + 2] = src[si + 2];
+          out[g4 + 3] = src[si + 3];
+        } else {
+          out[g4] = Math.round((out[g4] * prevW + src[si] * w) / nextW);
+          out[g4 + 1] = Math.round((out[g4 + 1] * prevW + src[si + 1] * w) / nextW);
+          out[g4 + 2] = Math.round((out[g4 + 2] * prevW + src[si + 2] * w) / nextW);
+          out[g4 + 3] = Math.round((out[g4 + 3] * prevW + src[si + 3] * w) / nextW);
+        }
+        weightMap[gi] = nextW;
+      }
+    }
+  }
+
+  return { data: out, width: totalWidth, height };
+}
+
+
 

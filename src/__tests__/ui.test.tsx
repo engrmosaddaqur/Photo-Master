@@ -13,6 +13,10 @@ import { HistoryPanel } from '../panels/HistoryPanel';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { NewDocumentModal } from '../components/PhotoshopModals';
 import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
+import { SettingsModal } from '../components/SettingsModal';
+import { ExportModal } from '../components/ExportModal';
+import { MultiPhotoMergeModal } from '../components/MultiPhotoMergeModal';
+import { AndroidWorkspace } from '../components/AndroidWorkspace';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
 
 afterEach(() => {
@@ -792,5 +796,128 @@ describe('UI Components Integration', () => {
     expect(screen.getByTestId('active-tool').textContent).toBe('rotate-view');
     expect(screen.getByRole('button', { name: /Reset View/i })).toBeTruthy();
   });
-});
 
+  it('supports Language/GPU/Stylus/Sync in SettingsModal, PSD/SVG/Print Prep in ExportModal, Vector Booleans, Multi-Photo Merge, and Android Touch Tools', async () => {
+    const ProHarness: React.FC = () => {
+      const {
+        setExportModalOpen,
+        setMultiMergeModalOpen,
+        savePenPath,
+        language,
+        setPlatformMode,
+        setAndroidEditorOpen,
+      } = useEditor();
+      return (
+        <div>
+          <button type="button" onClick={() => setExportModalOpen(true)}>
+            Open Export Modal
+          </button>
+          <button type="button" onClick={() => setMultiMergeModalOpen(true)}>
+            Open Multi Merge Modal
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              savePenPath(
+                [
+                  { x: 0.1, y: 0.2 },
+                  { x: 0.5, y: 0.2 },
+                  { x: 0.5, y: 0.6 },
+                  { x: 0.1, y: 0.6 },
+                ],
+                true,
+                'Path Alpha'
+              );
+              savePenPath(
+                [
+                  { x: 0.3, y: 0.2 },
+                  { x: 0.8, y: 0.2 },
+                  { x: 0.8, y: 0.6 },
+                  { x: 0.3, y: 0.6 },
+                ],
+                true,
+                'Path Beta'
+              );
+            }}
+          >
+            Seed Two Paths
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPlatformMode('android');
+              setAndroidEditorOpen(true);
+            }}
+          >
+            Enter Mobile Editor
+          </button>
+          <span data-testid="ui-lang">{language}</span>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <ProHarness />
+        <SettingsModal />
+        <ExportModal />
+        <MultiPhotoMergeModal />
+        <PathsPanel />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findByText('studio-test.jpg');
+
+    // Settings Modal: GPU toggle, Language switch (Arabic RTL), Stylus curve, Workspace Sync
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings Modal' }));
+    expect(screen.getByLabelText('WebGL2 GPU Shader Pipeline')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /العربية/i }));
+    expect(screen.getByTestId('ui-lang').textContent).toBe('ar');
+    fireEvent.click(screen.getByRole('button', { name: /English/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Soft \(Light\)/i }));
+    expect(screen.getByRole('button', { name: /Export \.pmsync/i })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close settings'));
+
+    // Export Modal: PSD & SVG formats + ICC Profile + Bleed + Crop Marks
+    fireEvent.click(screen.getByRole('button', { name: 'Open Export Modal' }));
+    expect(screen.getByRole('button', { name: /^PSD$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^SVG$/i })).toBeTruthy();
+    expect(screen.getByText('Print & Color Space Prep')).toBeTruthy();
+    expect(screen.getByLabelText('Include Trim & Crop Marks')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close export'));
+
+    // Vector Pathfinder Booleans in PathsPanel
+    fireEvent.click(screen.getByRole('button', { name: 'Seed Two Paths' }));
+    expect(screen.getByText('Pathfinder Booleans')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Unite$/i }));
+    expect((await screen.findAllByText(/UNITE Path/i)).length).toBeGreaterThan(0);
+
+    // Multi-Photo Merge Modal
+    fireEvent.click(screen.getByRole('button', { name: 'Open Multi Merge Modal' }));
+    expect(screen.getByText('Multi-Photo Computational Merge Studio')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Panorama$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Focus Stack/i })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close Multi-Photo Merge'));
+
+    cleanup();
+
+    // AndroidWorkspace Touch Tools Strip
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <ProHarness />
+        <AndroidWorkspace />
+      </EditorProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+    fireEvent.click(screen.getByRole('button', { name: 'Enter Mobile Editor' }));
+    const mobileTools = await screen.findByLabelText('Mobile Studio Tools');
+    expect(within(mobileTools).getByRole('button', { name: 'Brush' })).toBeTruthy();
+    fireEvent.click(within(mobileTools).getByRole('button', { name: 'Brush' }));
+    expect(screen.getByLabelText('Mobile Brush Size')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Liquify/i })).toBeTruthy();
+  });
+});
