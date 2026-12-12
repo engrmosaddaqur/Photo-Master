@@ -3,8 +3,7 @@ name: Build Windows Desktop EXE
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
+    branches: [ main, master, 'feature/**' ]
   pull_request:
     branches: [ main, master ]
 
@@ -12,7 +11,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -28,14 +27,24 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Rust & Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           if (Test-Path package-lock.json) {
-            npm ci
+            npm ci --no-audit --no-fund
           } else {
-            npm install
+            npm install --no-audit --no-fund
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: TypeScript typecheck
+        run: npm run lint
 
       - name: Run unit & integration tests
         run: npm test -- --testTimeout=30000
@@ -46,13 +55,20 @@ jobs:
       - name: Install Tauri v2 CLI & Build Windows Installer
         shell: pwsh
         run: |
-          npm install --no-save @tauri-apps/cli@^2.0.0
-          npx tauri icon src-tauri/icons/icon.png
+          $ErrorActionPreference = 'Stop'
+          npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "src-tauri/icons/icon.ico")) {
+            npx tauri icon src-tauri/icons/icon.png
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Stage PHOTO-MASTER-Setup.exe
+      - name: Stage PHOTO-MASTER-Setup.exe & Portable EXE
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) {
             $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "bundle\\nsis" } | Select-Object -First 1
@@ -62,9 +78,17 @@ jobs:
             exit 1
           }
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
-          $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "photo-master.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" } | Select-Object -First 1
+
+          $releaseDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe" } | Select-Object -First 1
+          if (-not $portable) {
+            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" -and $_.FullName -notmatch "\\build\\" -and $_.FullName -notmatch "\\deps\\" -and ($_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe") } | Select-Object -First 1
+          }
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
+          } else {
+            Write-Error "Failed to locate compiled Windows executable under $releaseDir"
+            exit 1
           }
           Get-Item PHOTO-MASTER-*.exe | Format-Table Name, Length
 
@@ -76,11 +100,3 @@ jobs:
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe
           if-no-files-found: error
-
-      - name: Publish Windows Installer to GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            PHOTO-MASTER-Setup.exe
-            PHOTO-MASTER-Portable.exe

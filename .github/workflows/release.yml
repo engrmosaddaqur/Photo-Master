@@ -34,13 +34,18 @@ jobs:
         with:
           node-version: 22
       - run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
           npm run build
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
       - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          fi
       - name: Prepare Capacitor Android & Build APK
         env:
           CI: 'true'
@@ -50,7 +55,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          set -euo pipefail
+          npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -f android/gradlew ]; then
             mkdir -p /tmp/pm-android-backup
             [ -f android/app/proguard-rules.pro ] && cp android/app/proguard-rules.pro /tmp/pm-android-backup/proguard-rules.pro
@@ -102,6 +108,7 @@ jobs:
         with:
           name: release-android
           path: PHOTO-MASTER.apk
+          if-no-files-found: error
 
   windows:
     needs: test
@@ -114,15 +121,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - shell: pwsh
         run: |
-          if (Test-Path package-lock.json) { npm ci } else { npm install }
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path package-lock.json) { npm ci --no-audit --no-fund } else { npm install --no-audit --no-fund }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
-          npm install --no-save @tauri-apps/cli@^2.0.0
-          npx tauri icon src-tauri/icons/icon.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "src-tauri/icons/icon.ico")) {
+            npx tauri icon src-tauri/icons/icon.png
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) {
             $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "bundle\\nsis" } | Select-Object -First 1
@@ -132,9 +151,16 @@ jobs:
             exit 1
           }
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
-          $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "photo-master.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" } | Select-Object -First 1
+          $releaseDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe" } | Select-Object -First 1
+          if (-not $portable) {
+            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" -and $_.FullName -notmatch "\\build\\" -and $_.FullName -notmatch "\\deps\\" -and ($_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe") } | Select-Object -First 1
+          }
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
+          } else {
+            Write-Error "Compiled Windows portable EXE not found under $releaseDir"
+            exit 1
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -142,6 +168,7 @@ jobs:
           path: |
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe
+          if-no-files-found: error
 
   publish:
     needs: [android, windows]
