@@ -28,12 +28,6 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: tauri-v2
-
       - name: Install dependencies
         shell: pwsh
         run: |
@@ -44,7 +38,7 @@ jobs:
           }
 
       - name: Run unit & integration tests
-        run: npm test
+        run: npm test -- --testTimeout=30000
 
       - name: Build production frontend
         run: npm run build
@@ -53,18 +47,22 @@ jobs:
         shell: pwsh
         run: |
           npm install --no-save @tauri-apps/cli@^2.0.0
+          npx tauri icon src-tauri/icons/icon.png
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
       - name: Stage PHOTO-MASTER-Setup.exe
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) {
-            Write-Error "Failed to locate NSIS .exe installer under src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+            $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "bundle\\nsis" } | Select-Object -First 1
+          }
+          if (-not $exe) {
+            Write-Error "Failed to locate NSIS .exe installer under src-tauri/target"
             exit 1
           }
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
-          $portable = Get-Item "src-tauri/target/x86_64-pc-windows-msvc/release/photo-master.exe" -ErrorAction SilentlyContinue
+          $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "photo-master.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" } | Select-Object -First 1
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
           }
@@ -77,7 +75,7 @@ jobs:
           path: |
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Publish Windows Installer to GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')

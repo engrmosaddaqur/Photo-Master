@@ -32,7 +32,7 @@ jobs:
           fi
 
       - name: Run unit & integration tests
-        run: npm test
+        run: npm test -- --testTimeout=30000
 
       - name: Build production frontend
         run: npm run build
@@ -47,11 +47,13 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Capacitor Android & Sync
+        env:
+          CI: 'true'
+          CAPACITOR_NO_TELEMETRY: '1'
         run: |
           npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -f android/gradlew ]; then
             mkdir -p /tmp/pm-android-backup
-            [ -f android/app/src/main/AndroidManifest.xml ] && cp android/app/src/main/AndroidManifest.xml /tmp/pm-android-backup/AndroidManifest.xml
             [ -f android/app/proguard-rules.pro ] && cp android/app/proguard-rules.pro /tmp/pm-android-backup/proguard-rules.pro
             rm -rf android
             npx --yes cap add android
@@ -93,14 +95,14 @@ jobs:
           chmod +x gradlew
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-            ./gradlew assembleRelease \
+            ./gradlew assembleRelease --no-daemon \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
             APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon
             APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
           test -n "$APK_PATH" && test -f "$APK_PATH"

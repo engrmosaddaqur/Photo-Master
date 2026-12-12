@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "PHOTO MASTER — Preset-First AI Photo Studio",
         "width": 1440,
         "height": 900,

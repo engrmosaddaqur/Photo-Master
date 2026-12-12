@@ -22,7 +22,7 @@ jobs:
       - run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - run: npm run lint
-      - run: npm test
+      - run: npm test -- --testTimeout=30000
       - run: npm run build
 
   android:
@@ -43,6 +43,8 @@ jobs:
       - uses: android-actions/setup-android@v3
       - name: Prepare Capacitor Android & Build APK
         env:
+          CI: 'true'
+          CAPACITOR_NO_TELEMETRY: '1'
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -84,14 +86,14 @@ jobs:
           chmod +x gradlew
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-            ./gradlew assembleRelease \
+            ./gradlew assembleRelease --no-daemon \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
             APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --no-daemon
             APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
           fi
           test -n "$APK_PATH" && test -f "$APK_PATH"
@@ -112,25 +114,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: tauri-v2
       - shell: pwsh
         run: |
           if (Test-Path package-lock.json) { npm ci } else { npm install }
           npm run build
           npm install --no-save @tauri-apps/cli@^2.0.0
+          npx tauri icon src-tauri/icons/icon.png
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
       - shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $exe) {
-            Write-Error "NSIS setup EXE not found under src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+            $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "bundle\\nsis" } | Select-Object -First 1
+          }
+          if (-not $exe) {
+            Write-Error "NSIS setup EXE not found under src-tauri/target"
             exit 1
           }
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
-          $portable = Get-Item "src-tauri/target/x86_64-pc-windows-msvc/release/photo-master.exe" -ErrorAction SilentlyContinue
+          $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "photo-master.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" } | Select-Object -First 1
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
           }

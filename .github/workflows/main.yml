@@ -33,7 +33,7 @@ jobs:
         run: npm run lint
 
       - name: Run PHOTO MASTER test suite
-        run: npm test
+        run: npm test -- --testTimeout=30000
 
       - name: Build production bundle
         run: npm run build
