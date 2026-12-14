@@ -14,8 +14,9 @@ import {
   renderPrintPrepCanvas,
 } from '../services/proFormats';
 import { embedExifInJpegBlob } from '../services/exif';
+import { exportDocumentToDxf } from '../services/vectorCad';
 
-export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg';
+export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg' | 'dxf';
 
 export interface ExportDimensionPreset {
   id: string;
@@ -137,20 +138,241 @@ export function encodeCanvasToTiff(canvas: HTMLCanvasElement): Blob {
   return new Blob([buf], { type: 'image/tiff' });
 }
 
+function hexToPdfRgbFloats(hex: string | undefined, fallback: [number, number, number] = [0.96, 0.62, 0.04]): string {
+  if (!hex || hex === 'none') return `${fallback[0]} ${fallback[1]} ${fallback[2]}`;
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return `${fallback[0]} ${fallback[1]} ${fallback[2]}`;
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)}`;
+}
+
+function escapePdfText(text: string): string {
+  return text
+    .replace(/[^\x20-\x7e]/g, '?')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+export interface VectorPrintPdfOptions {
+  rasterCanvas: HTMLCanvasElement;
+  widthPt: number;
+  heightPt: number;
+  bleedMm?: number;
+  cropMarks?: boolean;
+  registrationMarks?: boolean;
+  colorCalibrationBar?: boolean;
+  captionText?: string;
+  vectorLayers?: PhotoDocument['layers'];
+  copies?: number;
+  quality?: number;
+  iccProfile?: string;
+}
+
 /**
- * Generates a valid PDF 1.4 wrapping an embedded JPEG image stream
+ * Generates a vector-grade PDF 1.4 with exact physical /MediaBox, /BleedBox, and /TrimBox
+ * in PDF points (72 pt/in), shared embedded JPEG XObject, crisp vector crop/registration/calibration
+ * paths, vector shape layer overlays, and Type1 Helvetica typography.
  */
-export async function encodeCanvasToPdf(canvas: HTMLCanvasElement, quality = 0.92): Promise<Blob> {
+export async function encodeVectorPrintPdf(options: VectorPrintPdfOptions): Promise<Blob> {
+  const {
+    rasterCanvas,
+    widthPt,
+    heightPt,
+    bleedMm = 0,
+    cropMarks = false,
+    registrationMarks = false,
+    colorCalibrationBar = false,
+    captionText,
+    vectorLayers = [],
+    copies = 1,
+    quality = 0.94,
+    iccProfile,
+  } = options;
+
   const jpegBlob: Blob = await new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))), 'image/jpeg', quality)
+    rasterCanvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('PDF JPEG encode failed'))),
+      'image/jpeg',
+      Math.max(0.1, Math.min(1, quality))
+    )
   );
   const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
-  const w = canvas.width;
-  const h = canvas.height;
-  // Scale page dimensions into PDF points (max 792pt)
-  const ptScale = Math.min(1, 792 / Math.max(w, h));
-  const pw = Math.round(w * ptScale);
-  const ph = Math.round(h * ptScale);
+  const w = Math.max(1, rasterCanvas.width);
+  const h = Math.max(1, rasterCanvas.height);
+
+  const trimW = Math.max(36, Number(widthPt.toFixed(2)));
+  const trimH = Math.max(36, Number(heightPt.toFixed(2)));
+  const bleedPt = Number(((Math.max(0, bleedMm) / 25.4) * 72).toFixed(2));
+  const markPadPt = cropMarks || registrationMarks ? 18 : 0;
+  const mediaW = Number((trimW + (bleedPt + markPadPt) * 2).toFixed(2));
+  const mediaH = Number((trimH + (bleedPt + markPadPt) * 2).toFixed(2));
+  const trimX0 = Number((bleedPt + markPadPt).toFixed(2));
+  const trimY0 = Number((bleedPt + markPadPt).toFixed(2));
+  const trimX1 = Number((trimX0 + trimW).toFixed(2));
+  const trimY1 = Number((trimY0 + trimH).toFixed(2));
+  const bleedX0 = Number(markPadPt.toFixed(2));
+  const bleedY0 = Number(markPadPt.toFixed(2));
+  const bleedX1 = Number((mediaW - markPadPt).toFixed(2));
+  const bleedY1 = Number((mediaH - markPadPt).toFixed(2));
+
+  const pageCount = Math.max(1, Math.min(50, Math.round(copies)));
+
+  const ops: string[] = [];
+  // Draw full raster layer inside bleed box (or trim box if bleed=0)
+  const artW = Number((bleedX1 - bleedX0).toFixed(2));
+  const artH = Number((bleedY1 - bleedY0).toFixed(2));
+  ops.push(`q\n${artW} 0 0 ${artH} ${bleedX0} ${bleedY0} cm\n/Im0 Do\nQ`);
+
+  // Crisp vector overlay paths for visible Shape layers (lines, rects, circles, polygons)
+  for (const lyr of [...vectorLayers].reverse()) {
+    if (!lyr.visible || lyr.type !== 'shape') continue;
+    const lx = lyr.x ?? 0.2;
+    const ly = lyr.y ?? 0.2;
+    const lw = lyr.width ?? 0.3;
+    const lh = lyr.height ?? 0.2;
+    const strokeRgb = hexToPdfRgbFloats(lyr.strokeColor, [1, 1, 1]);
+    const fillRgb = hexToPdfRgbFloats(lyr.fillColor, [0.96, 0.62, 0.04]);
+    const hasFill = Boolean(lyr.fillColor && lyr.fillColor !== 'none');
+    const hasStroke = Boolean(lyr.strokeWidth && lyr.strokeWidth > 0 && lyr.strokeColor !== 'none');
+    const lineW = Math.max(0.5, (lyr.strokeWidth ?? 1.5) * 0.5).toFixed(2);
+
+    ops.push(`q\n${lineW} w\n${strokeRgb} RG\n${fillRgb} rg`);
+    if (lyr.shapeKind === 'line') {
+      const p1x = (trimX0 + lx * trimW).toFixed(2);
+      const p1y = (trimY1 - ly * trimH).toFixed(2);
+      const p2x = (trimX0 + (lx + lw) * trimW).toFixed(2);
+      const p2y = (trimY1 - (ly + lh) * trimH).toFixed(2);
+      ops.push(`${p1x} ${p1y} m\n${p2x} ${p2y} l\nS`);
+    } else if (lyr.shapeKind === 'circle') {
+      const rx = (lw * trimW) / 2;
+      const ry = (lh * trimH) / 2;
+      const cx = trimX0 + lx * trimW + rx;
+      const cy = trimY1 - (ly * trimH + ry);
+      const k = 0.55228475;
+      const ox = rx * k;
+      const oy = ry * k;
+      ops.push(
+        `${(cx + rx).toFixed(2)} ${cy.toFixed(2)} m\n` +
+          `${(cx + rx).toFixed(2)} ${(cy + oy).toFixed(2)} ${(cx + ox).toFixed(2)} ${(cy + ry).toFixed(2)} ${cx.toFixed(2)} ${(cy + ry).toFixed(2)} c\n` +
+          `${(cx - ox).toFixed(2)} ${(cy + ry).toFixed(2)} ${(cx - rx).toFixed(2)} ${(cy + oy).toFixed(2)} ${(cx - rx).toFixed(2)} ${cy.toFixed(2)} c\n` +
+          `${(cx - rx).toFixed(2)} ${(cy - oy).toFixed(2)} ${(cx - ox).toFixed(2)} ${(cy - ry).toFixed(2)} ${cx.toFixed(2)} ${(cy - ry).toFixed(2)} c\n` +
+          `${(cx + ox).toFixed(2)} ${(cy - ry).toFixed(2)} ${(cx + rx).toFixed(2)} ${(cy - oy).toFixed(2)} ${(cx + rx).toFixed(2)} ${cy.toFixed(2)} c\n` +
+          (hasFill && hasStroke ? 'B' : hasFill ? 'f' : 'S')
+      );
+    } else if (lyr.shapeKind === 'polygon') {
+      const rx = (lw * trimW) / 2;
+      const ry = (lh * trimH) / 2;
+      const cx = trimX0 + lx * trimW + rx;
+      const cy = trimY1 - (ly * trimH + ry);
+      for (let i = 0; i < 6; i++) {
+        const ang = (Math.PI / 3) * i - Math.PI / 2;
+        const vx = (cx + Math.cos(ang) * rx).toFixed(2);
+        const vy = (cy + Math.sin(ang) * ry).toFixed(2);
+        ops.push(i === 0 ? `${vx} ${vy} m` : `${vx} ${vy} l`);
+      }
+      ops.push(hasFill && hasStroke ? 'b' : hasFill ? 'h f' : 's');
+    } else {
+      const rx = (trimX0 + lx * trimW).toFixed(2);
+      const ry = (trimY1 - (ly + lh) * trimH).toFixed(2);
+      const rw = (lw * trimW).toFixed(2);
+      const rh = (lh * trimH).toFixed(2);
+      ops.push(`${rx} ${ry} ${rw} ${rh} re\n${hasFill && hasStroke ? 'B' : hasFill ? 'f' : 'S'}`);
+    }
+    ops.push('Q');
+  }
+
+  // Vector Corner Crop Marks around exact TrimBox
+  if (cropMarks) {
+    const len = 12;
+    const gap = 3;
+    ops.push('q\n0.45 w\n0.08 0.08 0.10 RG');
+    // Top-left
+    ops.push(`${(trimX0 - gap - len).toFixed(2)} ${trimY1} m ${(trimX0 - gap).toFixed(2)} ${trimY1} l S`);
+    ops.push(`${trimX0} ${(trimY1 + gap).toFixed(2)} m ${trimX0} ${(trimY1 + gap + len).toFixed(2)} l S`);
+    // Top-right
+    ops.push(`${(trimX1 + gap).toFixed(2)} ${trimY1} m ${(trimX1 + gap + len).toFixed(2)} ${trimY1} l S`);
+    ops.push(`${trimX1} ${(trimY1 + gap).toFixed(2)} m ${trimX1} ${(trimY1 + gap + len).toFixed(2)} l S`);
+    // Bottom-left
+    ops.push(`${(trimX0 - gap - len).toFixed(2)} ${trimY0} m ${(trimX0 - gap).toFixed(2)} ${trimY0} l S`);
+    ops.push(`${trimX0} ${(trimY0 - gap - len).toFixed(2)} m ${trimX0} ${(trimY0 - gap).toFixed(2)} l S`);
+    // Bottom-right
+    ops.push(`${(trimX1 + gap).toFixed(2)} ${trimY0} m ${(trimX1 + gap + len).toFixed(2)} ${trimY0} l S`);
+    ops.push(`${trimX1} ${(trimY0 - gap - len).toFixed(2)} m ${trimX1} ${(trimY0 - gap).toFixed(2)} l S`);
+    ops.push('Q');
+  }
+
+  // Vector Prepress Registration Targets (4 edge midpoints)
+  if (registrationMarks) {
+    const midX = (trimX0 + trimX1) / 2;
+    const midY = (trimY0 + trimY1) / 2;
+    const targets: Array<[number, number]> = [
+      [midX, trimY1 + 9],
+      [midX, trimY0 - 9],
+      [trimX0 - 9, midY],
+      [trimX1 + 9, midY],
+    ];
+    const r = 3.5;
+    const k = r * 0.55228;
+    ops.push('q\n0.45 w\n0.05 0.05 0.05 RG');
+    for (const [cx, cy] of targets) {
+      ops.push(
+        `${(cx - r * 1.5).toFixed(2)} ${cy.toFixed(2)} m ${(cx + r * 1.5).toFixed(2)} ${cy.toFixed(2)} l S\n` +
+          `${cx.toFixed(2)} ${(cy - r * 1.5).toFixed(2)} m ${cx.toFixed(2)} ${(cy + r * 1.5).toFixed(2)} l S\n` +
+          `${(cx + r).toFixed(2)} ${cy.toFixed(2)} m\n` +
+          `${(cx + r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx + k).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c\n` +
+          `${(cx - k).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + k).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c\n` +
+          `${(cx - r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx - k).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c\n` +
+          `${(cx + k).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - k).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c S`
+      );
+    }
+    ops.push('Q');
+  }
+
+  // Vector Prepress CMYK + RGB + Grayscale Calibration Strip
+  if (colorCalibrationBar) {
+    const swatches = [
+      '0.000 0.680 0.937', // C
+      '0.925 0.000 0.549', // M
+      '1.000 0.949 0.000', // Y
+      '0.100 0.100 0.110', // K
+      '0.920 0.120 0.140', // R
+      '0.100 0.720 0.310', // G
+      '0.110 0.360 0.850', // B
+      '0.850 0.850 0.850', // 15%
+      '0.500 0.500 0.500', // 50%
+      '0.220 0.220 0.220', // 78%
+    ];
+    const swW = 8;
+    const swH = 5;
+    const barY = Number(Math.max(4, bleedY0 - 9).toFixed(2));
+    ops.push('q');
+    swatches.forEach((rgb, i) => {
+      const bx = (trimX0 + i * (swW + 1.5)).toFixed(2);
+      ops.push(`${rgb} rg\n${bx} ${barY} ${swW} ${swH} re f`);
+    });
+    ops.push('Q');
+  }
+
+  // Vector Caption / ICC Footer Text
+  const infoText = captionText || (iccProfile && iccProfile !== 'srgb' ? `ICC: ${iccProfile.toUpperCase()} | Bleed: ${bleedMm}mm` : '');
+  if (infoText) {
+    const tx = trimX0.toFixed(2);
+    const ty = Number(Math.max(3, trimY0 - 13)).toFixed(2);
+    ops.push(`q\nBT\n/F1 6.5 Tf\n0.30 0.30 0.34 rg\n${tx} ${ty} Td\n(${escapePdfText(infoText)}) Tj\nET\nQ`);
+  }
+
+  const contentStream = ops.join('\n') + '\n';
 
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
@@ -167,25 +389,42 @@ export async function encodeCanvasToPdf(canvas: HTMLCanvasElement, quality = 0.9
     cursor += b.length;
   };
 
+  // Objects:
+  // 1: Catalog
+  // 2: Pages
+  // 3: Image XObject (/Im0)
+  // 4: Helvetica Font (/F1)
+  // 5: Page Content Stream
+  // 6..(5 + pageCount): Page objects
+  const kidsRefs = Array.from({ length: pageCount }, (_, i) => `${6 + i} 0 R`).join(' ');
+
   pushStr('%PDF-1.4\n');
   offsets.push(cursor);
   pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
   offsets.push(cursor);
-  pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
-  offsets.push(cursor);
-  pushStr(
-    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
-  );
+  pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pageCount} >>\nendobj\n`);
+
   offsets.push(cursor);
   pushStr(
-    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
+    `3 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
   );
   pushBytes(jpegBytes);
   pushStr('\nendstream\nendobj\n');
 
-  const contentStream = `q\n${pw} 0 0 ${ph} 0 0 cm\n/Im0 Do\nQ\n`;
+  offsets.push(cursor);
+  pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+
   offsets.push(cursor);
   pushStr(`5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+
+  for (let p = 0; p < pageCount; p++) {
+    const objId = 6 + p;
+    offsets.push(cursor);
+    pushStr(
+      `${objId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${mediaW} ${mediaH}] /BleedBox [${bleedX0} ${bleedY0} ${bleedX1} ${bleedY1}] /TrimBox [${trimX0} ${trimY0} ${trimX1} ${trimY1}] /Resources << /XObject << /Im0 3 0 R >> /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
+    );
+  }
 
   const xrefPos = cursor;
   pushStr(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`);
@@ -201,6 +440,23 @@ export async function encodeCanvasToPdf(canvas: HTMLCanvasElement, quality = 0.9
     pos += c.length;
   }
   return new Blob([merged], { type: 'application/pdf' });
+}
+
+/**
+ * Generates a valid vector-grade PDF 1.4 wrapping an embedded JPEG image stream
+ */
+export async function encodeCanvasToPdf(canvas: HTMLCanvasElement, quality = 0.92): Promise<Blob> {
+  const w = Math.max(1, canvas.width);
+  const h = Math.max(1, canvas.height);
+  const ptScale = Math.min(1, 792 / Math.max(w, h));
+  const pw = Math.round(w * ptScale);
+  const ph = Math.round(h * ptScale);
+  return encodeVectorPrintPdf({
+    rasterCanvas: canvas,
+    widthPt: pw,
+    heightPt: ph,
+    quality,
+  });
 }
 
 export interface ExportWatermarkOptions {
@@ -249,7 +505,7 @@ export function formatExportFilename(
     .replace(/^-+|-+$/g, '');
 
   const ext = params.format === 'jpeg' ? 'jpg' : params.format;
-  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg)$/i, '') || `${baseName}-photomaster`;
+  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf)$/i, '') || `${baseName}-photomaster`;
   return `${stem}.${ext}`;
 }
 
@@ -320,6 +576,23 @@ export async function exportDocumentBlob(
     preserveExif?: boolean;
   }
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
+  if (options.format === 'dxf') {
+    const dxfText = exportDocumentToDxf(doc);
+    const filename = formatExportFilename(options.filenameTemplate ?? '{name}-photomaster', {
+      docName: doc.name,
+      presetName: options.presetName ?? activePreset?.name,
+      width: doc.width,
+      height: doc.height,
+      format: 'dxf',
+    });
+    return {
+      blob: new Blob([dxfText], { type: 'application/dxf' }),
+      filename,
+      width: doc.width,
+      height: doc.height,
+    };
+  }
+
   const fullCanvas = document.createElement('canvas');
   await renderDocumentToCanvas(fullCanvas, {
     originalDataUrl: doc.originalDataUrl,
@@ -424,15 +697,14 @@ export async function exportDocumentBlob(
   const needsPrintPrep =
     options.format !== 'psd' &&
     options.format !== 'svg' &&
-    ((options.bleedMm ?? 0) > 0 ||
-      Boolean(options.cropMarks) ||
+    ((options.format !== 'pdf' && ((options.bleedMm ?? 0) > 0 || Boolean(options.cropMarks))) ||
       (options.iccProfile && options.iccProfile !== 'srgb'));
 
   if (needsPrintPrep) {
     exportCanvas = renderPrintPrepCanvas(finalCanvas, {
       iccProfile: options.iccProfile ?? 'srgb',
-      bleedMm: options.bleedMm ?? 0,
-      cropMarks: Boolean(options.cropMarks),
+      bleedMm: options.format === 'pdf' ? 0 : options.bleedMm ?? 0,
+      cropMarks: options.format === 'pdf' ? false : Boolean(options.cropMarks),
       dpi: options.dpi ?? 300,
     });
     outW = exportCanvas.width;
@@ -496,7 +768,17 @@ export async function exportDocumentBlob(
   } else if (options.format === 'tiff') {
     blob = encodeCanvasToTiff(exportCanvas);
   } else if (options.format === 'pdf') {
-    blob = await encodeCanvasToPdf(exportCanvas, q);
+    const effDpi = Math.max(72, options.dpi ?? doc.dpi ?? 300);
+    blob = await encodeVectorPrintPdf({
+      rasterCanvas: exportCanvas,
+      widthPt: (outW / effDpi) * 72,
+      heightPt: (outH / effDpi) * 72,
+      bleedMm: options.bleedMm ?? 0,
+      cropMarks: Boolean(options.cropMarks),
+      vectorLayers: doc.layers,
+      quality: q,
+      iccProfile: options.iccProfile,
+    });
   } else {
     const mime =
       options.format === 'png'

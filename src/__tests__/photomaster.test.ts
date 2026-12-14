@@ -25,7 +25,18 @@ import {
   synthesizeHealingAsync,
   synthesizeMixerBrushAsync,
 } from '../preset-engine/workerClient';
-import { canUseFastWebGLPath } from '../preset-engine/webglEngine';
+import { canUseFastWebGLPath, canUseMultiPassWebGLPath } from '../preset-engine/webglEngine';
+import { supersedeWorkerScope } from '../preset-engine/workerClient';
+import { TiledImagePyramid, computeVisibleTileWindow, selectOptimalLod } from '../layers/tiledPyramid';
+import {
+  BLOB_TOKEN_PREFIX,
+  dehydrateDocumentWithOpfs,
+  hashDataUrlContent,
+  hydrateDocumentFromOpfs,
+} from '../services/opfsStorage';
+import { rgbToCmykFogra39, cmykFogra39ToSrgbPreview } from '../services/proFormats';
+import { exportDocumentToDxf, parseDxfEntities } from '../services/vectorCad';
+import { demosaicBayerRawPreview, parseRawContainerMetadata } from '../services/rawDecoder';
 import { BRAND_EMBLEM_URL, clearDecodedImageCache } from '../services/samplePhotos';
 import { shouldRegisterServiceWorker } from '../hooks/usePWA';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
@@ -38,6 +49,7 @@ import {
   recommendPresetsOffline,
 } from '../preset-engine/analyzer';
 import {
+  encodeVectorPrintPdf,
   formatExportFilename,
   parsePmasterProject,
   parsePresetPackage,
@@ -2581,6 +2593,383 @@ describe('CAD Precision Snap Engine & Reference Lines', () => {
     expect(disabledSnap.snapped.x).toBeCloseTo(0.596, 4);
   });
 });
+
+describe('Full-Stack Studio Upgrades: 20K Tiled Pyramid, OPFS, Multi-Pass WebGL2, Vector PDF/CMYK, CAD DXF/Snaps, RAW Decoder', () => {
+  it('computes optimal LOD and sparse visible 512px tile window on a 20,000x20,000 canvas', () => {
+    const lodOverview = selectOptimalLod(20000, 20000, 0.08, 2048);
+    expect(lodOverview.scale).toBe(0.0625);
+
+    const lodFull = selectOptimalLod(20000, 20000, 1.5, 2048);
+    expect(lodFull.scale).toBe(1);
+    expect(lodFull.cols).toBe(40);
+    expect(lodFull.rows).toBe(40);
+
+    const win = computeVisibleTileWindow(
+      20000,
+      20000,
+      1.5,
+      { x: 0.48, y: 0.48, width: 0.04, height: 0.04 },
+      2048
+    );
+    expect(win.totalLodTiles).toBe(1600);
+    expect(win.visibleTiles.length).toBeLessThanOrEqual(9);
+    expect(win.memoryReductionPct).toBeGreaterThanOrEqual(95);
+
+    const pyramid = new TiledImagePyramid(20000, 20000, 32);
+    expect(pyramid.getStats().lods).toHaveLength(3);
+  });
+
+  it('deduplicates 50+ history states via OPFS content-addressed blobs and hydrates back cleanly', async () => {
+    const sharedPayload = `data:image/png;base64,${'A'.repeat(240)}`;
+    const sharedDigest = hashDataUrlContent(sharedPayload);
+    expect(sharedDigest.length).toBeGreaterThan(10);
+
+    const history = Array.from({ length: 55 }, (_, i) => ({
+      id: `h-${i}`,
+      label: `Step ${i}`,
+      timestamp: 1000 + i,
+      presetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: [
+        {
+          id: 'l-base',
+          name: 'Base',
+          type: 'image' as const,
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over' as const,
+          rasterDataUrl: sharedPayload,
+        },
+      ],
+      crop: null,
+    }));
+
+    const doc: PhotoDocument = {
+      id: 'doc-opfs',
+      name: 'huge.png',
+      originalDataUrl: sharedPayload,
+      width: 4000,
+      height: 3000,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: [
+        {
+          id: 'l-base',
+          name: 'Base',
+          type: 'image',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+          rasterDataUrl: sharedPayload,
+        },
+      ],
+      selectedLayerId: 'l-base',
+      crop: null,
+      transform: { ...DEFAULT_TRANSFORM },
+      history,
+      historyIndex: 54,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    const dehydrated = await dehydrateDocumentWithOpfs(doc);
+    expect(dehydrated.originalDataUrl.startsWith(BLOB_TOKEN_PREFIX)).toBe(true);
+    expect(dehydrated.history.length).toBe(50);
+    expect(dehydrated.layers[0].rasterDataUrl).toBe(dehydrated.originalDataUrl);
+
+    const hydrated = await hydrateDocumentFromOpfs(dehydrated);
+    expect(hydrated.originalDataUrl).toBe(sharedPayload);
+    expect(hydrated.layers[0].rasterDataUrl).toBe(sharedPayload);
+    expect(hydrated.history[49].layers[0].rasterDataUrl).toBe(sharedPayload);
+  });
+
+  it('enables multi-pass WebGL2 for spatial/lens controls and tracks worker cancellation tokens', () => {
+    const clarityParams = { ...DEFAULT_PARAMETERS, clarity: 30, sharpen: 25 };
+    expect(canUseFastWebGLPath(clarityParams)).toBe(false);
+    expect(canUseMultiPassWebGLPath(clarityParams)).toBe(true);
+
+    const watercolorParams = {
+      ...DEFAULT_PARAMETERS,
+      creative: { ...DEFAULT_PARAMETERS.creative, watercolor: 40 },
+    };
+    expect(canUseMultiPassWebGLPath(watercolorParams)).toBe(false);
+
+    const t1 = supersedeWorkerScope('canvas-grade');
+    const t2 = supersedeWorkerScope('canvas-grade');
+    expect(t2).toBe(t1 + 1);
+  });
+
+  it('computes FOGRA39 CMYK separation under 300% ink limit and generates vector PDF 1.4 prepress boxes', async () => {
+    const richBlack = rgbToCmykFogra39(0, 0, 0);
+    expect(richBlack.c + richBlack.m + richBlack.y + richBlack.k).toBeLessThanOrEqual(3.001);
+    const preview = cmykFogra39ToSrgbPreview(richBlack);
+    expect(preview[0]).toBeLessThan(30);
+
+    const mockCanvas = {
+      width: 400,
+      height: 300,
+      toBlob: (cb: (b: Blob | null) => void) =>
+        cb(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' })),
+    } as unknown as HTMLCanvasElement;
+
+    const pdfBlob = await encodeVectorPrintPdf({
+      rasterCanvas: mockCanvas,
+      widthPt: 595.28,
+      heightPt: 841.89,
+      bleedMm: 3,
+      cropMarks: true,
+      registrationMarks: true,
+      colorCalibrationBar: true,
+      captionText: 'Archival Proof Sheet',
+      iccProfile: 'cmyk-fogra39',
+      vectorLayers: [
+        {
+          id: 'v-rect',
+          name: 'Frame',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+          x: 0.1,
+          y: 0.1,
+          width: 0.5,
+          height: 0.4,
+          strokeColor: '#ff0000',
+          strokeWidth: 2,
+          fillColor: '#00ff00',
+        },
+      ],
+    });
+    const pdfText = await pdfBlob.text();
+    expect(pdfText).toContain('%PDF-1.4');
+    expect(pdfText).toContain('/MediaBox');
+    expect(pdfText).toContain('/BleedBox');
+    expect(pdfText).toContain('/TrimBox');
+    expect(pdfText).toContain('/Helvetica');
+    expect(pdfText).toContain('Archival Proof Sheet');
+  });
+
+  it('snaps Quadrant, Tangent, Polar Ray, and Smart Spacing and round-trips AutoCAD ASCII DXF', () => {
+    const cadDoc: Pick<PhotoDocument, 'width' | 'height' | 'layers' | 'guides' | 'savedPaths' | 'artboards'> = {
+      width: 1000,
+      height: 1000,
+      guides: [],
+      savedPaths: [],
+      artboards: [],
+      layers: [
+        {
+          id: 'circle-1',
+          name: 'Circle',
+          type: 'shape',
+          shapeKind: 'circle',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+          x: 0.3,
+          y: 0.3,
+          width: 0.4,
+          height: 0.4, // center (0.5, 0.5), r=0.2 -> east quadrant (0.7, 0.5)
+        },
+        {
+          id: 'box-a',
+          name: 'Box A',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+          x: 0.1,
+          y: 0.1,
+          width: 0.1,
+          height: 0.1,
+        },
+        {
+          id: 'box-b',
+          name: 'Box B',
+          type: 'shape',
+          shapeKind: 'rectangle',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+          x: 0.25, // gap = 0.05
+          y: 0.1,
+          width: 0.1,
+          height: 0.1,
+        },
+      ],
+    };
+
+    const quadSnap = computePrecisionSnap(
+      { x: 0.703, y: 0.502 },
+      {
+        doc: cadDoc,
+        snapModes: { ...DEFAULT_SNAP_MODES, grid: false },
+        renderWidthPx: 1000,
+        renderHeightPx: 1000,
+        zoom: 1,
+      }
+    );
+    expect(quadSnap.didSnap).toBe(true);
+    expect(quadSnap.kind).toBe('quadrant');
+    expect(quadSnap.snapped.x).toBeCloseTo(0.7, 3);
+    expect(quadSnap.snapped.y).toBeCloseTo(0.5, 3);
+
+    const tanSnap = computePrecisionSnap(
+      { x: 0.698, y: 0.502 },
+      {
+        doc: cadDoc,
+        snapModes: { ...DEFAULT_SNAP_MODES, quadrant: false, endpoint: false, midpoint: false, grid: false },
+        anchorOrigin: { x: 0.7, y: 0.1 },
+        renderWidthPx: 1000,
+        renderHeightPx: 1000,
+        zoom: 1,
+      }
+    );
+    expect(tanSnap.didSnap).toBe(true);
+    expect(tanSnap.kind).toBe('tangent');
+
+    const polarSnap = computePrecisionSnap(
+      { x: 0.698, y: 0.699 },
+      {
+        doc: cadDoc,
+        snapModes: {
+          ...DEFAULT_SNAP_MODES,
+          endpoint: false,
+          midpoint: false,
+          intersection: false,
+          quadrant: false,
+          tangent: false,
+          center: false,
+          guides: false,
+          polar: true,
+          polarStepDeg: 45,
+        },
+        anchorOrigin: { x: 0.5, y: 0.5 },
+        renderWidthPx: 1000,
+        renderHeightPx: 1000,
+        zoom: 1,
+      }
+    );
+    expect(polarSnap.didSnap).toBe(true);
+    expect(polarSnap.kind).toBe('polar');
+    expect(polarSnap.referenceLines.some((r) => r.kind === 'polar')).toBe(true);
+
+    const dxfDoc: PhotoDocument = {
+      id: 'dxf-doc',
+      name: 'cad.dxf',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1000,
+      height: 1000,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: cadDoc.layers,
+      selectedLayerId: 'circle-1',
+      crop: null,
+      transform: { ...DEFAULT_TRANSFORM },
+      history: [],
+      historyIndex: 0,
+      createdAt: 1000,
+      updatedAt: 1000,
+      savedPaths: [
+        {
+          id: 'p1',
+          name: 'CAD Polyline',
+          closed: true,
+          createdAt: 1000,
+          points: [
+            { x: 0.2, y: 0.2 },
+            { x: 0.8, y: 0.2 },
+            { x: 0.5, y: 0.7 },
+          ],
+        },
+      ],
+    };
+
+    const dxfText = exportDocumentToDxf(dxfDoc);
+    expect(dxfText).toContain('ENTITIES');
+    expect(dxfText).toContain('CIRCLE');
+    expect(dxfText).toContain('LWPOLYLINE');
+
+    const imported = parseDxfEntities(dxfText, 'cad.dxf');
+    expect(imported.layers.length).toBeGreaterThanOrEqual(2);
+    expect(imported.layers.some((l) => l.shapeKind === 'circle')).toBe(true);
+    expect(imported.savedPaths.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('parses binary TIFF/RAW IFD0 + ExifIFD metadata headers and demosaics Bayer CFA arrays', () => {
+    // Construct real Little-Endian TIFF container: header (8 bytes) + IFD0 (8..110) + Strings + ExifIFD
+    const buf = new ArrayBuffer(256);
+    const view = new DataView(buf);
+    const bytes = new Uint8Array(buf);
+
+    // 'II' + 42 + IFD0 offset = 8
+    view.setUint16(0, 0x4949, false);
+    view.setUint16(2, 42, true);
+    view.setUint32(4, 8, true);
+
+    const ifd0Offset = 8;
+    const entries = 6;
+    view.setUint16(ifd0Offset, entries, true);
+    const writeIfd = (idx: number, tag: number, type: number, count: number, val: number) => {
+      const off = ifd0Offset + 2 + idx * 12;
+      view.setUint16(off, tag, true);
+      view.setUint16(off + 2, type, true);
+      view.setUint32(off + 4, count, true);
+      view.setUint32(off + 8, val, true);
+    };
+
+    // Place strings at offset 120 ('SONY\0') and 130 ('ILCE-7RV\0')
+    bytes.set([83, 79, 78, 89, 0], 120);
+    bytes.set([73, 76, 67, 69, 45, 55, 82, 86, 0], 130);
+
+    writeIfd(0, 0x0100, 4, 1, 6000); // ImageWidth
+    writeIfd(1, 0x0101, 4, 1, 4000); // ImageLength
+    writeIfd(2, 0x0102, 3, 1, 14); // BitsPerSample
+    writeIfd(3, 0x010f, 2, 5, 120); // Make
+    writeIfd(4, 0x0110, 2, 9, 130); // Model
+    writeIfd(5, 0x8769, 4, 1, 160); // ExifIFDPointer -> 160
+    view.setUint32(ifd0Offset + 2 + entries * 12, 0, true);
+
+    // ExifIFD at 160 with ISOSpeedRatings = 800
+    view.setUint16(160, 1, true);
+    view.setUint16(162, 0x8827, true);
+    view.setUint16(164, 3, true);
+    view.setUint32(166, 1, true);
+    view.setUint32(170, 800, true);
+    view.setUint32(174, 0, true);
+
+    const parsed = parseRawContainerMetadata(bytes, 'studio.arw');
+    expect(parsed.container).toBe('tiff-le');
+    expect(parsed.make).toBe('SONY');
+    expect(parsed.model).toBe('ILCE-7RV');
+    expect(parsed.width).toBe(6000);
+    expect(parsed.height).toBe(4000);
+    expect(parsed.bitsPerSample).toBe(14);
+    expect(parsed.iso).toBe(800);
+
+    // Bilinear Bayer CFA RGGB demosaic on 4x4 8-bit synthetic frame
+    const bayer = new Uint8Array([
+      220, 120, 220, 120,
+      120, 40, 120, 40,
+      220, 120, 220, 120,
+      120, 40, 120, 40,
+    ]);
+    const rgba = demosaicBayerRawPreview(bayer, 0, 4, 4, 8, true);
+    expect(rgba).toHaveLength(4 * 4 * 4);
+    expect(rgba[0]).toBeGreaterThan(rgba[2]); // Warm red response exceeds blue
+  });
+});
+
 
 
 

@@ -623,6 +623,91 @@ async function startServer() {
     }
   });
 
+  // Semantic Vision Subject Segmentation using Gemini 4 Vision
+  app.post('/api/ai/vision-segment', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        message: 'Gemini API key is not configured in Settings > Secrets.',
+      });
+    }
+
+    try {
+      const { imageDataUrl, targetPrompt } = req.body as {
+        imageDataUrl?: string;
+        targetPrompt?: string;
+      };
+      if (!imageDataUrl) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Missing imageDataUrl.' });
+      }
+      const parsed = parseDataUrl(imageDataUrl);
+      if (!parsed) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Invalid image data URL.' });
+      }
+
+      const focusHint = targetPrompt?.trim()
+        ? `Target focus: "${targetPrompt.trim()}". `
+        : '';
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            { inlineData: parsed },
+            {
+              text:
+                `${focusHint}Identify the primary foreground subject in this image and trace an accurate closed clockwise boundary polygon in normalized coordinates (0.0 to 1.0, where (0,0) is top-left and (1,1) is bottom-right) using 10 to 24 vertices. Also estimate whether sky is visible and the normalized horizon Y position.`,
+            },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              subjectLabel: {
+                type: Type.STRING,
+                description: 'Short label of the detected main subject',
+              },
+              confidence: {
+                type: Type.INTEGER,
+                description: 'Confidence score from 0 to 100',
+              },
+              horizonY: {
+                type: Type.NUMBER,
+                description: 'Normalized horizon Y coordinate from 0.0 to 1.0',
+              },
+              skyPresent: {
+                type: Type.BOOLEAN,
+                description: 'Whether a sky region is visible',
+              },
+              polygon: {
+                type: Type.ARRAY,
+                description: 'Ordered polygon vertices bounding the primary subject in normalized 0..1 coordinates',
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    x: { type: Type.NUMBER, description: 'Normalized X coordinate 0..1' },
+                    y: { type: Type.NUMBER, description: 'Normalized Y coordinate 0..1' },
+                  },
+                  required: ['x', 'y'],
+                },
+              },
+            },
+            required: ['subjectLabel', 'confidence', 'horizonY', 'skyPresent', 'polygon'],
+          },
+        },
+      });
+
+      const json = JSON.parse((response.text ?? '{}').trim());
+      return res.json(json);
+    } catch (error) {
+      const err = formatGeminiError(error);
+      return res.status(err.status).json(err);
+    }
+  });
+
   if (!isProduction) {
     if (process.env.DISABLE_HMR === undefined) {
       process.env.DISABLE_HMR = 'true';

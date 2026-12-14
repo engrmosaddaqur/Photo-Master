@@ -261,7 +261,17 @@ export const PrintModal: React.FC = () => {
         outSheet.widthPt,
         outSheet.heightPt,
         settings.copies,
-        0.95
+        0.95,
+        {
+          bleedMm: settings.bleedMm,
+          cropMarks: settings.cropMarks,
+          registrationMarks: settings.registrationMarks,
+          colorCalibrationBar: settings.colorCalibrationBar,
+          captionText: settings.includeCaption && primaryDoc
+            ? `${primaryDoc.name} | ${outSheet.paperLabel} | ${settings.dpi} DPI | ${settings.iccProfile.toUpperCase()}`
+            : undefined,
+          iccProfile: settings.iccProfile,
+        }
       );
       triggerBlobDownload(blob, `${buildStemName()}.pdf`);
       showToast(`Saved print-ready PDF (${outSheet.paperLabel} · ${settings.dpi} DPI)`);

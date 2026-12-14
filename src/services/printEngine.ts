@@ -1,6 +1,7 @@
 import { PhotoDocument, PresetDefinition } from '../types/editor';
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
+import { encodeVectorPrintPdf } from '../export/exporter';
 import { applyIccColorProfileToPixels, PrintIccProfile } from './proFormats';
 import { loadLocalMeta, saveMetaValue } from './storage';
 
@@ -721,89 +722,38 @@ export async function renderPrintSheetCanvas(params: {
 }
 
 /**
- * Generates an exact physical-dimension PDF 1.4 Blob with accurate MediaBox points (1pt = 1/72 in)
- * and optional multi-page copies sharing a single embedded JPEG XObject stream.
+ * Generates an exact physical-dimension vector-grade PDF 1.4 Blob with accurate MediaBox,
+ * BleedBox, and TrimBox points (1pt = 1/72 in), optional multi-page copies sharing an embedded
+ * JPEG XObject stream, plus crisp vector prepress crop/registration/calibration graphics.
  */
 export async function exportPrintSheetPdfBlob(
   canvas: HTMLCanvasElement,
   widthPt: number,
   heightPt: number,
   copies = 1,
-  quality = 0.94
+  quality = 0.94,
+  vectorOptions?: {
+    bleedMm?: number;
+    cropMarks?: boolean;
+    registrationMarks?: boolean;
+    colorCalibrationBar?: boolean;
+    captionText?: string;
+    iccProfile?: string;
+  }
 ): Promise<Blob> {
-  const jpegBlob: Blob = await new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PDF JPEG encode failed'))), 'image/jpeg', quality)
-  );
-  const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
-  const w = canvas.width;
-  const h = canvas.height;
-  const pw = Math.max(36, Number(widthPt.toFixed(2)));
-  const ph = Math.max(36, Number(heightPt.toFixed(2)));
-  const pageCount = Math.max(1, Math.min(50, Math.round(copies)));
-
-  const enc = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  const offsets: number[] = [];
-  let cursor = 0;
-
-  const pushStr = (s: string) => {
-    const b = enc.encode(s);
-    chunks.push(b);
-    cursor += b.length;
-  };
-  const pushBytes = (b: Uint8Array) => {
-    chunks.push(b);
-    cursor += b.length;
-  };
-
-  // Object numbering:
-  // 1: Catalog
-  // 2: Pages
-  // 3: Shared Image XObject (/Im0)
-  // 4: Shared Page Content Stream
-  // 5..(4 + pageCount): Page objects
-  const kidsRefs = Array.from({ length: pageCount }, (_, i) => `${5 + i} 0 R`).join(' ');
-
-  pushStr('%PDF-1.4\n');
-  offsets.push(cursor);
-  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-  offsets.push(cursor);
-  pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pageCount} >>\nendobj\n`);
-
-  offsets.push(cursor);
-  pushStr(
-    `3 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
-  );
-  pushBytes(jpegBytes);
-  pushStr('\nendstream\nendobj\n');
-
-  const contentStream = `q\n${pw} 0 0 ${ph} 0 0 cm\n/Im0 Do\nQ\n`;
-  offsets.push(cursor);
-  pushStr(`4 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
-
-  for (let p = 0; p < pageCount; p++) {
-    const objId = 5 + p;
-    offsets.push(cursor);
-    pushStr(
-      `${objId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 3 0 R >> >> /Contents 4 0 R >>\nendobj\n`
-    );
-  }
-
-  const xrefPos = cursor;
-  pushStr(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`);
-  for (const off of offsets) {
-    pushStr(`${String(off).padStart(10, '0')} 00000 n \n`);
-  }
-  pushStr(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
-
-  const merged = new Uint8Array(cursor);
-  let pos = 0;
-  for (const c of chunks) {
-    merged.set(c, pos);
-    pos += c.length;
-  }
-  return new Blob([merged], { type: 'application/pdf' });
+  return encodeVectorPrintPdf({
+    rasterCanvas: canvas,
+    widthPt,
+    heightPt,
+    copies,
+    quality,
+    bleedMm: vectorOptions?.bleedMm ?? 0,
+    cropMarks: vectorOptions?.cropMarks ?? false,
+    registrationMarks: vectorOptions?.registrationMarks ?? false,
+    colorCalibrationBar: vectorOptions?.colorCalibrationBar ?? false,
+    captionText: vectorOptions?.captionText,
+    iccProfile: vectorOptions?.iccProfile,
+  });
 }
 
 /**

@@ -3,6 +3,8 @@ import { HslChannelKey, PresetParameters } from '../types/editor';
 
 export interface GpuEngineCapabilities {
   webgl2Supported: boolean;
+  float16LinearSupported: boolean;
+  multiPassSupported: boolean;
   rendererLabel: string;
   maxTextureSize: number;
 }
@@ -43,15 +45,36 @@ interface UniformLocations {
   u_resolution: WebGLUniformLocation | null;
 }
 
+interface SpatialUniformLocations {
+  u_tex: WebGLUniformLocation | null;
+  u_resolution: WebGLUniformLocation | null;
+  u_clarity: WebGLUniformLocation | null;
+  u_sharpen: WebGLUniformLocation | null;
+  u_denoise: WebGLUniformLocation | null;
+  u_highPass: WebGLUniformLocation | null;
+  u_blur: WebGLUniformLocation | null;
+  u_lensEnabled: WebGLUniformLocation | null;
+  u_lensDistortion: WebGLUniformLocation | null;
+  u_lensCA: WebGLUniformLocation | null;
+  u_lensVignette: WebGLUniformLocation | null;
+}
+
 interface SharedWebGLContext {
   canvas: HTMLCanvasElement;
   gl: WebGL2RenderingContext;
   program: WebGLProgram;
+  spatialProgram: WebGLProgram | null;
   vao: WebGLVertexArrayObject;
   srcTex: WebGLTexture;
   curveTex: WebGLTexture;
   lut3dTex: WebGLTexture;
+  fbo: WebGLFramebuffer | null;
+  fboTex: WebGLTexture | null;
+  fboWidth: number;
+  fboHeight: number;
+  float16LinearSupported: boolean;
   uniforms: UniformLocations;
+  spatialUniforms: SpatialUniformLocations | null;
   srcTexWidth: number;
   srcTexHeight: number;
   curveData: Uint8Array;
@@ -317,6 +340,108 @@ void main() {
   outColor = vec4(clamp(c, 0.0, 1.0), texel.a);
 }`;
 
+const SPATIAL_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_resolution;
+uniform float u_clarity;
+uniform float u_sharpen;
+uniform float u_denoise;
+uniform float u_highPass;
+uniform float u_blur;
+uniform float u_lensEnabled;
+uniform float u_lensDistortion;
+uniform float u_lensCA;
+uniform float u_lensVignette;
+
+vec4 sampleLens(vec2 uv) {
+  if (u_lensEnabled < 0.5) {
+    return texture(u_tex, uv);
+  }
+  vec2 centered = (uv - 0.5) * 2.0;
+  float r2 = dot(centered, centered);
+  float k1 = u_lensDistortion * 0.0022;
+  vec2 dUv = 0.5 + centered * (1.0 + k1 * r2) * 0.5;
+  float caShift = u_lensCA * 0.00018 * r2;
+  vec2 dir = length(centered) > 0.0001 ? normalize(centered) : vec2(0.0);
+  vec2 rUv = clamp(dUv + dir * caShift, 0.0, 1.0);
+  vec2 gUv = clamp(dUv, 0.0, 1.0);
+  vec2 bUv = clamp(dUv - dir * caShift, 0.0, 1.0);
+  float r = texture(u_tex, rUv).r;
+  vec4 centerTex = texture(u_tex, gUv);
+  float b = texture(u_tex, bUv).b;
+  vec3 col = vec3(r, centerTex.g, b);
+  if (abs(u_lensVignette) > 0.5) {
+    float vig = clamp(1.0 + (u_lensVignette / 100.0) * 0.45 * r2, 0.5, 1.6);
+    col *= vig;
+  }
+  return vec4(col, centerTex.a);
+}
+
+void main() {
+  vec4 center = sampleLens(v_uv);
+  if (center.a == 0.0) {
+    outColor = center;
+    return;
+  }
+
+  vec2 texel = 1.0 / max(vec2(1.0), u_resolution);
+  float stepMul = max(1.0, u_blur * 0.14);
+  vec2 ox = vec2(texel.x * stepMul, 0.0);
+  vec2 oy = vec2(0.0, texel.y * stepMul);
+
+  vec3 n1 = texture(u_tex, clamp(v_uv + ox, 0.0, 1.0)).rgb;
+  vec3 n2 = texture(u_tex, clamp(v_uv - ox, 0.0, 1.0)).rgb;
+  vec3 n3 = texture(u_tex, clamp(v_uv + oy, 0.0, 1.0)).rgb;
+  vec3 n4 = texture(u_tex, clamp(v_uv - oy, 0.0, 1.0)).rgb;
+  vec3 avg4 = (n1 + n2 + n3 + n4) * 0.25;
+  vec3 c = center.rgb;
+
+  // Edge-preserving bilateral denoise
+  if (u_denoise > 0.5) {
+    float sigmaRange = 0.04 + (u_denoise / 100.0) * 0.22;
+    vec3 wSum = vec3(1.0);
+    vec3 acc = c;
+    vec3 nbrs[4] = vec3[4](n1, n2, n3, n4);
+    for (int i = 0; i < 4; i++) {
+      vec3 diff = nbrs[i] - c;
+      float d2 = dot(diff, diff);
+      float w = exp(-d2 / max(0.0002, 2.0 * sigmaRange * sigmaRange)) * (u_denoise / 100.0);
+      acc += nbrs[i] * w;
+      wSum += vec3(w);
+    }
+    c = acc / wSum;
+  }
+
+  // Creative Gaussian Blur
+  if (u_blur > 0.2) {
+    float mixBlur = clamp(u_blur / 24.0, 0.0, 0.92);
+    c = mix(c, avg4, mixBlur);
+  }
+
+  // Midtone Clarity + Output Sharpen
+  vec3 detail = c - avg4;
+  float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  if (abs(u_clarity) > 0.5) {
+    float midMask = clamp(1.0 - abs(lum - 0.5) * 1.4, 0.2, 1.0);
+    c += detail * (u_clarity / 42.0) * midMask;
+  }
+  if (u_sharpen > 0.5) {
+    c += detail * (u_sharpen / 38.0);
+  }
+
+  // High Pass Detail Overlay
+  if (u_highPass > 0.2) {
+    float hpAmt = clamp(u_highPass / 100.0, 0.0, 1.0);
+    c += detail * hpAmt * 1.9;
+  }
+
+  outColor = vec4(clamp(c, 0.0, 1.0), center.a);
+}`;
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
@@ -341,32 +466,55 @@ function hslToVec3(h: number, s: number, l: number): [number, number, number] {
 export function detectGpuCapabilities(): GpuEngineCapabilities {
   if (cachedGlCaps) return cachedGlCaps;
   if (typeof document === 'undefined') {
-    cachedGlCaps = { webgl2Supported: false, rendererLabel: 'CPU 16-bit Float', maxTextureSize: 4096 };
+    cachedGlCaps = {
+      webgl2Supported: false,
+      float16LinearSupported: false,
+      multiPassSupported: false,
+      rendererLabel: 'CPU 16-bit Float',
+      maxTextureSize: 4096,
+    };
     return cachedGlCaps;
   }
   try {
     const c = document.createElement('canvas');
     const gl = c.getContext('webgl2');
     if (!gl) {
-      cachedGlCaps = { webgl2Supported: false, rendererLabel: 'CPU 16-bit Float', maxTextureSize: 4096 };
+      cachedGlCaps = {
+        webgl2Supported: false,
+        float16LinearSupported: false,
+        multiPassSupported: false,
+        rendererLabel: 'CPU 16-bit Float',
+        maxTextureSize: 4096,
+      };
       return cachedGlCaps;
     }
     const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
+    const floatExt = Boolean(gl.getExtension('EXT_color_buffer_float'));
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     const label = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : 'WebGL2 Hardware Shader';
-    cachedGlCaps = { webgl2Supported: true, rendererLabel: label, maxTextureSize: maxTex };
+    cachedGlCaps = {
+      webgl2Supported: true,
+      float16LinearSupported: floatExt,
+      multiPassSupported: true,
+      rendererLabel: floatExt ? `${label} (RGBA16F)` : label,
+      maxTextureSize: maxTex,
+    };
     return cachedGlCaps;
   } catch {
-    cachedGlCaps = { webgl2Supported: false, rendererLabel: 'CPU 16-bit Float', maxTextureSize: 4096 };
+    cachedGlCaps = {
+      webgl2Supported: false,
+      float16LinearSupported: false,
+      multiPassSupported: false,
+      rendererLabel: 'CPU 16-bit Float',
+      maxTextureSize: 4096,
+    };
     return cachedGlCaps;
   }
 }
 
 export function canUseFastWebGLPath(params: PresetParameters): boolean {
-  // WebGL2 hardware shader accelerates primary exposure, WB, tone, HSL 6-band mixer,
+  // WebGL2 single-pass hardware shader accelerates primary exposure, WB, tone, HSL 6-band mixer,
   // 256-step RGB + channel Spline Tone Curves, Split Toning, 3D LUTs, Vignette, and Film Grain.
-  // Defer to CPU/Worker only for spatial multi-tap convolutions (blur, clarity, sharpen, denoise,
-  // lens distortion, glow, sketch, halftone), duotone/posterize, or spatial local gradient masks.
   const hasMasks = params.localMasks.some((m) => m.enabled);
   const hasCreative =
     params.creative.blur > 0.2 ||
@@ -384,6 +532,20 @@ export function canUseFastWebGLPath(params: PresetParameters): boolean {
     params.lensCorrection.enabled;
 
   return !(hasMasks || hasCreative || hasSpatialDetail);
+}
+
+export function canUseMultiPassWebGLPath(params: PresetParameters): boolean {
+  // Multi-pass WebGL2 ping-pong FBO pipeline additionally accelerates Clarity, Sharpen,
+  // Bilateral Denoise, Creative Blur, High Pass, and Radial Lens Distortion / CA on the GPU.
+  const hasMasks = params.localMasks.some((m) => m.enabled);
+  const hasCpuOnlyCreative =
+    params.creative.glow > 0.2 ||
+    params.creative.halftone > 0.2 ||
+    params.creative.duotone ||
+    params.creative.posterize > 1 ||
+    params.creative.sketch > 0.2 ||
+    params.creative.watercolor > 0.2;
+  return !(hasMasks || hasCpuOnlyCreative);
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
@@ -510,15 +672,68 @@ function ensureSharedWebGL(): SharedWebGLContext | null {
     new Uint8Array([0, 0, 0, 255])
   );
 
+  // Compile optional Pass-2 Spatial Program (Clarity, Sharpen, Denoise, High Pass, Lens)
+  let spatialProgram: WebGLProgram | null = null;
+  let spatialUniforms: SpatialUniformLocations | null = null;
+  const svs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SRC);
+  const sfs = compileShader(gl, gl.FRAGMENT_SHADER, SPATIAL_FRAGMENT_SRC);
+  if (svs && sfs) {
+    const sp = gl.createProgram();
+    if (sp) {
+      gl.attachShader(sp, svs);
+      gl.attachShader(sp, sfs);
+      gl.linkProgram(sp);
+      if (gl.getProgramParameter(sp, gl.LINK_STATUS)) {
+        spatialProgram = sp;
+        gl.useProgram(sp);
+        const sLoc = gl.getAttribLocation(sp, 'a_pos');
+        if (sLoc >= 0) {
+          gl.enableVertexAttribArray(sLoc);
+          gl.vertexAttribPointer(sLoc, 2, gl.FLOAT, false, 0, 0);
+        }
+        const getSU = (name: string) => gl.getUniformLocation(sp, name);
+        spatialUniforms = {
+          u_tex: getSU('u_tex'),
+          u_resolution: getSU('u_resolution'),
+          u_clarity: getSU('u_clarity'),
+          u_sharpen: getSU('u_sharpen'),
+          u_denoise: getSU('u_denoise'),
+          u_highPass: getSU('u_highPass'),
+          u_blur: getSU('u_blur'),
+          u_lensEnabled: getSU('u_lensEnabled'),
+          u_lensDistortion: getSU('u_lensDistortion'),
+          u_lensCA: getSU('u_lensCA'),
+          u_lensVignette: getSU('u_lensVignette'),
+        };
+        if (spatialUniforms.u_tex) gl.uniform1i(spatialUniforms.u_tex, 0);
+      } else {
+        gl.deleteProgram(sp);
+      }
+    }
+    gl.deleteShader(svs);
+    gl.deleteShader(sfs);
+  }
+
+  const float16LinearSupported = Boolean(gl.getExtension('EXT_color_buffer_float'));
+  const fbo = gl.createFramebuffer();
+  const fboTex = initReusableTexture(gl, gl.LINEAR);
+
   sharedCtx = {
     canvas: c,
     gl,
     program: prog,
+    spatialProgram,
     vao,
     srcTex,
     curveTex,
     lut3dTex,
+    fbo,
+    fboTex,
+    fboWidth: 0,
+    fboHeight: 0,
+    float16LinearSupported,
     uniforms,
+    spatialUniforms,
     srcTexWidth: 0,
     srcTexHeight: 0,
     curveData: new Uint8Array(256 * 4),
@@ -721,7 +936,44 @@ export function applyWebGL2Grading(
   if (uniforms.u_grainAmp) gl.uniform1f(uniforms.u_grainAmp, params.grain * 0.7);
   if (uniforms.u_resolution) gl.uniform2f(uniforms.u_resolution, width, height);
 
-  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  const needsSpatialPass = !canUseFastWebGLPath(params);
+  if (needsSpatialPass && ctxObj.spatialProgram && ctxObj.spatialUniforms && ctxObj.fbo && ctxObj.fboTex) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ctxObj.fbo);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ctxObj.fboTex);
+    if (ctxObj.fboWidth !== width || ctxObj.fboHeight !== height) {
+      const internalFmt = ctxObj.float16LinearSupported ? gl.RGBA16F : gl.RGBA;
+      const texType = ctxObj.float16LinearSupported ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, width, height, 0, gl.RGBA, texType, null);
+      ctxObj.fboWidth = width;
+      ctxObj.fboHeight = height;
+    }
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ctxObj.fboTex, 0);
+    // Re-bind source image to TEXTURE0 before Pass-1 draw
+    gl.bindTexture(gl.TEXTURE_2D, srcTex);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // Pass 2: Spatial detail, Clarity, Denoise, High Pass & Lens Distortion -> Default Screen Framebuffer
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(ctxObj.spatialProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ctxObj.fboTex);
+    const su = ctxObj.spatialUniforms;
+    if (su.u_resolution) gl.uniform2f(su.u_resolution, width, height);
+    if (su.u_clarity) gl.uniform1f(su.u_clarity, params.clarity);
+    if (su.u_sharpen) gl.uniform1f(su.u_sharpen, params.sharpen);
+    if (su.u_denoise) gl.uniform1f(su.u_denoise, params.denoise);
+    if (su.u_highPass) gl.uniform1f(su.u_highPass, params.creative.highPass);
+    if (su.u_blur) gl.uniform1f(su.u_blur, params.creative.blur);
+    if (su.u_lensEnabled) gl.uniform1f(su.u_lensEnabled, params.lensCorrection.enabled ? 1 : 0);
+    if (su.u_lensDistortion) gl.uniform1f(su.u_lensDistortion, params.lensCorrection.distortion);
+    if (su.u_lensCA) gl.uniform1f(su.u_lensCA, params.lensCorrection.chromaticAberration);
+    if (su.u_lensVignette) gl.uniform1f(su.u_lensVignette, params.lensCorrection.vignetteCorrection);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  } else {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
 
   const byteLen = width * height * 4;
   if (!ctxObj.readbackBuf || ctxObj.readbackBuf.length !== byteLen) {
@@ -730,5 +982,149 @@ export function applyWebGL2Grading(
   gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, ctxObj.readbackBuf);
 
   // Return an independent clamped view copy so cached ImageData stays immutable without row-flipping
+  return new Uint8ClampedArray(ctxObj.readbackBuf);
+}
+
+/**
+ * Multi-pass WebGL2 GPU execution entry point accelerating Clarity, High Pass, Bilateral Denoise,
+ * Sharpen, Blur, and Lens Correction alongside color/LUT/curve grading.
+ */
+export function applyWebGL2MultiPassGrading(
+  sourceData: Uint8ClampedArray,
+  width: number,
+  height: number,
+  params: PresetParameters
+): Uint8ClampedArray | null {
+  if (!gpuAccelerationEnabled || !canUseMultiPassWebGLPath(params)) return null;
+  const ctxObj = ensureSharedWebGL();
+  if (!ctxObj) return null;
+
+  const { canvas, gl, program, vao, srcTex, uniforms } = ctxObj;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  gl.viewport(0, 0, width, height);
+  gl.useProgram(program);
+  gl.bindVertexArray(vao);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, srcTex);
+  if (ctxObj.srcTexWidth === width && ctxObj.srcTexHeight === height) {
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, sourceData);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, sourceData);
+    ctxObj.srcTexWidth = width;
+    ctxObj.srcTexHeight = height;
+  }
+
+  updateCurveLutTexture(ctxObj, params);
+  updateLut3dTexture(ctxObj, params.lut3d);
+
+  if (uniforms.u_exposure) gl.uniform1f(uniforms.u_exposure, params.exposure);
+  if (uniforms.u_brightness) gl.uniform1f(uniforms.u_brightness, params.brightness);
+  if (uniforms.u_contrast) gl.uniform1f(uniforms.u_contrast, params.contrast);
+  if (uniforms.u_highlights) gl.uniform1f(uniforms.u_highlights, params.highlights);
+  if (uniforms.u_shadows) gl.uniform1f(uniforms.u_shadows, params.shadows);
+  if (uniforms.u_whites) gl.uniform1f(uniforms.u_whites, params.whites);
+  if (uniforms.u_blacks) gl.uniform1f(uniforms.u_blacks, params.blacks);
+  if (uniforms.u_temperature) gl.uniform1f(uniforms.u_temperature, params.temperature);
+  if (uniforms.u_tint) gl.uniform1f(uniforms.u_tint, params.tint);
+  if (uniforms.u_vibrance) gl.uniform1f(uniforms.u_vibrance, params.vibrance);
+  if (uniforms.u_saturation) gl.uniform1f(uniforms.u_saturation, params.saturation);
+  if (uniforms.u_hue) gl.uniform1f(uniforms.u_hue, params.hue);
+  if (uniforms.u_fade) gl.uniform1f(uniforms.u_fade, params.fade);
+  if (uniforms.u_vignette) gl.uniform1f(uniforms.u_vignette, params.vignette);
+  if (uniforms.u_curveShadows) gl.uniform1f(uniforms.u_curveShadows, params.curveShadows);
+  if (uniforms.u_curveMidtones) gl.uniform1f(uniforms.u_curveMidtones, params.curveMidtones);
+  if (uniforms.u_curveHighlights) gl.uniform1f(uniforms.u_curveHighlights, params.curveHighlights);
+
+  const hslActive = HSL_KEYS.some(
+    (k) =>
+      Math.abs(params.hsl[k].hue) > 0.2 ||
+      Math.abs(params.hsl[k].saturation) > 0.2 ||
+      Math.abs(params.hsl[k].luminance) > 0.2
+  );
+  if (uniforms.u_hslActive) gl.uniform1f(uniforms.u_hslActive, hslActive ? 1 : 0);
+  if (hslActive) {
+    const hues = new Float32Array(6);
+    const sats = new Float32Array(6);
+    const lums = new Float32Array(6);
+    for (let i = 0; i < 6; i++) {
+      const band = params.hsl[HSL_KEYS[i]];
+      hues[i] = band.hue;
+      sats[i] = band.saturation;
+      lums[i] = band.luminance;
+    }
+    if (uniforms.u_hslHue) gl.uniform1fv(uniforms.u_hslHue, hues);
+    if (uniforms.u_hslSat) gl.uniform1fv(uniforms.u_hslSat, sats);
+    if (uniforms.u_hslLum) gl.uniform1fv(uniforms.u_hslLum, lums);
+  }
+
+  const shTone =
+    params.splitToning.shadowSaturation > 0
+      ? hslToVec3(params.splitToning.shadowHue, 0.7, 0.5)
+      : [0, 0, 0];
+  const hiTone =
+    params.splitToning.highlightSaturation > 0
+      ? hslToVec3(params.splitToning.highlightHue, 0.7, 0.5)
+      : [0, 0, 0];
+  if (uniforms.u_shadowTone) gl.uniform3f(uniforms.u_shadowTone, shTone[0], shTone[1], shTone[2]);
+  if (uniforms.u_shadowToneStr)
+    gl.uniform1f(uniforms.u_shadowToneStr, params.splitToning.shadowSaturation / 260);
+  if (uniforms.u_highlightTone) gl.uniform3f(uniforms.u_highlightTone, hiTone[0], hiTone[1], hiTone[2]);
+  if (uniforms.u_highlightToneStr)
+    gl.uniform1f(uniforms.u_highlightToneStr, params.splitToning.highlightSaturation / 260);
+  if (uniforms.u_splitBalance)
+    gl.uniform1f(uniforms.u_splitBalance, 0.5 + params.splitToning.balance / 120);
+
+  const hasLut = Boolean(params.lut3d && params.lut3d.size >= 2);
+  if (uniforms.u_hasLut3d) gl.uniform1f(uniforms.u_hasLut3d, hasLut ? 1 : 0);
+  if (uniforms.u_lut3dSize) gl.uniform1f(uniforms.u_lut3dSize, hasLut ? params.lut3d!.size : 2);
+  if (uniforms.u_grainAmp) gl.uniform1f(uniforms.u_grainAmp, params.grain * 0.7);
+  if (uniforms.u_resolution) gl.uniform2f(uniforms.u_resolution, width, height);
+
+  const needsSpatialPass = !canUseFastWebGLPath(params);
+  if (needsSpatialPass && ctxObj.spatialProgram && ctxObj.spatialUniforms && ctxObj.fbo && ctxObj.fboTex) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ctxObj.fbo);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ctxObj.fboTex);
+    if (ctxObj.fboWidth !== width || ctxObj.fboHeight !== height) {
+      const internalFmt = ctxObj.float16LinearSupported ? gl.RGBA16F : gl.RGBA;
+      const texType = ctxObj.float16LinearSupported ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, width, height, 0, gl.RGBA, texType, null);
+      ctxObj.fboWidth = width;
+      ctxObj.fboHeight = height;
+    }
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ctxObj.fboTex, 0);
+    gl.bindTexture(gl.TEXTURE_2D, srcTex);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(ctxObj.spatialProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ctxObj.fboTex);
+    const su = ctxObj.spatialUniforms;
+    if (su.u_resolution) gl.uniform2f(su.u_resolution, width, height);
+    if (su.u_clarity) gl.uniform1f(su.u_clarity, params.clarity);
+    if (su.u_sharpen) gl.uniform1f(su.u_sharpen, params.sharpen);
+    if (su.u_denoise) gl.uniform1f(su.u_denoise, params.denoise);
+    if (su.u_highPass) gl.uniform1f(su.u_highPass, params.creative.highPass);
+    if (su.u_blur) gl.uniform1f(su.u_blur, params.creative.blur);
+    if (su.u_lensEnabled) gl.uniform1f(su.u_lensEnabled, params.lensCorrection.enabled ? 1 : 0);
+    if (su.u_lensDistortion) gl.uniform1f(su.u_lensDistortion, params.lensCorrection.distortion);
+    if (su.u_lensCA) gl.uniform1f(su.u_lensCA, params.lensCorrection.chromaticAberration);
+    if (su.u_lensVignette) gl.uniform1f(su.u_lensVignette, params.lensCorrection.vignetteCorrection);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  } else {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  const byteLen = width * height * 4;
+  if (!ctxObj.readbackBuf || ctxObj.readbackBuf.length !== byteLen) {
+    ctxObj.readbackBuf = new Uint8Array(byteLen);
+  }
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, ctxObj.readbackBuf);
   return new Uint8ClampedArray(ctxObj.readbackBuf);
 }

@@ -14,6 +14,11 @@ export const DEFAULT_SNAP_MODES: SnapModeFlags = {
   intersection: true,
   perpendicular: true,
   center: true,
+  tangent: true,
+  quadrant: true,
+  polar: true,
+  polarStepDeg: 45,
+  smartSpacing: true,
   grid: false,
   guides: true,
   showReferenceLines: true,
@@ -59,6 +64,7 @@ export interface PrecisionSnapContext {
   doc: Pick<PhotoDocument, 'width' | 'height' | 'layers' | 'guides' | 'savedPaths' | 'artboards'>;
   snapModes: SnapModeFlags;
   anchorOrigin?: PrecisionSnapPoint | null;
+  movingBox?: { left: number; top: number; width: number; height: number } | null;
   draftPenAnchors?: BezierAnchor[];
   draftPolyPoints?: PrecisionSnapPoint[];
   excludeLayerId?: string;
@@ -79,11 +85,15 @@ interface SnapCandidate {
 }
 
 const KIND_PRIORITY: Record<SnapTargetKind, number> = {
-  intersection: 7,
-  endpoint: 6,
+  intersection: 8,
+  endpoint: 7,
+  tangent: 6,
+  quadrant: 6,
   midpoint: 5,
   perpendicular: 4,
+  'smart-spacing': 3.5,
   center: 3,
+  polar: 2.5,
   guide: 2,
   grid: 1,
   extension: 1,
@@ -173,11 +183,15 @@ function buildLayerGeometry(
   endpoints: Array<PrecisionSnapPoint & { source: string }>;
   midpoints: Array<PrecisionSnapPoint & { source: string }>;
   centers: Array<PrecisionSnapPoint & { source: string }>;
+  circles: Array<{ cx: number; cy: number; rx: number; ry: number; source: string }>;
+  siblingBoxes: Array<{ left: number; top: number; width: number; height: number; source: string }>;
   segments: SnapGeometrySegment[];
 } {
   const endpoints: Array<PrecisionSnapPoint & { source: string }> = [];
   const midpoints: Array<PrecisionSnapPoint & { source: string }> = [];
   const centers: Array<PrecisionSnapPoint & { source: string }> = [];
+  const circles: Array<{ cx: number; cy: number; rx: number; ry: number; source: string }> = [];
+  const siblingBoxes: Array<{ left: number; top: number; width: number; height: number; source: string }> = [];
   const segments: SnapGeometrySegment[] = [];
 
   const pushRect = (left: number, top: number, width: number, height: number, source: string) => {
@@ -267,6 +281,18 @@ function buildLayerGeometry(
     }
 
     const box = resolveLayerBox(l, doc.width, doc.height);
+    if (box.width < 0.92 || box.height < 0.92) {
+      siblingBoxes.push({ ...box, source: l.name });
+    }
+    if (l.type === 'shape' && l.shapeKind === 'circle') {
+      const rx = Math.max(0.005, box.width / 2);
+      const ry = Math.max(0.005, box.height / 2);
+      const cx = box.left + rx;
+      const cy = box.top + ry;
+      circles.push({ cx, cy, rx, ry, source: l.name });
+      centers.push({ x: cx, y: cy, source: l.name });
+      continue;
+    }
     if (l.type === 'shape' && l.shapeKind === 'polygon') {
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;
@@ -326,7 +352,7 @@ function buildLayerGeometry(
     }
   }
 
-  return { endpoints, midpoints, centers, segments };
+  return { endpoints, midpoints, centers, circles, siblingBoxes, segments };
 }
 
 export function computePrecisionSnap(
@@ -355,7 +381,7 @@ export function computePrecisionSnap(
   const distInScreenPx = (ax: number, ay: number, bx: number, by: number) =>
     Math.hypot((ax - bx) * baseW, (ay - by) * baseH);
 
-  const { endpoints, midpoints, centers, segments } = buildLayerGeometry(
+  const { endpoints, midpoints, centers, circles, siblingBoxes, segments } = buildLayerGeometry(
     ctx.doc,
     ctx.snapModes,
     ctx.draftPenAnchors,
@@ -618,6 +644,204 @@ export function computePrecisionSnap(
           { x1: 0, y1: snapY.pos, x2: 1, y2: snapY.pos, kind: snapY.isOriginExt ? 'extension' : 'guide' },
         ],
       });
+    }
+  }
+
+  // 7b. Circle Quadrant Snap (0°, 90°, 180°, 270° cardinal circle points)
+  if (ctx.snapModes.quadrant) {
+    for (const c of circles) {
+      const quads = [
+        { x: c.cx, y: c.cy - c.ry, axis: 'v' as const },
+        { x: c.cx + c.rx, y: c.cy, axis: 'h' as const },
+        { x: c.cx, y: c.cy + c.ry, axis: 'v' as const },
+        { x: c.cx - c.rx, y: c.cy, axis: 'h' as const },
+      ];
+      for (const q of quads) {
+        if (q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1) continue;
+        const d = distInScreenPx(clamped.x, clamped.y, q.x, q.y);
+        if (d <= tolPx) {
+          hits.push({
+            x: q.x,
+            y: q.y,
+            kind: 'quadrant',
+            label: 'Quadrant',
+            distPx: d,
+            priority: KIND_PRIORITY.quadrant,
+            referenceLines: [
+              { x1: c.cx, y1: c.cy, x2: q.x, y2: q.y, kind: 'alignment' },
+            ],
+          });
+        }
+      }
+    }
+  }
+
+  // 7c. True Circle Tangent Snap from active anchorOrigin
+  if (ctx.snapModes.tangent && ctx.anchorOrigin && circles.length > 0) {
+    const ox = ctx.anchorOrigin.x * baseW;
+    const oy = ctx.anchorOrigin.y * baseH;
+    for (const c of circles) {
+      const cxp = c.cx * baseW;
+      const cyp = c.cy * baseH;
+      const rp = (c.rx * baseW + c.ry * baseH) / 2;
+      const dx = ox - cxp;
+      const dy = oy - cyp;
+      const dCenter = Math.hypot(dx, dy);
+      if (dCenter > rp + 2 && rp > 2) {
+        const theta = Math.atan2(dy, dx);
+        const alpha = Math.acos(Math.max(-1, Math.min(1, rp / dCenter)));
+        for (const sign of [-1, 1]) {
+          const ang = theta + sign * alpha;
+          const tx = (cxp + rp * Math.cos(ang)) / baseW;
+          const ty = (cyp + rp * Math.sin(ang)) / baseH;
+          if (tx < 0 || tx > 1 || ty < 0 || ty > 1) continue;
+          const d = distInScreenPx(clamped.x, clamped.y, tx, ty);
+          if (d <= tolPx * 1.15) {
+            const radLen = Math.hypot(tx - c.cx, ty - c.cy) || 1;
+            const tanLen = Math.hypot(ctx.anchorOrigin.x - tx, ctx.anchorOrigin.y - ty) || 1;
+            hits.push({
+              x: tx,
+              y: ty,
+              kind: 'tangent',
+              label: 'Tangent',
+              distPx: d,
+              priority: KIND_PRIORITY.tangent,
+              referenceLines: [
+                { x1: ctx.anchorOrigin.x, y1: ctx.anchorOrigin.y, x2: tx, y2: ty, kind: 'extension' },
+                { x1: c.cx, y1: c.cy, x2: tx, y2: ty, kind: 'perpendicular' },
+              ],
+              rightAngleAt: {
+                x: tx,
+                y: ty,
+                ux: (ctx.anchorOrigin.x - tx) / tanLen,
+                uy: (ctx.anchorOrigin.y - ty) / tanLen,
+                vx: (c.cx - tx) / radLen,
+                vy: (c.cy - ty) / radLen,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 7d. Smart Equal Spacing Snapping between sibling layers
+  if (ctx.snapModes.smartSpacing && ctx.movingBox && siblingBoxes.length >= 2) {
+    const mb = ctx.movingBox;
+    const byX = [...siblingBoxes].sort((a, b) => a.left - b.left);
+    for (let k = 0; k + 1 < byX.length; k++) {
+      const A = byX[k];
+      const B = byX[k + 1];
+      const gap = B.left - (A.left + A.width);
+      if (gap > 0.005 && gap < 0.35) {
+        const snapRightLeft = B.left + B.width + gap;
+        const dRight = Math.abs(mb.left - snapRightLeft) * baseW;
+        if (dRight <= tolPx && snapRightLeft >= 0 && snapRightLeft + mb.width <= 1.05) {
+          const midY = mb.top + mb.height / 2;
+          const gapPx = Math.round(gap * ctx.doc.width);
+          hits.push({
+            x: snapRightLeft,
+            y: mb.top,
+            kind: 'smart-spacing',
+            label: `Equal Spacing (${gapPx}px)`,
+            distPx: dRight,
+            priority: KIND_PRIORITY['smart-spacing'],
+            referenceLines: [
+              { x1: A.left + A.width, y1: A.top + A.height / 2, x2: B.left, y2: A.top + A.height / 2, kind: 'spacing', label: `${gapPx}px` },
+              { x1: B.left + B.width, y1: midY, x2: snapRightLeft, y2: midY, kind: 'spacing', label: `${gapPx}px` },
+            ],
+          });
+        }
+        const snapLeftEdge = A.left - gap - mb.width;
+        const dLeft = Math.abs(mb.left - snapLeftEdge) * baseW;
+        if (dLeft <= tolPx && snapLeftEdge >= -0.05) {
+          const midY = mb.top + mb.height / 2;
+          const gapPx = Math.round(gap * ctx.doc.width);
+          hits.push({
+            x: snapLeftEdge,
+            y: mb.top,
+            kind: 'smart-spacing',
+            label: `Equal Spacing (${gapPx}px)`,
+            distPx: dLeft,
+            priority: KIND_PRIORITY['smart-spacing'],
+            referenceLines: [
+              { x1: snapLeftEdge + mb.width, y1: midY, x2: A.left, y2: midY, kind: 'spacing', label: `${gapPx}px` },
+              { x1: A.left + A.width, y1: B.top + B.height / 2, x2: B.left, y2: B.top + B.height / 2, kind: 'spacing', label: `${gapPx}px` },
+            ],
+          });
+        }
+      }
+    }
+
+    const byY = [...siblingBoxes].sort((a, b) => a.top - b.top);
+    for (let k = 0; k + 1 < byY.length; k++) {
+      const A = byY[k];
+      const B = byY[k + 1];
+      const gap = B.top - (A.top + A.height);
+      if (gap > 0.005 && gap < 0.35) {
+        const snapBelowTop = B.top + B.height + gap;
+        const dBelow = Math.abs(mb.top - snapBelowTop) * baseH;
+        if (dBelow <= tolPx && snapBelowTop >= 0 && snapBelowTop + mb.height <= 1.05) {
+          const midX = mb.left + mb.width / 2;
+          const gapPx = Math.round(gap * ctx.doc.height);
+          hits.push({
+            x: mb.left,
+            y: snapBelowTop,
+            kind: 'smart-spacing',
+            label: `Equal Spacing (${gapPx}px)`,
+            distPx: dBelow,
+            priority: KIND_PRIORITY['smart-spacing'],
+            referenceLines: [
+              { x1: A.left + A.width / 2, y1: A.top + A.height, x2: A.left + A.width / 2, y2: B.top, kind: 'spacing', label: `${gapPx}px` },
+              { x1: midX, y1: B.top + B.height, x2: midX, y2: snapBelowTop, kind: 'spacing', label: `${gapPx}px` },
+            ],
+          });
+        }
+      }
+    }
+  }
+
+  // 7e. Polar Angle Tracking Rays from anchorOrigin (e.g., 15°, 30°, 45°, 90°)
+  if (ctx.snapModes.polar && ctx.anchorOrigin) {
+    const ox = ctx.anchorOrigin.x;
+    const oy = ctx.anchorOrigin.y;
+    const dxPx = (clamped.x - ox) * baseW;
+    const dyPx = (clamped.y - oy) * baseH;
+    const distFromOrigin = Math.hypot(dxPx, dyPx);
+    if (distFromOrigin > 10) {
+      const step = Math.max(5, Math.min(90, ctx.snapModes.polarStepDeg || 45));
+      const rawDeg = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
+      const snappedDeg = Math.round(rawDeg / step) * step;
+      const rad = (snappedDeg * Math.PI) / 180;
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      const perpPx = Math.abs(-dxPx * uy + dyPx * ux);
+      if (perpPx <= tolPx) {
+        const projLen = dxPx * ux + dyPx * uy;
+        const px = Math.max(0, Math.min(1, ox + (projLen * ux) / baseW));
+        const py = Math.max(0, Math.min(1, oy + (projLen * uy) / baseH));
+        const rayEx = Math.max(0, Math.min(1, ox + (ux * 1800) / baseW));
+        const rayEy = Math.max(0, Math.min(1, oy + (uy * 1800) / baseH));
+        const displayDeg = ((Math.round(snappedDeg) % 360) + 360) % 360;
+        hits.push({
+          x: px,
+          y: py,
+          kind: 'polar',
+          label: `${displayDeg}° Polar`,
+          distPx: perpPx,
+          priority: KIND_PRIORITY.polar,
+          referenceLines: [
+            {
+              x1: ox,
+              y1: oy,
+              x2: rayEx,
+              y2: rayEy,
+              kind: 'polar',
+              label: `${displayDeg}°`,
+            },
+          ],
+        });
+      }
     }
   }
 

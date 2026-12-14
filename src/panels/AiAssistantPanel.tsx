@@ -35,6 +35,7 @@ export const AiAssistantPanel: React.FC = () => {
     performAiInstruction,
     performAiDescribe,
     askAiAssistant,
+    performAiVisionSubjectMask,
     runAutoEnhance,
   } = useEditor();
 
@@ -252,7 +253,16 @@ export const AiAssistantPanel: React.FC = () => {
             disabled={!activeDoc || isProcessingAi}
             className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px]"
           >
-            Describe & Suggest
+            Describe &amp; Suggest
+          </button>
+          <button
+            type="button"
+            onClick={() => performAiVisionSubjectMask(instruction)}
+            disabled={!activeDoc || isProcessingAi}
+            data-testid="ai-vision-subject-mask-btn"
+            className="col-span-2 py-1.5 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-amber-500 font-medium text-[11px] disabled:opacity-40"
+          >
+            AI Vision Subject Mask
           </button>
         </div>
 

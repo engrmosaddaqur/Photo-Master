@@ -67,8 +67,8 @@ export const ExportModal: React.FC = () => {
         ? 3
         : format === 'png'
           ? 1.4
-          : format === 'svg'
-            ? 0.9
+        : format === 'svg' || format === 'dxf'
+            ? 0.45
             : format === 'pdf'
               ? 0.45
               : (quality / 100) * 0.48;
@@ -159,8 +159,8 @@ export const ExportModal: React.FC = () => {
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
               File Format
             </label>
-            <div className="grid grid-cols-4 gap-1.5">
-              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg'] as ExportFormat[]).map((f) => (
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg', 'dxf'] as ExportFormat[]).map((f) => (
                 <button
                   type="button"
                   key={f}

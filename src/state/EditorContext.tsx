@@ -137,6 +137,7 @@ import {
   parseSvgToLayers,
   rgbaPixelsToDataUrl,
 } from '../services/proFormats';
+import { isDxfFilename, parseDxfEntities } from '../services/vectorCad';
 import {
   BUILTIN_BRUSH_PRESETS,
   parseAbrBrushFile,
@@ -388,6 +389,10 @@ interface EditorContextValue {
       | 'intersection'
       | 'perpendicular'
       | 'center'
+      | 'tangent'
+      | 'quadrant'
+      | 'polar'
+      | 'smartSpacing'
       | 'grid'
       | 'guides'
       | 'showReferenceLines'
@@ -395,6 +400,7 @@ interface EditorContextValue {
       | 'showCenterAxes'
     >
   ) => void;
+  setSnapPolarStepDeg: (deg: number) => void;
   setActiveDocumentUnit: (unit: DocumentUnit) => void;
   addCanvasGuide: (axis: 'h' | 'v', position: number) => void;
   updateCanvasGuide: (id: string, position: number) => void;
@@ -466,6 +472,7 @@ interface EditorContextValue {
   performAiDescribe: () => Promise<{ description: string; lightingAssessment: string; dominantMood: string; suggestions: Array<{ title: string; instruction: string }> } | null>;
   askAiAssistant: (message: string) => Promise<{ reply: string; applied: boolean }>;
   analyzeAiDenoise: () => Promise<AiDenoiseResult | null>;
+  performAiVisionSubjectMask: (targetPrompt?: string) => Promise<void>;
   applyAutoLensCorrection: () => ExifLensCorrectionResult | null;
 
   // Templates & Workspace UI
@@ -713,6 +720,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         | 'intersection'
         | 'perpendicular'
         | 'center'
+        | 'tangent'
+        | 'quadrant'
+        | 'polar'
+        | 'smartSpacing'
         | 'grid'
         | 'guides'
         | 'showReferenceLines'
@@ -728,6 +739,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     []
   );
+  const setSnapPolarStepDeg = useCallback((deg: number) => {
+    const clean = Math.max(5, Math.min(90, Math.round(deg)));
+    setSnapModes((prev) => {
+      const next = { ...prev, polarStepDeg: clean };
+      saveMetaValue('snap_modes_v1', next);
+      return next;
+    });
+  }, []);
   const [channelVisibility, setChannelVisibility] = useState<ChannelVisibility>({ r: true, g: true, b: true });
   const [screenMode, setScreenMode] = useState<ScreenDisplayMode>('standard');
   const [workspaceArrangement, setWorkspaceArrangement] = useState<WorkspaceArrangement>('single');
@@ -1430,6 +1449,28 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAndroidEditorOpen(true);
         recordGlobalHistory({ label: `Open SVG ${file.name}`, kind: 'image', doc });
         showToast(`Imported SVG (${parsed.layers.length} element layers)`);
+        continue;
+      }
+      if (isDxfFilename(file.name)) {
+        const dxfText = await file.text();
+        const parsed = parseDxfEntities(dxfText, file.name);
+        const doc = createDocumentFromData(file.name, parsed.originalDataUrl, parsed.width, parsed.height);
+        if (parsed.layers.length > 0) {
+          doc.layers = parsed.layers;
+          doc.selectedLayerId = parsed.layers[0].id;
+        }
+        if (parsed.savedPaths.length > 0) {
+          doc.savedPaths = parsed.savedPaths;
+        }
+        const nextDocs = [...documentsRef.current, doc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = doc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(doc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open DXF ${file.name}`, kind: 'image', doc });
+        showToast(`Imported DXF (${parsed.layers.length} CAD layers, ${parsed.savedPaths.length} paths)`);
         continue;
       }
       if (isRawCameraFilename(file.name)) {
@@ -4784,6 +4825,112 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [activeDoc, mutateActiveDoc, showToast]);
 
+  const performAiVisionSubjectMask = useCallback(
+    async (targetPrompt?: string): Promise<void> => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Gemini Vision segmenting subject boundary...');
+      setAiError(null);
+      try {
+        let payloadDataUrl = activeDoc.originalDataUrl;
+        try {
+          const img = await loadImageElement(activeDoc.originalDataUrl);
+          const maxDim = 768;
+          const scale = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(64, Math.round(img.width * scale));
+          c.height = Math.max(64, Math.round(img.height * scale));
+          const ctx = c.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            payloadDataUrl = c.toDataURL('image/jpeg', 0.88);
+          }
+        } catch {
+          // Use originalDataUrl directly when canvas resampling is unavailable
+        }
+
+        const resp = await fetch('/api/ai/vision-segment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageDataUrl: payloadDataUrl,
+            targetPrompt: targetPrompt?.trim() || undefined,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data?.message || 'AI Vision subject segmentation failed');
+        }
+
+        const rawPoly = Array.isArray(data?.polygon) ? data.polygon : [];
+        const points: BezierAnchor[] = rawPoly
+          .filter(
+            (pt: unknown): pt is { x: number; y: number } =>
+              Boolean(pt) &&
+              typeof (pt as { x?: unknown }).x === 'number' &&
+              typeof (pt as { y?: unknown }).y === 'number' &&
+              Number.isFinite((pt as { x: number }).x) &&
+              Number.isFinite((pt as { y: number }).y)
+          )
+          .map((pt: { x: number; y: number }) => ({
+            x: Math.max(0, Math.min(1, pt.x)),
+            y: Math.max(0, Math.min(1, pt.y)),
+          }));
+
+        if (points.length < 3) {
+          throw new Error('Gemini Vision did not return a valid closed subject polygon.');
+        }
+
+        let minX = 1;
+        let maxX = 0;
+        let minY = 1;
+        let maxY = 0;
+        for (const pt of points) {
+          minX = Math.min(minX, pt.x);
+          maxX = Math.max(maxX, pt.x);
+          minY = Math.min(minY, pt.y);
+          maxY = Math.max(maxY, pt.y);
+        }
+
+        const subjectLabel = String(data.subjectLabel || 'Subject').trim();
+        const confidence = Math.max(0, Math.min(100, Math.round(Number(data.confidence) || 85)));
+
+        setSelection({
+          x: minX,
+          y: minY,
+          width: Math.max(0.02, maxX - minX),
+          height: Math.max(0.02, maxY - minY),
+          shape: 'lasso',
+          points,
+        });
+
+        const vectorPath: VectorPathItem = {
+          id: makeId('path'),
+          name: `AI Vision: ${subjectLabel}`,
+          points,
+          closed: true,
+          createdAt: Date.now(),
+        };
+
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            savedPaths: [vectorPath, ...(doc.savedPaths ?? [])],
+          }),
+          `AI Vision Mask: ${subjectLabel}`
+        );
+
+        showToast(`AI Vision isolated ${subjectLabel} (${confidence}%)`);
+      } catch (err) {
+        setAiError(err instanceof Error ? err.message : 'AI Vision segmentation failed');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   const applyAutoLensCorrection = useCallback((): ExifLensCorrectionResult | null => {
     if (!activeDoc) return null;
     const solved = computeExifLensCorrection(activeDoc.exif);
@@ -5242,6 +5389,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     snapModes,
     setSnapModes,
     toggleSnapModeFlag,
+    setSnapPolarStepDeg,
     setActiveDocumentUnit,
     addCanvasGuide,
     updateCanvasGuide,
@@ -5304,6 +5452,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     performAiDescribe,
     askAiAssistant,
     analyzeAiDenoise,
+    performAiVisionSubjectMask,
     applyAutoLensCorrection,
     applyTemplateToDocument,
     rightPanelTab,

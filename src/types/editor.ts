@@ -437,6 +437,10 @@ export type SnapTargetKind =
   | 'midpoint'
   | 'intersection'
   | 'perpendicular'
+  | 'tangent'
+  | 'quadrant'
+  | 'polar'
+  | 'smart-spacing'
   | 'center'
   | 'guide'
   | 'grid'
@@ -448,6 +452,11 @@ export interface SnapModeFlags {
   midpoint: boolean;
   intersection: boolean;
   perpendicular: boolean;
+  tangent: boolean;
+  quadrant: boolean;
+  polar: boolean;
+  polarStepDeg: number;
+  smartSpacing: boolean;
   center: boolean;
   grid: boolean;
   guides: boolean;
@@ -463,7 +472,8 @@ export interface SnapReferenceLine {
   y1: number;
   x2: number;
   y2: number;
-  kind: 'guide' | 'alignment' | 'perpendicular' | 'extension' | 'intersection';
+  kind: 'guide' | 'alignment' | 'perpendicular' | 'extension' | 'intersection' | 'polar' | 'spacing';
+  label?: string;
 }
 
 export interface CanvasGuide {

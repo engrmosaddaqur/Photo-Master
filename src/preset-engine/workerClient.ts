@@ -1,5 +1,5 @@
 import { applyPixelPipeline } from './engine';
-import { applyWebGL2Grading } from './webglEngine';
+import { applyWebGL2MultiPassGrading } from './webglEngine';
 import { PresetParameters, ResolutionEnhanceOptions, SelectionRect } from '../types/editor';
 import type { PipelineWorkerResponse, WorkerOpRequest } from '../workers/pipeline.worker';
 import {
@@ -105,24 +105,42 @@ async function runWorkerOp(
   });
 }
 
+const latestJobByScope = new Map<string, number>();
+
+export function supersedeWorkerScope(scope: string): number {
+  const token = (latestJobByScope.get(scope) ?? 0) + 1;
+  latestJobByScope.set(scope, token);
+  return token;
+}
+
 /**
- * Executes applyPixelPipeline on WebGL2 GPU when supported, otherwise background Web Worker
- * with transparent synchronous fallback in headless/test environments.
+ * Executes applyPixelPipeline on multi-pass WebGL2 GPU when supported, otherwise background Web Worker
+ * with cancellation support and transparent synchronous fallback in headless/test environments.
  */
 export async function applyPixelPipelineAsync(
   sourceData: Uint8ClampedArray,
   width: number,
   height: number,
-  params: PresetParameters
+  params: PresetParameters,
+  cancelSignal?: { cancelled: boolean }
 ): Promise<Uint8ClampedArray> {
-  const gpuOut = applyWebGL2Grading(sourceData, width, height, params);
+  if (cancelSignal?.cancelled) return sourceData;
+
+  const gpuOut = applyWebGL2MultiPassGrading(sourceData, width, height, params);
   if (gpuOut) {
     return gpuOut;
   }
+
+  const scopeToken = supersedeWorkerScope('pipeline');
   const res = await runWorkerOp(
     (jobId, buffer) => ({ type: 'pipeline', jobId, buffer, width, height, params }),
     sourceData,
-    () => ({ buffer: applyPixelPipeline(sourceData, width, height, params) })
+    () => {
+      if (cancelSignal?.cancelled || latestJobByScope.get('pipeline') !== scopeToken) {
+        return { buffer: sourceData };
+      }
+      return { buffer: applyPixelPipeline(sourceData, width, height, params) };
+    }
   );
   return res.buffer;
 }

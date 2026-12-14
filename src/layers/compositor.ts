@@ -75,6 +75,53 @@ function setGradedCache(key: string, data: ImageData) {
   }
 }
 
+// Incremental lower-layer stack cache so top overlay/text/stroke edits skip re-blending static bottom layers
+const compositePrefixCache = new Map<string, ImageData>();
+const MAX_PREFIX_CACHE = 8;
+
+function setCompositePrefixCache(key: string, data: ImageData) {
+  if (compositePrefixCache.has(key)) compositePrefixCache.delete(key);
+  compositePrefixCache.set(key, data);
+  if (compositePrefixCache.size > MAX_PREFIX_CACHE) {
+    const oldest = compositePrefixCache.keys().next().value;
+    if (oldest) compositePrefixCache.delete(oldest);
+  }
+}
+
+function buildLayerRenderSig(layer: LayerItem): string {
+  return JSON.stringify({
+    id: layer.id,
+    type: layer.type,
+    visible: layer.visible,
+    opacity: layer.opacity,
+    fillOpacity: layer.fillOpacity,
+    blendMode: layer.blendMode,
+    x: layer.x,
+    y: layer.y,
+    width: layer.width,
+    height: layer.height,
+    rotation: layer.rotation,
+    skewX: layer.skewX,
+    skewY: layer.skewY,
+    clippingMask: layer.clippingMask,
+    hasMask: layer.hasMask,
+    maskEnabled: layer.maskEnabled,
+    maskDensity: layer.maskDensity,
+    maskFeather: layer.maskFeather,
+    maskLen: layer.maskDataUrl?.length ?? 0,
+    rasterLen: layer.rasterDataUrl?.length ?? 0,
+    rasterHead: layer.rasterDataUrl?.slice(0, 32) ?? '',
+    text: layer.textContent,
+    fontSize: layer.fontSize,
+    textColor: layer.textColor,
+    shapeKind: layer.shapeKind,
+    fillColor: layer.fillColor,
+    strokeColor: layer.strokeColor,
+    effects: layer.effects,
+    adj: layer.adjustmentParams,
+  });
+}
+
 function isLayerEffectivelyVisible(layer: LayerItem, allLayers: LayerItem[]): boolean {
   if (!layer.visible) return false;
   if (!layer.parentId) return true;
@@ -421,14 +468,34 @@ export async function renderDocumentToCanvas(
     );
     const baseParamsSig = JSON.stringify(baseEffectiveParams);
 
-    // Render layers bottom-to-top (layers array is top-to-bottom in UI like Photoshop, so iterate reverse)
+    // Render layers bottom-to-top, reusing longest cached lower-stack prefix snapshot when available
     const ordered = [...layers].reverse();
-    let previousBaseCanvas: HTMLCanvasElement | null = null;
+    const prefixSigs: string[] = [];
+    let runningSig = `${originalDataUrl.slice(0, 48)}:${originalDataUrl.length}:${renderW}x${renderH}:${baseParamsSig}`;
+    for (const l of ordered) {
+      runningSig += `|${buildLayerRenderSig(l)}`;
+      prefixSigs.push(runningSig);
+    }
 
-    for (const layer of ordered) {
+    let startIndex = 0;
+    let previousBaseCanvas: HTMLCanvasElement | null = null;
+    for (let idx = ordered.length - 1; idx >= 0; idx--) {
+      const snap = compositePrefixCache.get(prefixSigs[idx]);
+      if (snap && snap.width === renderW && snap.height === renderH) {
+        workCtx.putImageData(snap, 0, 0);
+        startIndex = idx + 1;
+        previousBaseCanvas = workCanvas;
+        break;
+      }
+    }
+
+    for (let idx = startIndex; idx < ordered.length; idx++) {
+      const layer = ordered[idx];
       if (cancelSignal?.cancelled) return;
       if (layer.type === 'group') continue;
-      if (!isLayerEffectivelyVisible(layer, layers)) continue;
+      if (!isLayerEffectivelyVisible(layer, layers)) {
+        continue;
+      }
 
       // Non-destructive Adjustment Layer evaluated strictly at its Z-index over the stack below!
       if (layer.type === 'adjustment') {
@@ -442,7 +509,7 @@ export async function renderDocumentToCanvas(
           const srcCanvas = layer.clippingMask && previousBaseCanvas ? previousBaseCanvas : workCanvas;
           aCtx.drawImage(srcCanvas, 0, 0);
           const srcData = aCtx.getImageData(0, 0, renderW, renderH);
-          const graded = await applyPixelPipelineAsync(srcData.data, renderW, renderH, adjParams);
+          const graded = await applyPixelPipelineAsync(srcData.data, renderW, renderH, adjParams, cancelSignal);
           if (cancelSignal?.cancelled) return;
           aCtx.putImageData(new ImageData(new Uint8ClampedArray(graded), renderW, renderH), 0, 0);
 
@@ -527,7 +594,7 @@ export async function renderDocumentToCanvas(
             lCtx.drawImage(img, lx, ly, lw, lh);
           });
           const imgData = lCtx.getImageData(0, 0, renderW, renderH);
-          const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, baseEffectiveParams);
+          const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, baseEffectiveParams, cancelSignal);
           if (cancelSignal?.cancelled) return;
           const gradedImageData = new ImageData(new Uint8ClampedArray(processed), renderW, renderH);
           setGradedCache(cacheKey, gradedImageData);
@@ -582,6 +649,15 @@ export async function renderDocumentToCanvas(
       workCtx.restore();
       if (styledCanvas !== layerCanvas) {
         releaseScratchCanvas(styledCanvas);
+      }
+
+      // Snapshot bottom prefix when editing multi-layer documents so top edits avoid re-rendering lower layers
+      if (idx === ordered.length - 2 && ordered.length >= 2) {
+        try {
+          setCompositePrefixCache(prefixSigs[idx], workCtx.getImageData(0, 0, renderW, renderH));
+        } catch {
+          // ignore readback errors in constrained environments
+        }
       }
     }
 

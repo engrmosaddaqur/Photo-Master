@@ -479,6 +479,7 @@ export const DesktopWorkspace: React.FC = () => {
     setSnapToGuides,
     snapModes,
     toggleSnapModeFlag,
+    setSnapPolarStepDeg,
     addCanvasGuide,
     clearCanvasGuides,
     channelVisibility,
@@ -791,6 +792,10 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Snap: Midpoint', checked: snapModes.midpoint, action: () => { toggleSnapModeFlag('midpoint'); close(); } },
         { label: 'Snap: Intersection', checked: snapModes.intersection, action: () => { toggleSnapModeFlag('intersection'); close(); } },
         { label: 'Snap: Perpendicular', checked: snapModes.perpendicular, action: () => { toggleSnapModeFlag('perpendicular'); close(); } },
+        { label: 'Snap: Tangent', checked: snapModes.tangent, action: () => { toggleSnapModeFlag('tangent'); close(); } },
+        { label: 'Snap: Quadrant', checked: snapModes.quadrant, action: () => { toggleSnapModeFlag('quadrant'); close(); } },
+        { label: 'Snap: Polar Tracking', checked: snapModes.polar, action: () => { toggleSnapModeFlag('polar'); close(); } },
+        { label: 'Snap: Smart Spacing', checked: snapModes.smartSpacing, action: () => { toggleSnapModeFlag('smartSpacing'); close(); } },
         { label: 'Add Horizontal Reference (50%)', dividerBefore: true, action: () => { addCanvasGuide('h', 0.5); close(); } },
         { label: 'Add Vertical Reference (50%)', action: () => { addCanvasGuide('v', 0.5); close(); } },
         { label: 'Clear All Reference Guides', action: () => { clearCanvasGuides(); close(); } },
@@ -2498,6 +2503,10 @@ export const DesktopWorkspace: React.FC = () => {
                       ['intersection', 'Intersect', '×'],
                       ['perpendicular', 'Perpendic.', '∟'],
                       ['center', 'Center', '○'],
+                      ['tangent', 'Tangent', '⌒'],
+                      ['quadrant', 'Quadrant', '◆'],
+                      ['polar', 'Polar Ray', '∠'],
+                      ['smartSpacing', 'Spacing', '↔'],
                       ['guides', 'Guides/Ext', '◇'],
                       ['grid', 'Grid Snap', '#'],
                     ] as const
@@ -2517,6 +2526,25 @@ export const DesktopWorkspace: React.FC = () => {
                       <span className="truncate">{label}</span>
                     </button>
                   ))}
+                </div>
+                <div className="flex items-center justify-between gap-1 mt-1.5">
+                  <span className="text-[10px] text-zinc-500">Polar Step</span>
+                  <div className="flex items-center gap-1">
+                    {[15, 30, 45, 90].map((deg) => (
+                      <button
+                        key={deg}
+                        type="button"
+                        onClick={() => setSnapPolarStepDeg(deg)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono-nums ${
+                          (snapModes.polarStepDeg || 45) === deg
+                            ? 'bg-cyan-500 text-zinc-950 font-semibold'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {deg}°
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -3445,7 +3473,7 @@ export const DesktopWorkspace: React.FC = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.pmaster,.psd,.svg,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
+        accept="image/*,.pmaster,.psd,.svg,.dxf,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
         onChange={(e) => {
           if (e.target.files?.length) importImageFiles(e.target.files);
           e.target.value = '';

@@ -1305,8 +1305,50 @@ describe('UI Components Integration', () => {
     expect(screen.getByTestId('active-doc-unit').textContent).toBe('pt@300');
     fireEvent.click(unitCycleBtn);
     expect(screen.getByTestId('active-doc-unit').textContent).toBe('mm@300');
+
+    // Expanded CAD Snap Popover controls (Tangent, Quadrant, Polar Ray, Spacing, Polar Step)
+    expect(within(snapDialog).getByRole('button', { name: /Tangent/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Quadrant/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Polar Ray/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Spacing/i })).toBeTruthy();
+    const step15Btn = within(snapDialog).getByRole('button', { name: '15°' });
+    fireEvent.click(step15Btn);
+    expect(step15Btn.className).toContain('bg-cyan-500');
+  });
+
+  it('shows Live CAD Numeric Dimension HUD on Shape/Crop tools, exposes DXF export button, and wires AI Vision Subject Mask button', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+        <ExportModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // Selecting Shape tool activates CAD Numeric Dimension HUD
+    const toolsBar = screen.getByLabelText('Docked Tools Bar');
+    fireEvent.click(within(toolsBar).getByTitle(/^Rectangle Tool/i));
+    expect(screen.getByTestId('active-tool').textContent).toBe('shape');
+    const cadHud = await screen.findByTestId('cad-dimension-hud');
+    expect(within(cadHud).getByLabelText('CAD Width or Length')).toBeTruthy();
+    expect(within(cadHud).getByLabelText('CAD Height')).toBeTruthy();
+    expect(within(cadHud).getByLabelText('CAD Angle')).toBeTruthy();
+
+    // Open Export Modal -> AutoCAD DXF option is present
+    fireEvent.keyDown(window, { key: 'e', ctrlKey: true });
+    expect(await screen.findByText('DXF')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close export'));
+
+    // AI Assistant Panel exposes AI Vision Subject Mask button
+    fireEvent.click(screen.getByRole('button', { name: 'AI' }));
+    expect(await screen.findByTestId('ai-vision-subject-mask-btn')).toBeTruthy();
   });
 });
+
 
 
 

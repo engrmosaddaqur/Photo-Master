@@ -61,6 +61,10 @@ import {
   formatUnitValue,
   pixelsToUnit,
 } from '../services/documentUnits';
+import {
+  computeVisibleTileWindow,
+  TiledImagePyramid,
+} from '../layers/tiledPyramid';
 import { DocumentUnit } from '../types/editor';
 
 function hexToRgbTuple(hex: string): [number, number, number] {
@@ -281,6 +285,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const secondaryDocCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  const tileOverlayRef = useRef<HTMLCanvasElement | null>(null);
+  const tilePyramidRef = useRef<{ docId: string; w: number; h: number; pyramid: TiledImagePyramid } | null>(null);
+  const [tileHudInfo, setTileHudInfo] = useState<{ label: string; visible: number; total: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
 
@@ -296,6 +303,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     dx: number;
     dy: number;
   } | null>(null);
+  const [cadDimWidth, setCadDimWidth] = useState<string>('400');
+  const [cadDimHeight, setCadDimHeight] = useState<string>('240');
+  const [cadDimAngle, setCadDimAngle] = useState<string>('0');
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
   const [hoverPos, setHoverPos] = useState<{ nx: number; ny: number } | null>(null);
   const [loupeInfo, setLoupeInfo] = useState<{
@@ -990,6 +1000,76 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           w: afterCanvasRef.current.width,
           h: afterCanvasRef.current.height,
         });
+
+        // Tiled 20K Pyramid LOD pass for large canvases (>2048px)
+        if (activeDoc.width > 2048 || activeDoc.height > 2048) {
+          if (
+            !tilePyramidRef.current ||
+            tilePyramidRef.current.docId !== activeDoc.id ||
+            tilePyramidRef.current.w !== activeDoc.width ||
+            tilePyramidRef.current.h !== activeDoc.height
+          ) {
+            tilePyramidRef.current = {
+              docId: activeDoc.id,
+              w: activeDoc.width,
+              h: activeDoc.height,
+              pyramid: new TiledImagePyramid(activeDoc.width, activeDoc.height, 64),
+            };
+          } else {
+            tilePyramidRef.current.pyramid.clear();
+          }
+          const spanNorm = Math.min(1, 1 / Math.max(0.5, zoomRef.current));
+          const cxNorm = Math.max(0, Math.min(1, 0.5 - panRef.current.x / Math.max(400, afterCanvasRef.current.width * zoomRef.current)));
+          const cyNorm = Math.max(0, Math.min(1, 0.5 - panRef.current.y / Math.max(400, afterCanvasRef.current.height * zoomRef.current)));
+          const vpNorm = {
+            x: Math.max(0, cxNorm - spanNorm / 2),
+            y: Math.max(0, cyNorm - spanNorm / 2),
+            width: spanNorm,
+            height: spanNorm,
+          };
+          const win = computeVisibleTileWindow(
+            activeDoc.width,
+            activeDoc.height,
+            zoomRef.current,
+            vpNorm,
+            maxDim
+          );
+          setTileHudInfo({
+            label: win.lod.label,
+            visible: win.visibleTiles.length,
+            total: win.totalLodTiles,
+          });
+          const tCanvas = tileOverlayRef.current;
+          if (tCanvas && zoomRef.current > 1.35) {
+            tCanvas.width = afterCanvasRef.current.width;
+            tCanvas.height = afterCanvasRef.current.height;
+            const tCtx = tCanvas.getContext('2d');
+            if (tCtx) {
+              tCtx.clearRect(0, 0, tCanvas.width, tCanvas.height);
+              for (const tile of win.visibleTiles.slice(0, 24)) {
+                const tileImg = tilePyramidRef.current.pyramid.getOrBuildTile(
+                  afterCanvasRef.current,
+                  tile,
+                  win.lod
+                );
+                if (tileImg) {
+                  tCtx.drawImage(
+                    tileImg,
+                    tile.docX * tCanvas.width,
+                    tile.docY * tCanvas.height,
+                    tile.docW * tCanvas.width,
+                    tile.docH * tCanvas.height
+                  );
+                }
+              }
+            }
+          } else if (tCanvas) {
+            const tCtx = tCanvas.getContext('2d');
+            tCtx?.clearRect(0, 0, tCanvas.width, tCanvas.height);
+          }
+        } else {
+          setTileHudInfo(null);
+        }
 
         if (shouldRenderBefore && beforeCanvasRef.current) {
           await renderDocumentToCanvas(beforeCanvasRef.current, {
@@ -2205,6 +2285,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     ny: number,
     opts?: {
       anchorOrigin?: { x: number; y: number } | null;
+      movingBox?: { left: number; top: number; width: number; height: number } | null;
       excludeLayerId?: string;
       updateUi?: boolean;
     }
@@ -2224,6 +2305,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         doc: activeDoc,
         snapModes,
         anchorOrigin: opts?.anchorOrigin,
+        movingBox: opts?.movingBox,
         draftPenAnchors: penAnchors,
         draftPolyPoints: polyLassoPoints,
         excludeLayerId: opts?.excludeLayerId,
@@ -3249,8 +3331,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             nextY = snapped.y;
           }
           setActiveSnapLines(snapped.activeGuides);
-          // Also evaluate CAD snap at moved center/corner for visual indicator & reference lines
+          // Also evaluate CAD snap (including smart equal spacing & tangent/quadrant)
           const cornerSnap = resolveToolSnap(candidateLeft, candidateTop, {
+            movingBox: { left: candidateLeft, top: candidateTop, width: box.width, height: box.height },
             excludeLayerId: movingLayer.id,
             updateUi: false,
           });
@@ -4509,6 +4592,15 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                 }}
               />
 
+              {/* 20K Tiled Image Pyramid Detail Overlay */}
+              <canvas
+                ref={tileOverlayRef}
+                width={renderSize.w}
+                height={renderSize.h}
+                className="absolute inset-0 w-full h-full pointer-events-none"
+                style={{ opacity: zoom > 1.35 && tileHudInfo ? 1 : 0 }}
+              />
+
               {/* Live Brush / Vector / Gradient Preview Overlay */}
               <canvas
                 ref={paintOverlayRef}
@@ -4646,20 +4738,36 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                             ? '#fbbf24'
                             : rl.kind === 'intersection'
                               ? '#e879f9'
-                              : rl.kind === 'extension'
-                                ? '#34d399'
-                                : '#38bdf8';
+                              : rl.kind === 'polar'
+                                ? '#22d3ee'
+                                : rl.kind === 'spacing'
+                                  ? '#10b981'
+                                  : rl.kind === 'extension'
+                                    ? '#34d399'
+                                    : '#38bdf8';
                         return (
-                          <line
-                            key={idx}
-                            x1={rl.x1 * 100}
-                            y1={rl.y1 * 100}
-                            x2={rl.x2 * 100}
-                            y2={rl.y2 * 100}
-                            stroke={stroke}
-                            strokeWidth="0.45"
-                            strokeDasharray="1.4 1"
-                          />
+                          <g key={idx}>
+                            <line
+                              x1={rl.x1 * 100}
+                              y1={rl.y1 * 100}
+                              x2={rl.x2 * 100}
+                              y2={rl.y2 * 100}
+                              stroke={stroke}
+                              strokeWidth="0.45"
+                              strokeDasharray="1.4 1"
+                            />
+                            {rl.label && (
+                              <text
+                                x={((rl.x1 + rl.x2) / 2) * 100}
+                                y={((rl.y1 + rl.y2) / 2) * 100 - 1.2}
+                                fill={stroke}
+                                fontSize="2.4"
+                                textAnchor="middle"
+                              >
+                                {rl.label}
+                              </text>
+                            )}
+                          </g>
                         );
                       })}
                       {activeSnapResult.rightAngleAt && (() => {
@@ -4711,6 +4819,22 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                       )}
                       {activeSnapResult.kind === 'perpendicular' && (
                         <div className="w-3.5 h-3.5 border-l-2 border-b-2 border-amber-400" />
+                      )}
+                      {activeSnapResult.kind === 'tangent' && (
+                        <div className="w-3.5 h-3.5 rounded-full border-t-2 border-amber-400 flex items-center justify-center text-[9px] text-amber-300 font-bold">
+                          ⌒
+                        </div>
+                      )}
+                      {activeSnapResult.kind === 'quadrant' && (
+                        <div className="w-3 h-3 rotate-45 border-2 border-amber-400 bg-amber-400/20" />
+                      )}
+                      {activeSnapResult.kind === 'polar' && (
+                        <div className="w-3 h-3 rounded-full border-2 border-cyan-400 bg-cyan-400/25" />
+                      )}
+                      {activeSnapResult.kind === 'smart-spacing' && (
+                        <div className="px-1 rounded-xs bg-emerald-500 text-zinc-950 font-bold text-[8px]">
+                          ↔
+                        </div>
                       )}
                       {activeSnapResult.kind === 'center' && (
                         <div className="w-3 h-3 rounded-full border-2 border-sky-400 bg-sky-400/20" />
@@ -5553,6 +5677,150 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               ×
             </button>
           </div>
+        );
+      })()}
+
+      {/* 20K Tiled Pyramid LOD Indicator */}
+      {tileHudInfo && (
+        <div
+          data-testid="tiled-pyramid-badge"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-2.5 py-0.5 rounded bg-zinc-900/85 border border-zinc-700 text-[10px] font-mono-nums text-cyan-300 pointer-events-none"
+        >
+          {tileHudInfo.label} · {tileHudInfo.visible}/{tileHudInfo.total} tiles
+        </div>
+      )}
+
+      {/* Live CAD Numeric Dimension Entry HUD */}
+      {(activeTool === 'shape' || activeTool === 'ruler' || activeTool === 'pen') && (() => {
+        const unit = activeDoc.displayUnit ?? 'px';
+        const dpi = activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI;
+        const unitToPxFactor =
+          unit === 'in'
+            ? dpi
+            : unit === 'pt'
+              ? dpi / 72
+              : unit === 'mm'
+                ? dpi / 25.4
+                : unit === 'cm'
+                  ? dpi / 2.54
+                  : 1;
+
+        const commitCadDimensions = () => {
+          const wVal = Math.max(1, parseFloat(cadDimWidth) || 0);
+          const hVal = Math.max(1, parseFloat(cadDimHeight) || 0);
+          const angDeg = parseFloat(cadDimAngle) || 0;
+          const wPx = wVal * unitToPxFactor;
+          const hPx = hVal * unitToPxFactor;
+          const nw = Math.max(0.01, Math.min(1, wPx / Math.max(1, activeDoc.width)));
+          const nh = Math.max(0.01, Math.min(1, hPx / Math.max(1, activeDoc.height)));
+          const rad = (angDeg * Math.PI) / 180;
+
+          if (activeTool === 'ruler') {
+            const ox = rulerMeasure?.x1 ?? 0.25;
+            const oy = rulerMeasure?.y1 ?? 0.5;
+            const ex = Math.max(0, Math.min(1, ox + (Math.cos(rad) * wPx) / Math.max(1, activeDoc.width)));
+            const ey = Math.max(0, Math.min(1, oy + (Math.sin(rad) * wPx) / Math.max(1, activeDoc.height)));
+            setRulerMeasure({ x1: ox, y1: oy, x2: ex, y2: ey });
+            showToast(`Measured ${wVal} ${unit} @ ${angDeg}°`);
+          } else if (activeTool === 'pen') {
+            const base = penAnchors[penAnchors.length - 1] ?? { x: 0.25, y: 0.5 };
+            const nxEnd = Math.max(0, Math.min(1, base.x + (Math.cos(rad) * wPx) / Math.max(1, activeDoc.width)));
+            const nyEnd = Math.max(0, Math.min(1, base.y + (Math.sin(rad) * wPx) / Math.max(1, activeDoc.height)));
+            const nextPts = penAnchors.length === 0 ? [base, { x: nxEnd, y: nyEnd }] : [...penAnchors, { x: nxEnd, y: nyEnd }];
+            setPenAnchors(nextPts);
+            showToast(`Added pen node at ${wVal} ${unit} ∠ ${angDeg}°`);
+          } else {
+            if (shapeKindChoice === 'line') {
+              const dx = (Math.cos(rad) * wPx) / Math.max(1, activeDoc.width);
+              const dy = (Math.sin(rad) * wPx) / Math.max(1, activeDoc.height);
+              const sx = Math.max(0.05, Math.min(0.85, hoverPos?.nx ?? 0.25));
+              const sy = Math.max(0.05, Math.min(0.85, hoverPos?.ny ?? 0.5));
+              addLayer('shape', {
+                name: `CAD Line (${wVal}${unit})`,
+                shapeKind: 'line',
+                fillColor: brushColor,
+                strokeColor: '#ffffff',
+                strokeWidth: Math.max(2, Math.round(brushSize * 0.25)),
+                x: sx,
+                y: sy,
+                width: dx,
+                height: dy,
+              });
+            } else {
+              const sx = Math.max(0.02, Math.min(0.95 - nw, (hoverPos?.nx ?? 0.5) - nw / 2));
+              const sy = Math.max(0.02, Math.min(0.95 - nh, (hoverPos?.ny ?? 0.5) - nh / 2));
+              addLayer('shape', {
+                name: `CAD ${shapeKindChoice} (${wVal}×${hVal}${unit})`,
+                shapeKind: shapeKindChoice,
+                fillColor: brushColor,
+                strokeColor: '#ffffff',
+                strokeWidth: 2,
+                rotation: angDeg,
+                x: sx,
+                y: sy,
+                width: nw,
+                height: shapeKindChoice === 'circle' ? nw : nh,
+              });
+            }
+            showToast(`Placed exact CAD ${shapeKindChoice} (${wVal}×${hVal} ${unit})`);
+          }
+        };
+
+        return (
+          <form
+            data-testid="cad-dimension-hud"
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitCadDimensions();
+            }}
+            className="absolute bottom-3 right-3 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/95 border border-cyan-500/40 text-[11px] text-zinc-100 shadow-xl font-mono-nums"
+          >
+            <span className="text-cyan-400 font-sans font-semibold uppercase tracking-wide text-[10px]">
+              CAD ({unit})
+            </span>
+            <label className="flex items-center gap-1">
+              <span className="text-zinc-400">{shapeKindChoice === 'line' || activeTool !== 'shape' ? 'L' : 'W'}</span>
+              <input
+                type="number"
+                step="any"
+                aria-label="CAD Width or Length"
+                value={cadDimWidth}
+                onChange={(e) => setCadDimWidth(e.target.value)}
+                className="w-16 px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-100 text-[11px]"
+              />
+            </label>
+            {activeTool === 'shape' && shapeKindChoice !== 'line' && (
+              <label className="flex items-center gap-1">
+                <span className="text-zinc-400">H</span>
+                <input
+                  type="number"
+                  step="any"
+                  aria-label="CAD Height"
+                  value={cadDimHeight}
+                  onChange={(e) => setCadDimHeight(e.target.value)}
+                  className="w-16 px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-100 text-[11px]"
+                />
+              </label>
+            )}
+            <label className="flex items-center gap-1">
+              <span className="text-zinc-400">∠</span>
+              <input
+                type="number"
+                step="any"
+                aria-label="CAD Angle"
+                value={cadDimAngle}
+                onChange={(e) => setCadDimAngle(e.target.value)}
+                className="w-14 px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-100 text-[11px]"
+              />
+              <span className="text-zinc-500">°</span>
+            </label>
+            <button
+              type="submit"
+              className="px-2 py-0.5 rounded bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-sans font-semibold text-[10px]"
+            >
+              Apply
+            </button>
+          </form>
         );
       })()}
 

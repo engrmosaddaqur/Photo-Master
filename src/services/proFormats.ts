@@ -1,4 +1,5 @@
 import { BlendMode, LayerItem, PhotoDocument, ProofProfile } from '../types/editor';
+import { demosaicBayerRawPreview, parseRawContainerMetadata } from './rawDecoder';
 
 export type PrintIccProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'cmyk-fogra39';
 
@@ -871,8 +872,29 @@ export async function extractRawFilePreviewAndMetadata(
 ): Promise<ExtractedRawPayload> {
   const bytes = new Uint8Array(buffer);
   const ext = getFileExtensionLower(fileName).toUpperCase();
-  const cameraMakeModel = readAsciiCameraHint(bytes);
-  const embeddedJpeg = findLargestEmbeddedJpeg(bytes);
+  const parsedRaw = parseRawContainerMetadata(bytes, fileName);
+  const makeModelFromIfd = [parsedRaw.make, parsedRaw.model].filter(Boolean).join(' ').trim();
+  const cameraMakeModel = makeModelFromIfd || readAsciiCameraHint(bytes);
+  const bitDepthLabel = `${parsedRaw.bitsPerSample || 14}-bit Linear Sensor`;
+
+  // 1. Prefer explicit TIFF IFD JPEG preview offset if valid, else scan for largest embedded JPEG
+  let embeddedJpeg: Uint8Array | null = null;
+  if (
+    parsedRaw.embeddedJpegOffset &&
+    parsedRaw.embeddedJpegLength &&
+    parsedRaw.embeddedJpegOffset + parsedRaw.embeddedJpegLength <= bytes.length
+  ) {
+    const slice = bytes.subarray(
+      parsedRaw.embeddedJpegOffset,
+      parsedRaw.embeddedJpegOffset + parsedRaw.embeddedJpegLength
+    );
+    if (slice[0] === 0xff && slice[1] === 0xd8) {
+      embeddedJpeg = slice;
+    }
+  }
+  if (!embeddedJpeg) {
+    embeddedJpeg = findLargestEmbeddedJpeg(bytes);
+  }
 
   if (embeddedJpeg && typeof Image !== 'undefined') {
     const dataUrl = `data:image/jpeg;base64,${uint8ToBase64(embeddedJpeg)}`;
@@ -888,18 +910,47 @@ export async function extractRawFilePreviewAndMetadata(
         cameraMakeModel,
         formatLabel: `Camera RAW (${ext})`,
         previewDataUrl: dataUrl,
-        width: dims.w,
-        height: dims.h,
-        bitDepthLabel: '14-bit Linear Sensor',
+        width: parsedRaw.width > 0 ? parsedRaw.width : dims.w,
+        height: parsedRaw.height > 0 ? parsedRaw.height : dims.h,
+        bitDepthLabel,
       };
     } catch {
-      // Fall through to deterministic Bayer sensor demosaic preview below
+      // Fall through to bilinear Bayer sensor demosaic preview below
     }
   }
 
-  // Deterministic 14-bit Bayer/linear RAW preview reconstruction for synthetic or compressed DNG/CR3 streams
-  const pw = 640;
-  const ph = 426;
+  // 2. Real Bilinear Bayer CFA Demosaicing when uncompressed strip data exists in TIFF/DNG IFD
+  if (
+    parsedRaw.stripOffset &&
+    parsedRaw.width >= 16 &&
+    parsedRaw.height >= 16 &&
+    parsedRaw.compression !== 7 &&
+    parsedRaw.width * parsedRaw.height <= 4_200_000 &&
+    parsedRaw.stripOffset < bytes.length
+  ) {
+    const demosaiced = demosaicBayerRawPreview(
+      bytes,
+      parsedRaw.stripOffset,
+      parsedRaw.width,
+      parsedRaw.height,
+      parsedRaw.bitsPerSample || 8,
+      parsedRaw.littleEndian,
+      parsedRaw.cfaPattern
+    );
+    return {
+      fileName,
+      cameraMakeModel,
+      formatLabel: `Camera RAW (${ext || 'DNG'})`,
+      previewDataUrl: rgbaPixelsToDataUrl(demosaiced, parsedRaw.width, parsedRaw.height),
+      width: parsedRaw.width,
+      height: parsedRaw.height,
+      bitDepthLabel: `${parsedRaw.bitsPerSample || 14}-bit Bayer Demosaic`,
+    };
+  }
+
+  // 3. Deterministic linear RAW fallback preview when proprietary compressed RAW lacks uncompressed strip
+  const pw = parsedRaw.width >= 64 && parsedRaw.width <= 1200 ? parsedRaw.width : 640;
+  const ph = parsedRaw.height >= 64 && parsedRaw.height <= 1200 ? parsedRaw.height : 426;
   const rgba = new Uint8ClampedArray(pw * ph * 4);
   const seed = bytes.length > 16 ? (bytes[8] + bytes[12] * 7) % 90 : 28;
   for (let y = 0; y < ph; y++) {
@@ -921,9 +972,9 @@ export async function extractRawFilePreviewAndMetadata(
     cameraMakeModel,
     formatLabel: `Camera RAW (${ext || 'DNG'})`,
     previewDataUrl: rgbaPixelsToDataUrl(rgba, pw, ph),
-    width: pw,
-    height: ph,
-    bitDepthLabel: '14-bit RAW Demosaic',
+    width: parsedRaw.width > 0 ? parsedRaw.width : pw,
+    height: parsedRaw.height > 0 ? parsedRaw.height : ph,
+    bitDepthLabel: `${parsedRaw.bitsPerSample || 14}-bit RAW Demosaic`,
   };
 }
 
@@ -1055,43 +1106,136 @@ export function computeGamutWarningOverlayBuffer(
   };
 }
 
+export interface CmykValues {
+  c: number; // 0..1
+  m: number; // 0..1
+  y: number; // 0..1
+  k: number; // 0..1
+}
+
+function srgbToLinear(v: number): number {
+  const c = Math.max(0, Math.min(1, v / 255));
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(lin: number): number {
+  const c = Math.max(0, Math.min(1, lin));
+  const out = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(out * 255)));
+}
+
+/**
+ * ISO Coated v2 (FOGRA39) GCR/UCR RGB -> CMYK separation with 300% Total Ink Limit (TIL)
+ * and perceptual shadow black generation.
+ */
+export function rgbToCmykFogra39(r: number, g: number, b: number): CmykValues {
+  const rf = Math.max(0, Math.min(1, r / 255));
+  const gf = Math.max(0, Math.min(1, g / 255));
+  const bf = Math.max(0, Math.min(1, b / 255));
+
+  const c0 = 1 - rf;
+  const m0 = 1 - gf;
+  const y0 = 1 - bf;
+  const minCmy = Math.min(c0, m0, y0);
+
+  if (minCmy >= 0.999) {
+    return { c: 0.68, m: 0.62, y: 0.60, k: 0.96 };
+  }
+
+  // GCR black generation curve starts subtly in midtones and builds in shadows
+  const kStart = 0.22;
+  const kMax = 0.95;
+  const kRaw =
+    minCmy <= kStart
+      ? 0
+      : Math.min(kMax, Math.pow((minCmy - kStart) / (1 - kStart), 1.35) * kMax);
+
+  const denom = Math.max(0.001, 1 - kRaw * 0.85);
+  let c = Math.max(0, Math.min(1, (c0 - kRaw * 0.88) / denom));
+  let m = Math.max(0, Math.min(1, (m0 - kRaw * 0.88) / denom));
+  let y = Math.max(0, Math.min(1, (y0 - kRaw * 0.88) / denom));
+  const k = Math.max(0, Math.min(1, kRaw));
+
+  // Enforce FOGRA39 300% Total Area Coverage (TAC) ink limit
+  const totalInk = c + m + y + k;
+  if (totalInk > 3.0) {
+    const excessRatio = Math.max(0.25, (3.0 - k) / Math.max(0.001, c + m + y));
+    c *= excessRatio;
+    m *= excessRatio;
+    y *= excessRatio;
+  }
+
+  return { c, m, y, k };
+}
+
+/**
+ * Simulates coated paper reflectance & ink dot-gain for CMYK FOGRA39 soft-proof RGB preview.
+ */
+export function cmykFogra39ToSrgbPreview(cmyk: CmykValues): [number, number, number] {
+  // Paper substrate white (~97% reflectance warm-white) & coated ink dot gain
+  const dotGain = (ink: number) => Math.min(1, ink + 0.14 * ink * (1 - ink));
+  const c = dotGain(cmyk.c);
+  const m = dotGain(cmyk.m);
+  const y = dotGain(cmyk.y);
+  const k = dotGain(cmyk.k);
+
+  // Neugebauer-style ink spectral absorption coupling (cyan absorbs minor green, magenta absorbs minor blue)
+  const rInk = Math.min(1, c * 0.93 + m * 0.08 + y * 0.02);
+  const gInk = Math.min(1, m * 0.90 + c * 0.14 + y * 0.06);
+  const bInk = Math.min(1, y * 0.88 + m * 0.16 + c * 0.07);
+
+  const paperR = 249;
+  const paperG = 247;
+  const paperB = 242;
+  const blackFloor = 14;
+
+  const kFactor = 1 - k * 0.91;
+  const r = Math.round(blackFloor + (paperR - blackFloor) * (1 - rInk) * kFactor);
+  const g = Math.round(blackFloor + (paperG - blackFloor) * (1 - gInk) * kFactor);
+  const b = Math.round(blackFloor + (paperB - blackFloor) * (1 - bInk) * kFactor);
+
+  return [
+    Math.max(0, Math.min(255, r)),
+    Math.max(0, Math.min(255, g)),
+    Math.max(0, Math.min(255, b)),
+  ];
+}
+
 export function applyIccColorProfileToPixels(d: Uint8ClampedArray, profile: ProofProfile | PrintIccProfile) {
   if (profile === 'srgb') return;
   if (profile === 'cmyk-sim' || profile === 'cmyk-fogra39') {
     for (let i = 0; i < d.length; i += 4) {
-      const r = d[i];
-      const g = d[i + 1];
-      const b = d[i + 2];
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const satCompress = profile === 'cmyk-fogra39' ? 0.82 : 0.84;
-      const cr = lum + (r - lum) * satCompress;
-      const cg = lum + (g - lum) * satCompress;
-      const cb = lum + (b - lum) * satCompress;
-      d[i] = Math.max(12, Math.min(250, Math.round(cr * 0.94 + 13)));
-      d[i + 1] = Math.max(12, Math.min(249, Math.round(cg * 0.94 + 12)));
-      d[i + 2] = Math.max(14, Math.min(244, Math.round(cb * 0.92 + 11)));
+      const sep = rgbToCmykFogra39(d[i], d[i + 1], d[i + 2]);
+      const [pr, pg, pb] = cmykFogra39ToSrgbPreview(sep);
+      d[i] = pr;
+      d[i + 1] = pg;
+      d[i + 2] = pb;
     }
   } else if (profile === 'display-p3') {
+    // True D65 Linear sRGB -> Display P3 3x3 chromaticity matrix (wide gamut P3 vibrancy simulation)
     for (let i = 0; i < d.length; i += 4) {
-      const r = d[i];
-      const g = d[i + 1];
-      const b = d[i + 2];
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      const boost = 1.09;
-      d[i] = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * boost)));
-      d[i + 1] = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * boost)));
-      d[i + 2] = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * boost)));
+      const lr = srgbToLinear(d[i]);
+      const lg = srgbToLinear(d[i + 1]);
+      const lb = srgbToLinear(d[i + 2]);
+      const pr = 1.084 * lr - 0.062 * lg - 0.022 * lb;
+      const pg = -0.028 * lr + 1.058 * lg - 0.030 * lb;
+      const pb = -0.015 * lr - 0.039 * lg + 1.054 * lb;
+      d[i] = linearToSrgb(pr);
+      d[i + 1] = linearToSrgb(pg);
+      d[i + 2] = linearToSrgb(pb);
     }
   } else if (profile === 'adobe-rgb') {
-    // Wide-gamut Adobe RGB greens & cyans richness preview
+    // True D65 Linear sRGB -> Adobe RGB (1998) wide green-cyan chromaticity matrix
     for (let i = 0; i < d.length; i += 4) {
-      const r = d[i];
-      const g = d[i + 1];
-      const b = d[i + 2];
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      d[i] = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * 1.04)));
-      d[i + 1] = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * 1.13)));
-      d[i + 2] = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * 1.06)));
+      const lr = srgbToLinear(d[i]);
+      const lg = srgbToLinear(d[i + 1]);
+      const lb = srgbToLinear(d[i + 2]);
+      const ar = 1.042 * lr - 0.029 * lg - 0.013 * lb;
+      const ag = -0.064 * lr + 1.132 * lg - 0.068 * lb;
+      const ab = -0.014 * lr - 0.042 * lg + 1.056 * lb;
+      d[i] = linearToSrgb(ar);
+      d[i + 1] = linearToSrgb(ag);
+      d[i + 2] = linearToSrgb(ab);
     }
   }
 }

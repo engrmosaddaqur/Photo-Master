@@ -1,4 +1,5 @@
 import { PhotoDocument, PresetDefinition } from '../types/editor';
+import { dehydrateDocumentWithOpfs, hydrateDocumentFromOpfs } from './opfsStorage';
 
 const DB_NAME = 'photo_master_db';
 const DB_VERSION = 1;
@@ -28,16 +29,11 @@ function openDb(): Promise<IDBDatabase> {
 
 export async function saveProjectToDb(doc: PhotoDocument): Promise<void> {
   try {
+    const compactDoc = await dehydrateDocumentWithOpfs(doc);
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_PROJECTS, 'readwrite');
-      const lightDoc: PhotoDocument = {
-        ...doc,
-        // Keep last 10 history entries to prevent IndexedDB bloat
-        history: doc.history.slice(-10),
-        historyIndex: Math.min(doc.historyIndex, 9),
-      };
-      tx.objectStore(STORE_PROJECTS).put(lightDoc);
+      tx.objectStore(STORE_PROJECTS).put(compactDoc);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -49,7 +45,7 @@ export async function saveProjectToDb(doc: PhotoDocument): Promise<void> {
 export async function loadAllProjectsFromDb(): Promise<PhotoDocument[]> {
   try {
     const db = await openDb();
-    return await new Promise<PhotoDocument[]>((resolve, reject) => {
+    const rawRows = await new Promise<PhotoDocument[]>((resolve, reject) => {
       const tx = db.transaction(STORE_PROJECTS, 'readonly');
       const req = tx.objectStore(STORE_PROJECTS).getAll();
       req.onsuccess = () => {
@@ -59,6 +55,7 @@ export async function loadAllProjectsFromDb(): Promise<PhotoDocument[]> {
       };
       req.onerror = () => reject(req.error);
     });
+    return await Promise.all(rawRows.map((row) => hydrateDocumentFromOpfs(row)));
   } catch {
     return [];
   }
