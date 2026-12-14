@@ -13,6 +13,7 @@ import {
   PsdLayerInput,
   renderPrintPrepCanvas,
 } from '../services/proFormats';
+import { embedExifInJpegBlob } from '../services/exif';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg';
 
@@ -316,6 +317,7 @@ export async function exportDocumentBlob(
     cropMarks?: boolean;
     dpi?: number;
     artboardId?: string;
+    preserveExif?: boolean;
   }
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
   const fullCanvas = document.createElement('canvas');
@@ -354,13 +356,29 @@ export async function exportDocumentBlob(
   }
 
   let outW =
-    options.targetWidth && options.targetWidth > 0 ? options.targetWidth : sourceCanvas.width;
+    options.targetWidth && options.targetWidth > 0 ? Math.min(20000, Math.round(options.targetWidth)) : sourceCanvas.width;
   let outH =
-    options.targetHeight && options.targetHeight > 0 ? options.targetHeight : sourceCanvas.height;
+    options.targetHeight && options.targetHeight > 0 ? Math.min(20000, Math.round(options.targetHeight)) : sourceCanvas.height;
+
+  // Guard Canvas2D GPU memory limit (~8192px max side / 67MP area for HTML5 raster canvas)
+  let rasterW = outW;
+  let rasterH = outH;
+  if (options.format !== 'svg') {
+    const maxRasterSide = 8192;
+    if (Math.max(rasterW, rasterH) > maxRasterSide) {
+      const s = maxRasterSide / Math.max(rasterW, rasterH);
+      rasterW = Math.max(16, Math.round(rasterW * s));
+      rasterH = Math.max(16, Math.round(rasterH * s));
+    }
+    if (options.format !== 'psd') {
+      outW = rasterW;
+      outH = rasterH;
+    }
+  }
 
   const finalCanvas = document.createElement('canvas');
-  finalCanvas.width = outW;
-  finalCanvas.height = outH;
+  finalCanvas.width = rasterW;
+  finalCanvas.height = rasterH;
   const ctx = finalCanvas.getContext('2d');
   if (!ctx) throw new Error('Canvas context unavailable');
 
@@ -372,25 +390,25 @@ export async function exportDocumentBlob(
     options.format !== 'svg'
   ) {
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outW, outH);
+    ctx.fillRect(0, 0, rasterW, rasterH);
   }
 
   // Cover/fit cleanly onto target dimensions
   const srcRatio = sourceCanvas.width / sourceCanvas.height;
-  const dstRatio = outW / outH;
-  let drawW = outW;
-  let drawH = outH;
+  const dstRatio = rasterW / rasterH;
+  let drawW = rasterW;
+  let drawH = rasterH;
   let dx = 0;
   let dy = 0;
   if (Math.abs(srcRatio - dstRatio) > 0.01) {
     if (srcRatio > dstRatio) {
-      drawH = outH;
-      drawW = outH * srcRatio;
-      dx = (outW - drawW) / 2;
+      drawH = rasterH;
+      drawW = rasterH * srcRatio;
+      dx = (rasterW - drawW) / 2;
     } else {
-      drawW = outW;
-      drawH = outW / srcRatio;
-      dy = (outH - drawH) / 2;
+      drawW = rasterW;
+      drawH = rasterW / srcRatio;
+      dy = (rasterH - drawH) / 2;
     }
   }
   ctx.drawImage(sourceCanvas, dx, dy, drawW, drawH);
@@ -489,6 +507,13 @@ export async function exportDocumentBlob(
     blob = await new Promise((resolve, reject) =>
       exportCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Export encode failed'))), mime, q)
     );
+    if (options.format === 'jpeg' && doc.exif && options.preserveExif !== false) {
+      try {
+        blob = await embedExifInJpegBlob(blob, doc.exif);
+      } catch {
+        // Keep base JPEG blob if EXIF segment insertion encounters unexpected bytes
+      }
+    }
   }
 
   const filename = formatExportFilename(options.filenameTemplate ?? '{name}-photomaster', {

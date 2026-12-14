@@ -1,35 +1,30 @@
-import { loadImageElement } from './samplePhotos';
+import { canvasToDataUrlAsync, loadImageElement } from './samplePhotos';
 import {
   BezierAnchor,
   CropRect,
   GradientColorMode,
   GradientType,
   LayerItem,
+  PatternStampPreset,
   PerspectiveQuad,
+  ResolutionEnhanceOptions,
+  ResolutionEnhancePresetId,
+  ResolutionScaleMode,
   SelectionRect,
   TransformParams,
 } from '../types/editor';
 
 /**
- * Edge-seeded foreground/background segmentation producing an alpha-cutout PNG data URL.
- * Works 100% offline on high-res photos.
+ * Pure RGBA buffer edge-seeded foreground/background segmentation.
  */
-export async function removeBackgroundOffline(
-  sourceDataUrl: string,
+export function removeBackgroundBuffer(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
   tolerance = 36
-): Promise<string> {
-  const img = await loadImageElement(sourceDataUrl);
-  const w = img.naturalWidth || img.width;
-  const h = img.naturalHeight || img.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.drawImage(img, 0, 0, w, h);
-
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const d = imgData.data;
+): Uint8ClampedArray {
+  const d = new Uint8ClampedArray(src);
+  if (w < 2 || h < 2) return d;
 
   // Sample average border background color from 4 corners & edges
   const samples: Array<[number, number, number]> = [];
@@ -41,7 +36,7 @@ export async function removeBackgroundOffline(
     samples.push([d[botIdx], d[botIdx + 1], d[botIdx + 2]]);
   }
   for (let y = 0; y < h; y += step) {
-    const leftIdx = (y * w) * 4;
+    const leftIdx = y * w * 4;
     const rightIdx = (y * w + (w - 1)) * 4;
     samples.push([d[leftIdx], d[leftIdx + 1], d[leftIdx + 2]]);
     samples.push([d[rightIdx], d[rightIdx + 1], d[rightIdx + 2]]);
@@ -58,7 +53,9 @@ export async function removeBackgroundOffline(
     const p = y * w + x;
     if (visited[p]) return;
     const i = p * 4;
-    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
 
     let minDist = 9999;
     for (let s = 0; s < samples.length; s += 3) {
@@ -71,8 +68,8 @@ export async function removeBackgroundOffline(
     }
 
     // Center subject protection bias
-    const nx = (x / w) - 0.5;
-    const ny = (y / h) - 0.5;
+    const nx = x / w - 0.5;
+    const ny = y / h - 0.5;
     const centerDist = Math.sqrt(nx * nx + ny * ny);
     const adaptiveTol = centerDist < 0.28 ? tolerance * 0.68 : tolerance * 1.15;
 
@@ -120,8 +117,32 @@ export async function removeBackgroundOffline(
     }
   }
 
-  ctx.putImageData(imgData, 0, 0);
-  return canvas.toDataURL('image/png');
+  return d;
+}
+
+/**
+ * Edge-seeded foreground/background segmentation producing an alpha-cutout PNG data URL.
+ * Offloads heavy BFS segmentation to a background Web Worker when available.
+ */
+export async function removeBackgroundOffline(
+  sourceDataUrl: string,
+  tolerance = 36
+): Promise<string> {
+  const img = await loadImageElement(sourceDataUrl);
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const { removeBackgroundAsync } = await import('../preset-engine/workerClient');
+  const processed = await removeBackgroundAsync(imgData.data, w, h, tolerance);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(processed), w, h), 0, 0);
+  return canvasToDataUrlAsync(canvas, 'image/png');
 }
 
 /**
@@ -165,11 +186,84 @@ export async function applyBackgroundBackdrop(
 
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
-  return canvas.toDataURL('image/png');
+  return canvasToDataUrlAsync(canvas, 'image/png');
+}
+
+function sampleSkyPresetGradientRow(
+  skyPreset: 'golden-sunset' | 'azure-day' | 'dramatic-dusk',
+  t: number
+): [number, number, number] {
+  const stops: Array<{ pos: number; rgb: [number, number, number] }> =
+    skyPreset === 'golden-sunset'
+      ? [
+          { pos: 0, rgb: [30, 41, 59] },
+          { pos: 0.45, rgb: [194, 65, 12] },
+          { pos: 1, rgb: [253, 230, 138] },
+        ]
+      : skyPreset === 'azure-day'
+      ? [
+          { pos: 0, rgb: [3, 105, 161] },
+          { pos: 0.55, rgb: [56, 189, 248] },
+          { pos: 1, rgb: [224, 242, 254] },
+        ]
+      : [
+          { pos: 0, rgb: [15, 23, 42] },
+          { pos: 0.5, rgb: [67, 56, 202] },
+          { pos: 1, rgb: [244, 114, 182] },
+        ];
+
+  const clamped = Math.max(0, Math.min(1, t));
+  if (clamped <= stops[1].pos) {
+    const localT = clamped / Math.max(0.0001, stops[1].pos);
+    return [
+      Math.round(stops[0].rgb[0] + (stops[1].rgb[0] - stops[0].rgb[0]) * localT),
+      Math.round(stops[0].rgb[1] + (stops[1].rgb[1] - stops[0].rgb[1]) * localT),
+      Math.round(stops[0].rgb[2] + (stops[1].rgb[2] - stops[0].rgb[2]) * localT),
+    ];
+  }
+  const localT = (clamped - stops[1].pos) / Math.max(0.0001, 1 - stops[1].pos);
+  return [
+    Math.round(stops[1].rgb[0] + (stops[2].rgb[0] - stops[1].rgb[0]) * localT),
+    Math.round(stops[1].rgb[1] + (stops[2].rgb[1] - stops[1].rgb[1]) * localT),
+    Math.round(stops[1].rgb[2] + (stops[2].rgb[2] - stops[1].rgb[2]) * localT),
+  ];
 }
 
 /**
- * Sky replacement in top bright region with natural horizon feathering
+ * Pure RGBA buffer sky replacement in top bright region with natural horizon feathering.
+ */
+export function replaceSkyBuffer(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  skyPreset: 'golden-sunset' | 'azure-day' | 'dramatic-dusk'
+): Uint8ClampedArray {
+  const d = new Uint8ClampedArray(src);
+  const skyLimit = Math.floor(h * 0.62);
+  const gradSpan = Math.max(1, h * 0.65);
+
+  for (let y = 0; y < skyLimit; y++) {
+    const verticalFalloff = 1 - y / Math.max(1, h * 0.62);
+    const [skyR, skyG, skyB] = sampleSkyPresetGradientRow(skyPreset, y / gradSpan);
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      const isSkyLike = lum > 0.52 || (d[i + 2] > d[i] + 10 && lum > 0.35);
+      if (isSkyLike) {
+        const blend = Math.min(0.88, (lum - 0.3) * 1.35 * verticalFalloff);
+        if (blend > 0) {
+          d[i] = Math.round(d[i] * (1 - blend) + skyR * blend);
+          d[i + 1] = Math.round(d[i + 1] * (1 - blend) + skyG * blend);
+          d[i + 2] = Math.round(d[i + 2] * (1 - blend) + skyB * blend);
+        }
+      }
+    }
+  }
+  return d;
+}
+
+/**
+ * Sky replacement in top bright region with natural horizon feathering (Worker-offloaded).
  */
 export async function replaceSkyOffline(
   sourceDataUrl: string,
@@ -185,53 +279,11 @@ export async function replaceSkyOffline(
   if (!ctx) throw new Error('Canvas 2D context unavailable');
   ctx.drawImage(img, 0, 0, w, h);
 
-  const skyCanvas = document.createElement('canvas');
-  skyCanvas.width = w;
-  skyCanvas.height = h;
-  const sCtx = skyCanvas.getContext('2d');
-  if (!sCtx) return sourceDataUrl;
-
-  const grad = sCtx.createLinearGradient(0, 0, 0, h * 0.65);
-  if (skyPreset === 'golden-sunset') {
-    grad.addColorStop(0, '#1e293b');
-    grad.addColorStop(0.45, '#c2410c');
-    grad.addColorStop(1, '#fde68a');
-  } else if (skyPreset === 'azure-day') {
-    grad.addColorStop(0, '#0369a1');
-    grad.addColorStop(0.55, '#38bdf8');
-    grad.addColorStop(1, '#e0f2fe');
-  } else {
-    grad.addColorStop(0, '#0f172a');
-    grad.addColorStop(0.5, '#4338ca');
-    grad.addColorStop(1, '#f472b6');
-  }
-  sCtx.fillStyle = grad;
-  sCtx.fillRect(0, 0, w, h);
-
   const baseData = ctx.getImageData(0, 0, w, h);
-  const skyData = sCtx.getImageData(0, 0, w, h).data;
-  const d = baseData.data;
-
-  for (let y = 0; y < Math.floor(h * 0.62); y++) {
-    const verticalFalloff = 1 - y / (h * 0.62);
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
-      // Blend sky where pixels are bright or sky-blue
-      const isSkyLike = lum > 0.52 || (d[i + 2] > d[i] + 10 && lum > 0.35);
-      if (isSkyLike) {
-        const blend = Math.min(0.88, (lum - 0.3) * 1.35 * verticalFalloff);
-        if (blend > 0) {
-          d[i] = Math.round(d[i] * (1 - blend) + skyData[i] * blend);
-          d[i + 1] = Math.round(d[i + 1] * (1 - blend) + skyData[i + 1] * blend);
-          d[i + 2] = Math.round(d[i + 2] * (1 - blend) + skyData[i + 2] * blend);
-        }
-      }
-    }
-  }
-
-  ctx.putImageData(baseData, 0, 0);
-  return canvas.toDataURL('image/png');
+  const { replaceSkyAsync } = await import('../preset-engine/workerClient');
+  const processed = await replaceSkyAsync(baseData.data, w, h, skyPreset);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(processed), w, h), 0, 0);
+  return canvasToDataUrlAsync(canvas, 'image/png');
 }
 
 /**
@@ -379,26 +431,18 @@ export function createWandHighlightDataUrl(
 }
 
 /**
- * Content-aware object removal / healing inpainting inside a selection (rect, lasso polygon, or wand mask)
+ * Pure RGBA buffer content-aware object removal / healing inpainting inside a selection.
  */
-export async function removeObjectInpaintOffline(
-  sourceDataUrl: string,
+export function removeObjectInpaintBuffer(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
   selection:
     | { x: number; y: number; width: number; height: number }
     | SelectionRect
-): Promise<string> {
-  const img = await loadImageElement(sourceDataUrl);
-  const w = img.naturalWidth || img.width;
-  const h = img.naturalHeight || img.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.drawImage(img, 0, 0, w, h);
-
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const d = imgData.data;
+): Uint8ClampedArray {
+  const d = new Uint8ClampedArray(src);
+  if (w < 4 || h < 4) return d;
 
   const rx = Math.max(1, Math.round(selection.x * w));
   const ry = Math.max(1, Math.round(selection.y * h));
@@ -475,8 +519,33 @@ export async function removeObjectInpaintOffline(
     }
   }
 
-  ctx.putImageData(imgData, 0, 0);
-  return canvas.toDataURL('image/png');
+  return d;
+}
+
+/**
+ * Content-aware object removal / healing inpainting inside a selection (Worker-offloaded).
+ */
+export async function removeObjectInpaintOffline(
+  sourceDataUrl: string,
+  selection:
+    | { x: number; y: number; width: number; height: number }
+    | SelectionRect
+): Promise<string> {
+  const img = await loadImageElement(sourceDataUrl);
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const { removeObjectInpaintAsync } = await import('../preset-engine/workerClient');
+  const processed = await removeObjectInpaintAsync(imgData.data, w, h, selection);
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(processed), w, h), 0, 0);
+  return canvasToDataUrlAsync(canvas, 'image/png');
 }
 
 /**
@@ -859,52 +928,333 @@ export function synthesizeSmudgeLayerBuffer(
   return out;
 }
 
+export interface ResolutionEnhancePresetDef {
+  id: ResolutionEnhancePresetId;
+  name: string;
+  subtitle: string;
+  defaultScale: ResolutionScaleMode;
+  detailBoost: number;
+  denoisePrepass: number;
+  haloSuppression: number;
+  microContrast: number;
+}
+
+export const RESOLUTION_ENHANCE_PRESETS: ResolutionEnhancePresetDef[] = [
+  {
+    id: 'hd-clarity',
+    name: 'HD Super Clarity',
+    subtitle: 'Clean 2× edge-directed upscaling for general photography',
+    defaultScale: '2x',
+    detailBoost: 62,
+    denoisePrepass: 24,
+    haloSuppression: 72,
+    microContrast: 38,
+  },
+  {
+    id: 'portrait-recover',
+    name: 'Portrait HD Recover',
+    subtitle: 'Crisp eyes & hair while keeping skin smooth and natural',
+    defaultScale: '2x',
+    detailBoost: 48,
+    denoisePrepass: 48,
+    haloSuppression: 82,
+    microContrast: 24,
+  },
+  {
+    id: 'text-crisp',
+    name: 'Text & Scan Crisp',
+    subtitle: 'Razor-sharp edge recovery for logos, graphics, and text scans',
+    defaultScale: '2x',
+    detailBoost: 82,
+    denoisePrepass: 18,
+    haloSuppression: 86,
+    microContrast: 55,
+  },
+  {
+    id: 'photo-restore',
+    name: 'Artifact & Blur Rescue',
+    subtitle: 'De-blocks JPEG artifacts and restores soft-focus detail at 1×/2×',
+    defaultScale: '1x',
+    detailBoost: 68,
+    denoisePrepass: 64,
+    haloSuppression: 76,
+    microContrast: 34,
+  },
+  {
+    id: 'ultra-4k-cinema',
+    name: 'Ultra 4K Master',
+    subtitle: 'High-definition 3840px UHD scaling with rich tonal micro-contrast',
+    defaultScale: '4k',
+    detailBoost: 72,
+    denoisePrepass: 30,
+    haloSuppression: 74,
+    microContrast: 46,
+  },
+];
+
+export function resolveTargetResolutionDimensions(
+  srcW: number,
+  srcH: number,
+  scaleMode: ResolutionScaleMode
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.round(srcW));
+  const safeH = Math.max(1, Math.round(srcH));
+  const MAX_EDGE = 4096;
+
+  let factor = 1;
+  if (scaleMode === '1.5x') factor = 1.5;
+  else if (scaleMode === '2x') factor = 2;
+  else if (scaleMode === '4x') factor = 4;
+  else if (scaleMode === '4k') {
+    const longEdge = Math.max(safeW, safeH);
+    factor = longEdge >= 3840 ? 1 : 3840 / longEdge;
+  }
+
+  const rawW = safeW * factor;
+  const rawH = safeH * factor;
+  const maxRaw = Math.max(rawW, rawH);
+  if (maxRaw > MAX_EDGE) {
+    const clampRatio = MAX_EDGE / maxRaw;
+    return {
+      width: Math.max(16, Math.round(rawW * clampRatio)),
+      height: Math.max(16, Math.round(rawH * clampRatio)),
+    };
+  }
+  return {
+    width: Math.max(16, Math.round(rawW)),
+    height: Math.max(16, Math.round(rawH)),
+  };
+}
+
+function catmullRomWeight(x: number): number {
+  const ax = Math.abs(x);
+  if (ax <= 1) {
+    return 1.5 * ax * ax * ax - 2.5 * ax * ax + 1;
+  }
+  if (ax < 2) {
+    return -0.5 * ax * ax * ax + 2.5 * ax * ax - 4 * ax + 2;
+  }
+  return 0;
+}
+
 /**
- * 2x Super-Resolution Upscale with edge-sharpening detail synthesis
+ * Pure RGBA buffer AI-style Super-Resolution & Detail Synthesis:
+ * 1) Optional edge-preserving pre-upscale denoise to avoid magnifying JPEG noise
+ * 2) 4×4 Catmull-Rom Bicubic resampling (or 1:1 native pass)
+ * 3) Luminance-aware unsharp detail synthesis with anti-ringing neighbor clamping & micro-contrast
  */
-export async function upscaleImageOffline(sourceDataUrl: string): Promise<{ dataUrl: string; width: number; height: number }> {
-  const img = await loadImageElement(sourceDataUrl);
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  // Cap at 3840px to prevent browser OOM
-  const scale = Math.max(srcW, srcH) * 2 > 3840 ? 3840 / Math.max(srcW, srcH) : 2;
-  const dstW = Math.round(srcW * scale);
-  const dstH = Math.round(srcH * scale);
+export function enhanceResolutionBuffer(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  partialOpts?: Partial<ResolutionEnhanceOptions>
+): { data: Uint8ClampedArray; width: number; height: number } {
+  const preset =
+    RESOLUTION_ENHANCE_PRESETS.find((p) => p.id === partialOpts?.presetId) ??
+    RESOLUTION_ENHANCE_PRESETS[0];
 
-  const canvas = document.createElement('canvas');
-  canvas.width = dstW;
-  canvas.height = dstH;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, dstW, dstH);
+  const opts: ResolutionEnhanceOptions = {
+    scale: partialOpts?.scale ?? preset.defaultScale,
+    presetId: preset.id,
+    detailBoost: partialOpts?.detailBoost ?? preset.detailBoost,
+    denoisePrepass: partialOpts?.denoisePrepass ?? preset.denoisePrepass,
+    haloSuppression: partialOpts?.haloSuppression ?? preset.haloSuppression,
+    microContrast: partialOpts?.microContrast ?? preset.microContrast,
+  };
 
-  // Subtle unsharp detail pass
-  const imgData = ctx.getImageData(0, 0, dstW, dstH);
-  const src = new Uint8ClampedArray(imgData.data);
-  const out = imgData.data;
+  // Step 1: Edge-preserving denoise pre-pass on source buffer
+  let cleanSrc = src;
+  if (opts.denoisePrepass > 4) {
+    const pre = new Uint8ClampedArray(src.length);
+    const denoiseStrength = Math.min(1, opts.denoisePrepass / 100);
+    const sigmaColor = 14 + denoiseStrength * 34;
+    const invTwoSigmaSq = 1 / (2 * sigmaColor * sigmaColor);
+
+    for (let y = 0; y < srcH; y++) {
+      for (let x = 0; x < srcW; x++) {
+        const ci = (y * srcW + x) * 4;
+        const cr = src[ci];
+        const cg = src[ci + 1];
+        const cb = src[ci + 2];
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumW = 0;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const sy = y + dy < 0 ? 0 : y + dy >= srcH ? srcH - 1 : y + dy;
+          for (let dx = -1; dx <= 1; dx++) {
+            const sx = x + dx < 0 ? 0 : x + dx >= srcW ? srcW - 1 : x + dx;
+            const ni = (sy * srcW + sx) * 4;
+            const dr = src[ni] - cr;
+            const dg = src[ni + 1] - cg;
+            const db = src[ni + 2] - cb;
+            const distSq = dr * dr + dg * dg + db * db;
+            const w = Math.exp(-distSq * invTwoSigmaSq);
+            sumR += src[ni] * w;
+            sumG += src[ni + 1] * w;
+            sumB += src[ni + 2] * w;
+            sumW += w;
+          }
+        }
+        const blend = denoiseStrength * 0.72;
+        pre[ci] = Math.round(cr * (1 - blend) + (sumR / sumW) * blend);
+        pre[ci + 1] = Math.round(cg * (1 - blend) + (sumG / sumW) * blend);
+        pre[ci + 2] = Math.round(cb * (1 - blend) + (sumB / sumW) * blend);
+        pre[ci + 3] = src[ci + 3];
+      }
+    }
+    cleanSrc = pre;
+  }
+
+  // Step 2: Catmull-Rom 4x4 Bicubic Super-Sampling
+  const target = resolveTargetResolutionDimensions(srcW, srcH, opts.scale);
+  const dstW = target.width;
+  const dstH = target.height;
+  const resampled = new Uint8ClampedArray(dstW * dstH * 4);
+
+  if (dstW === srcW && dstH === srcH) {
+    resampled.set(cleanSrc);
+  } else {
+    const scaleX = srcW / dstW;
+    const scaleY = srcH / dstH;
+    const wy = new Float32Array(4);
+    const wx = new Float32Array(4);
+
+    for (let y = 0; y < dstH; y++) {
+      const fy = (y + 0.5) * scaleY - 0.5;
+      const iy = Math.floor(fy);
+      const dy = fy - iy;
+      for (let m = 0; m < 4; m++) {
+        wy[m] = catmullRomWeight(m - 1 - dy);
+      }
+
+      for (let x = 0; x < dstW; x++) {
+        const fx = (x + 0.5) * scaleX - 0.5;
+        const ix = Math.floor(fx);
+        const dx = fx - ix;
+        for (let n = 0; n < 4; n++) {
+          wx[n] = catmullRomWeight(n - 1 - dx);
+        }
+
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let a = 0;
+        let wSum = 0;
+
+        for (let m = 0; m < 4; m++) {
+          const sy = Math.max(0, Math.min(srcH - 1, iy + m - 1));
+          const wyVal = wy[m];
+          for (let n = 0; n < 4; n++) {
+            const sx = Math.max(0, Math.min(srcW - 1, ix + n - 1));
+            const w = wyVal * wx[n];
+            const si = (sy * srcW + sx) * 4;
+            r += cleanSrc[si] * w;
+            g += cleanSrc[si + 1] * w;
+            b += cleanSrc[si + 2] * w;
+            a += cleanSrc[si + 3] * w;
+            wSum += w;
+          }
+        }
+
+        const di = (y * dstW + x) * 4;
+        const invW = wSum !== 0 ? 1 / wSum : 1;
+        resampled[di] = Math.max(0, Math.min(255, Math.round(r * invW)));
+        resampled[di + 1] = Math.max(0, Math.min(255, Math.round(g * invW)));
+        resampled[di + 2] = Math.max(0, Math.min(255, Math.round(b * invW)));
+        resampled[di + 3] = Math.max(0, Math.min(255, Math.round(a * invW)));
+      }
+    }
+  }
+
+  // Step 3: Anti-Ringing Unsharp Detail Synthesis & Micro-Contrast
+  const detailGain = (opts.detailBoost / 100) * 1.15;
+  const microGain = (opts.microContrast / 100) * 0.28;
+  const clampFactor = Math.max(0.05, 1 - (opts.haloSuppression / 100) * 0.82);
+
+  if (detailGain <= 0.01 && microGain <= 0.01) {
+    return { data: resampled, width: dstW, height: dstH };
+  }
+
+  const out = new Uint8ClampedArray(resampled);
   for (let y = 1; y < dstH - 1; y++) {
     for (let x = 1; x < dstW - 1; x++) {
       const i = (y * dstW + x) * 4;
       for (let c = 0; c < 3; c++) {
-        const avg =
-          (src[((y - 1) * dstW + x) * 4 + c] +
-            src[((y + 1) * dstW + x) * 4 + c] +
-            src[(y * dstW + x - 1) * 4 + c] +
-            src[(y * dstW + x + 1) * 4 + c]) *
-          0.25;
-        const val = src[i + c] + (src[i + c] - avg) * 0.42;
-        out[i + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+        const center = resampled[i + c];
+        const up = resampled[((y - 1) * dstW + x) * 4 + c];
+        const down = resampled[((y + 1) * dstW + x) * 4 + c];
+        const left = resampled[(y * dstW + x - 1) * 4 + c];
+        const right = resampled[(y * dstW + x + 1) * 4 + c];
+        const avg4 = (up + down + left + right) * 0.25;
+        const diff = center - avg4;
+
+        // Soft noise gate so flat sky gradients aren't over-sharpened
+        const absDiff = Math.abs(diff);
+        const gate = absDiff < 2.5 ? absDiff / 2.5 : 1;
+
+        let nextVal = center + diff * detailGain * gate + (center - 128) * microGain * 0.35;
+
+        // Anti-ringing neighborhood overshoot clamp
+        const localMin = Math.min(center, up, down, left, right);
+        const localMax = Math.max(center, up, down, left, right);
+        const allowedMargin = (localMax - localMin) * clampFactor + 4;
+        nextVal = Math.max(localMin - allowedMargin, Math.min(localMax + allowedMargin, nextVal));
+
+        out[i + c] = nextVal < 0 ? 0 : nextVal > 255 ? 255 : Math.round(nextVal);
       }
     }
   }
-  ctx.putImageData(imgData, 0, 0);
+
+  return { data: out, width: dstW, height: dstH };
+}
+
+/**
+ * Full Super-Resolution Upscaler & Restoration entry point for canvas images (Worker-offloaded).
+ */
+export async function enhanceImageResolutionOffline(
+  sourceDataUrl: string,
+  options?: Partial<ResolutionEnhanceOptions>
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImageElement(sourceDataUrl);
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = srcW;
+  srcCanvas.height = srcH;
+  const sCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!sCtx) throw new Error('Canvas 2D context unavailable');
+  sCtx.drawImage(img, 0, 0, srcW, srcH);
+
+  const srcData = sCtx.getImageData(0, 0, srcW, srcH);
+  const { enhanceResolutionAsync } = await import('../preset-engine/workerClient');
+  const enhanced = await enhanceResolutionAsync(srcData.data, srcW, srcH, options);
+
+  const dstCanvas = document.createElement('canvas');
+  dstCanvas.width = enhanced.width;
+  dstCanvas.height = enhanced.height;
+  const dCtx = dstCanvas.getContext('2d');
+  if (!dCtx) throw new Error('Canvas 2D context unavailable');
+  const outImg = new ImageData(new Uint8ClampedArray(enhanced.data), enhanced.width, enhanced.height);
+  dCtx.putImageData(outImg, 0, 0);
+
   return {
-    dataUrl: canvas.toDataURL('image/png'),
-    width: dstW,
-    height: dstH,
+    dataUrl: await canvasToDataUrlAsync(dstCanvas, 'image/png'),
+    width: enhanced.width,
+    height: enhanced.height,
   };
+}
+
+/**
+ * Backward-compatible 2x Super-Resolution Upscale wrapper
+ */
+export async function upscaleImageOffline(sourceDataUrl: string): Promise<{ dataUrl: string; width: number; height: number }> {
+  return enhanceImageResolutionOffline(sourceDataUrl, {
+    scale: '2x',
+    presetId: 'hd-clarity',
+  });
 }
 
 /**
@@ -2033,6 +2383,355 @@ export function measureLayerBoundingBox(
     height: layer.height ?? 1,
   };
 }
+
+function rgbToHslUnit(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hueToRgbChannel(p: number, q: number, t: number): number {
+  let tt = t;
+  if (tt < 0) tt += 1;
+  if (tt > 1) tt -= 1;
+  if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+  if (tt < 0.5) return q;
+  if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+  return p;
+}
+
+function hslUnitToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s <= 0.0001) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hueToRgbChannel(p, q, h + 1 / 3) * 255),
+    Math.round(hueToRgbChannel(p, q, h) * 255),
+    Math.round(hueToRgbChannel(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+function computeStrokeBbox(
+  points: Array<{ x: number; y: number }>,
+  width: number,
+  height: number,
+  radius: number
+) {
+  let minX = width;
+  let maxX = 0;
+  let minY = height;
+  let maxY = 0;
+  const pxPts = points.map((p) => {
+    const x = p.x * width;
+    const y = p.y * height;
+    minX = Math.min(minX, Math.floor(x - radius - 2));
+    maxX = Math.max(maxX, Math.ceil(x + radius + 2));
+    minY = Math.min(minY, Math.floor(y - radius - 2));
+    maxY = Math.max(maxY, Math.ceil(y + radius + 2));
+    return { x, y };
+  });
+  return {
+    pxPts,
+    minX: Math.max(0, minX),
+    maxX: Math.min(width - 1, maxX),
+    minY: Math.max(0, minY),
+    maxY: Math.min(height - 1, maxY),
+  };
+}
+
+function minDistanceToPolyline(x: number, y: number, pxPts: Array<{ x: number; y: number }>): number {
+  let minDistSq = 1e9;
+  for (let k = 0; k < pxPts.length; k++) {
+    const a = pxPts[k];
+    const b = k + 1 < pxPts.length ? pxPts[k + 1] : a;
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abLenSq = abx * abx + aby * aby;
+    const t =
+      abLenSq > 0.0001
+        ? Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby) / abLenSq))
+        : 0;
+    const dx = x - (a.x + abx * t);
+    const dy = y - (a.y + aby * t);
+    const dSq = dx * dx + dy * dy;
+    if (dSq < minDistSq) minDistSq = dSq;
+  }
+  return Math.sqrt(minDistSq);
+}
+
+/**
+ * Smart Background Eraser kernel: samples initial clicked background RGB and outputs
+ * a white RGBA erase-cutout mask buffer ONLY for pixels within color tolerance,
+ * preserving distinct foreground edges.
+ */
+export function eraseBackgroundStrokeBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  tolerance = 32,
+  targetRgb?: [number, number, number] | null
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0 || width <= 0 || height <= 0) return out;
+
+  const sx0 = Math.max(0, Math.min(width - 1, Math.round(points[0].x * (width - 1))));
+  const sy0 = Math.max(0, Math.min(height - 1, Math.round(points[0].y * (height - 1))));
+  const sIdx0 = (sy0 * width + sx0) * 4;
+  const tr = targetRgb ? targetRgb[0] : sourcePixels[sIdx0];
+  const tg = targetRgb ? targetRgb[1] : sourcePixels[sIdx0 + 1];
+  const tb = targetRgb ? targetRgb[2] : sourcePixels[sIdx0 + 2];
+
+  const radius = Math.max(3, brushSizePx * 0.55);
+  const { pxPts, minX, maxX, minY, maxY } = computeStrokeBbox(points, width, height, radius);
+  const innerTol = Math.max(8, tolerance * 1.15);
+  const outerTol = Math.max(innerTol + 12, tolerance * 1.75);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dist = minDistanceToPolyline(x, y, pxPts);
+      if (dist > radius) continue;
+
+      const idx = (y * width + x) * 4;
+      const dr = sourcePixels[idx] - tr;
+      const dg = sourcePixels[idx + 1] - tg;
+      const db = sourcePixels[idx + 2] - tb;
+      const colorDist = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (colorDist > outerTol) continue;
+
+      const colorMatch =
+        colorDist <= innerTol ? 1 : Math.max(0, 1 - (colorDist - innerTol) / (outerTol - innerTol));
+      const brushFalloff = Math.pow(Math.max(0, 1 - dist / radius), 0.55);
+
+      out[idx] = 255;
+      out[idx + 1] = 255;
+      out[idx + 2] = 255;
+      out[idx + 3] = Math.round(255 * colorMatch * brushFalloff);
+    }
+  }
+  return out;
+}
+
+/**
+ * Luminance-preserving Color Replacement brush kernel: samples clicked target color,
+ * shifts matched pixels toward replacementRgb Hue & Chroma while preserving original surface luminance.
+ */
+export function synthesizeColorReplacementBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number,
+  replacementRgb: [number, number, number],
+  tolerance = 36
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0 || width <= 0 || height <= 0) return out;
+
+  const sx0 = Math.max(0, Math.min(width - 1, Math.round(points[0].x * (width - 1))));
+  const sy0 = Math.max(0, Math.min(height - 1, Math.round(points[0].y * (height - 1))));
+  const sIdx0 = (sy0 * width + sx0) * 4;
+  const tr = sourcePixels[sIdx0];
+  const tg = sourcePixels[sIdx0 + 1];
+  const tb = sourcePixels[sIdx0 + 2];
+
+  const [repH, repS] = rgbToHslUnit(replacementRgb[0], replacementRgb[1], replacementRgb[2]);
+  const radius = Math.max(3, brushSizePx * 0.55);
+  const alphaScale = Math.max(0.1, Math.min(1, opacity / 100));
+  const { pxPts, minX, maxX, minY, maxY } = computeStrokeBbox(points, width, height, radius);
+  const innerTol = Math.max(10, tolerance * 1.25);
+  const outerTol = Math.max(innerTol + 14, tolerance * 1.85);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dist = minDistanceToPolyline(x, y, pxPts);
+      if (dist > radius) continue;
+
+      const idx = (y * width + x) * 4;
+      const sr = sourcePixels[idx];
+      const sg = sourcePixels[idx + 1];
+      const sb = sourcePixels[idx + 2];
+      const dr = sr - tr;
+      const dg = sg - tg;
+      const db = sb - tb;
+      const colorDist = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (colorDist > outerTol) continue;
+
+      const colorMatch =
+        colorDist <= innerTol ? 1 : Math.max(0, 1 - (colorDist - innerTol) / (outerTol - innerTol));
+      const brushFalloff = Math.pow(Math.max(0, 1 - dist / radius), 0.7) * alphaScale * colorMatch;
+      const [, origS, origL] = rgbToHslUnit(sr, sg, sb);
+      const outS = repS * 0.72 + Math.min(1, origS * 1.1) * 0.28;
+      const [nr, ng, nb] = hslUnitToRgb(repH, outS, origL);
+
+      out[idx] = nr;
+      out[idx + 1] = ng;
+      out[idx + 2] = nb;
+      out[idx + 3] = Math.round(255 * brushFalloff);
+    }
+  }
+  return out;
+}
+
+/**
+ * Wet Mixer Brush kernel: continuously picks up underlying canvas colors along the stroke
+ * into a wet pigment reservoir, blending smoothly with brushColorRgb.
+ */
+export function synthesizeMixerBrushBuffer(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number,
+  flow: number,
+  brushColorRgb: [number, number, number]
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(width * height * 4);
+  if (points.length === 0 || width <= 0 || height <= 0) return out;
+
+  const radius = Math.max(4, brushSizePx * 0.55);
+  const alphaScale = Math.max(0.15, Math.min(1, opacity / 100));
+  const pickupRate = Math.max(0.1, Math.min(0.65, (flow / 100) * 0.48));
+
+  const sx0 = Math.max(0, Math.min(width - 1, Math.round(points[0].x * (width - 1))));
+  const sy0 = Math.max(0, Math.min(height - 1, Math.round(points[0].y * (height - 1))));
+  const i0 = (sy0 * width + sx0) * 4;
+  let mixR = sourcePixels[i0 + 3] > 20 ? brushColorRgb[0] * 0.6 + sourcePixels[i0] * 0.4 : brushColorRgb[0];
+  let mixG = sourcePixels[i0 + 3] > 20 ? brushColorRgb[1] * 0.6 + sourcePixels[i0 + 1] * 0.4 : brushColorRgb[1];
+  let mixB = sourcePixels[i0 + 3] > 20 ? brushColorRgb[2] * 0.6 + sourcePixels[i0 + 2] * 0.4 : brushColorRgb[2];
+
+  const stampDab = (cx: number, cy: number, rCol: number, gCol: number, bCol: number) => {
+    const x0 = Math.max(0, Math.floor(cx - radius));
+    const x1 = Math.min(width - 1, Math.ceil(cx + radius));
+    const y0 = Math.max(0, Math.floor(cy - radius));
+    const y1 = Math.min(height - 1, Math.ceil(cy + radius));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dist = Math.hypot(x - cx, y - cy);
+        if (dist > radius) continue;
+        const falloff = Math.pow(Math.max(0, 1 - dist / radius), 0.95) * alphaScale;
+        const aNew = Math.round(255 * falloff);
+        const idx = (y * width + x) * 4;
+        if (aNew >= out[idx + 3]) {
+          out[idx] = Math.round(rCol * 0.85 + sourcePixels[idx] * 0.15);
+          out[idx + 1] = Math.round(gCol * 0.85 + sourcePixels[idx + 1] * 0.15);
+          out[idx + 2] = Math.round(bCol * 0.85 + sourcePixels[idx + 2] * 0.15);
+          out[idx + 3] = aNew;
+        }
+      }
+    }
+  };
+
+  stampDab(points[0].x * width, points[0].y * height, mixR, mixG, mixB);
+
+  for (let k = 1; k < points.length; k++) {
+    const p0x = points[k - 1].x * width;
+    const p0y = points[k - 1].y * height;
+    const p1x = points[k].x * width;
+    const p1y = points[k].y * height;
+    const segLen = Math.hypot(p1x - p0x, p1y - p0y);
+    const steps = Math.max(1, Math.ceil(segLen / Math.max(2, radius * 0.35)));
+    for (let s = 1; s <= steps; s++) {
+      const cx = p0x + ((p1x - p0x) * s) / steps;
+      const cy = p0y + ((p1y - p0y) * s) / steps;
+      const sx = Math.max(0, Math.min(width - 1, Math.round(cx)));
+      const sy = Math.max(0, Math.min(height - 1, Math.round(cy)));
+      const si = (sy * width + sx) * 4;
+      if (sourcePixels[si + 3] > 20) {
+        mixR = mixR * (1 - pickupRate) + sourcePixels[si] * pickupRate;
+        mixG = mixG * (1 - pickupRate) + sourcePixels[si + 1] * pickupRate;
+        mixB = mixB * (1 - pickupRate) + sourcePixels[si + 2] * pickupRate;
+      }
+      stampDab(cx, cy, mixR, mixG, mixB);
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Generates seamless tile canvases for Pattern Stamp and Pattern Fill tools.
+ */
+export function renderPatternTileCanvas(
+  fgHex: string,
+  bgHex: string,
+  preset: PatternStampPreset = 'crosshatch',
+  tileSize = 18
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const size = Math.max(8, Math.min(96, Math.round(tileSize)));
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const ctx = tile.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = fgHex;
+  ctx.fillStyle = fgHex;
+
+  if (preset === 'checker') {
+    const half = size / 2;
+    ctx.fillRect(0, 0, half, half);
+    ctx.fillRect(half, half, half, half);
+  } else if (preset === 'stripes') {
+    ctx.lineWidth = Math.max(2, size * 0.24);
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.25, size * 1.25);
+    ctx.lineTo(size * 1.25, -size * 0.25);
+    ctx.stroke();
+  } else if (preset === 'dots') {
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.5, Math.max(1.5, size * 0.2), 0, Math.PI * 2);
+    ctx.fill();
+  } else if (preset === 'grid') {
+    ctx.lineWidth = Math.max(1.5, size * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.5);
+    ctx.lineTo(size, size * 0.5);
+    ctx.moveTo(size * 0.5, 0);
+    ctx.lineTo(size * 0.5, size);
+    ctx.stroke();
+  } else if (preset === 'carbon') {
+    const q = size * 0.25;
+    ctx.fillRect(0, 0, q * 2, q);
+    ctx.fillRect(q * 2, q * 2, q * 2, q);
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(q * 2, 0, q * 2, q);
+    ctx.fillRect(0, q * 2, q * 2, q);
+    ctx.globalAlpha = 1;
+  } else {
+    // crosshatch
+    ctx.lineWidth = Math.max(1.5, size * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(size, size);
+    ctx.moveTo(size, 0);
+    ctx.lineTo(0, size);
+    ctx.stroke();
+  }
+
+  return tile;
+}
+
 
 
 

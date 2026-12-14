@@ -321,5 +321,28 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
 
     expect(capCfg.webDir).toBe('dist');
     expect(tauriCfg.bundle.targets).toContain('nsis');
+
+    // Uploaded Neon Lens logo propagated across Android APK, Windows Tauri, HTML & PWA
+    const logoPath = path.join(rootDir, 'public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(fs.existsSync(logoPath)).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'src-tauri/icons/icon.ico'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'src-tauri/icons/icon.png'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'public/apple-touch-icon.png'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'public/pwa-192x192.png'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'public/pwa-512x512.png'))).toBe(true);
+    expect(fs.existsSync(path.join(rootDir, 'public/pwa-maskable-512x512.png'))).toBe(true);
+
+    expect(androidWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(androidWf).toContain('ic_launcher.png');
+    expect(windowsWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(releaseWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    expect(indexHtml).toContain('/apple-touch-icon.png');
+    expect(indexHtml).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+
+    const viteCfg = fs.readFileSync(path.join(rootDir, 'vite.config.ts'), 'utf8');
+    expect(viteCfg).toContain('VitePWA');
+    expect(viteCfg).toContain('/pwa-maskable-512x512.png');
   });
 });

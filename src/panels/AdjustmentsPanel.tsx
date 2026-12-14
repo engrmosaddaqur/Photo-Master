@@ -124,6 +124,10 @@ export const AdjustmentsPanel: React.FC = () => {
     ...DEFAULT_TONE_CURVE,
     ...(manualAdjustments.toneCurve ?? {}),
   };
+  const splitToning = {
+    ...DEFAULT_PARAMETERS.splitToning,
+    ...(manualAdjustments.splitToning ?? {}),
+  };
   const localMasks: LocalAdjustmentMask[] = manualAdjustments.localMasks ?? [];
   const activeMask = localMasks.find((m) => m.id === activeLocalMaskId) ?? localMasks[0] ?? null;
 
@@ -172,6 +176,10 @@ export const AdjustmentsPanel: React.FC = () => {
 
   const updateCreative = (patch: Partial<PresetParameters['creative']>) => {
     updateManualAdjustment('creative', { ...creative, ...patch });
+  };
+
+  const updateSplitToning = (patch: Partial<PresetParameters['splitToning']>) => {
+    updateManualAdjustment('splitToning', { ...splitToning, ...patch });
   };
 
   const updateLensCorrection = (patch: Partial<LensCorrectionParams>, autoEnable = true) => {
@@ -552,6 +560,144 @@ export const AdjustmentsPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* Split Toning Color Grading */}
+      <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">Split Toning</span>
+          <button
+            type="button"
+            onClick={() => {
+              updateManualAdjustment('splitToning', { ...DEFAULT_PARAMETERS.splitToning });
+              commitAdjustmentHistory('Reset Split Toning');
+            }}
+            className="text-[10px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+          >
+            <RotateCcw className="w-2.5 h-2.5" /> Reset
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/30"
+                  style={{ backgroundColor: `hsl(${splitToning.shadowHue}, 85%, 52%)` }}
+                />
+                Shadow Hue
+              </span>
+              <span className="font-mono-nums text-zinc-500">{Math.round(splitToning.shadowHue)}°</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Split Toning Shadow Hue"
+              min={0}
+              max={360}
+              value={splitToning.shadowHue}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateSplitToning({ shadowHue: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Split Toning Shadow Hue');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Shadow Saturation</span>
+              <span className="font-mono-nums text-zinc-500">{Math.round(splitToning.shadowSaturation)}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Split Toning Shadow Saturation"
+              min={0}
+              max={100}
+              value={splitToning.shadowSaturation}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateSplitToning({ shadowSaturation: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Split Toning Shadow Saturation');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/30"
+                  style={{ backgroundColor: `hsl(${splitToning.highlightHue}, 85%, 58%)` }}
+                />
+                Highlight Hue
+              </span>
+              <span className="font-mono-nums text-zinc-500">{Math.round(splitToning.highlightHue)}°</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Split Toning Highlight Hue"
+              min={0}
+              max={360}
+              value={splitToning.highlightHue}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateSplitToning({ highlightHue: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Split Toning Highlight Hue');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Highlight Saturation</span>
+              <span className="font-mono-nums text-zinc-500">{Math.round(splitToning.highlightSaturation)}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Split Toning Highlight Saturation"
+              min={0}
+              max={100}
+              value={splitToning.highlightSaturation}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateSplitToning({ highlightSaturation: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Split Toning Highlight Saturation');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="text-zinc-700 dark:text-zinc-300">Shadow / Highlight Balance</span>
+              <span className="font-mono-nums text-zinc-500">
+                {splitToning.balance > 0 ? `+${splitToning.balance}` : splitToning.balance}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Split Toning Balance"
+              min={-50}
+              max={50}
+              value={splitToning.balance}
+              onPointerDown={() => setIsPreviewDragging(true)}
+              onChange={(e) => updateSplitToning({ balance: Number(e.target.value) })}
+              onPointerUp={() => {
+                setIsPreviewDragging(false);
+                commitAdjustmentHistory('Adjust Split Toning Balance');
+              }}
+              className="w-full studio-slider"
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Local Adjustment Masks (Radial & Linear Gradients) */}
       <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
         <div className="flex items-center justify-between gap-1">
@@ -843,18 +989,88 @@ export const AdjustmentsPanel: React.FC = () => {
           />
         </div>
 
-        <label className="flex items-center justify-between text-[11px] cursor-pointer">
-          <span>Duotone Split Effect</span>
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px]">
+            <span>High Pass Detail</span>
+            <span className="font-mono-nums text-zinc-500">{creative.highPass}%</span>
+          </div>
           <input
-            type="checkbox"
-            checked={creative.duotone}
-            onChange={(e) => {
-              updateCreative({ duotone: e.target.checked });
-              commitAdjustmentHistory(e.target.checked ? 'Enable Duotone Filter' : 'Disable Duotone Filter');
+            type="range"
+            aria-label="High Pass Detail"
+            min={0}
+            max={100}
+            value={creative.highPass}
+            onPointerDown={() => setIsPreviewDragging(true)}
+            onChange={(e) => updateCreative({ highPass: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust High Pass Detail');
             }}
-            className="accent-amber-500"
+            className="w-full studio-slider"
           />
-        </label>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px]">
+            <span>Watercolor Paint</span>
+            <span className="font-mono-nums text-zinc-500">{creative.watercolor}%</span>
+          </div>
+          <input
+            type="range"
+            aria-label="Watercolor Paint"
+            min={0}
+            max={100}
+            value={creative.watercolor}
+            onPointerDown={() => setIsPreviewDragging(true)}
+            onChange={(e) => updateCreative({ watercolor: Number(e.target.value) })}
+            onPointerUp={() => {
+              setIsPreviewDragging(false);
+              commitAdjustmentHistory('Adjust Watercolor Paint');
+            }}
+            className="w-full studio-slider"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label className="flex items-center justify-between text-[11px] cursor-pointer">
+            <span>Duotone Split Effect</span>
+            <input
+              type="checkbox"
+              checked={creative.duotone}
+              onChange={(e) => {
+                updateCreative({ duotone: e.target.checked });
+                commitAdjustmentHistory(e.target.checked ? 'Enable Duotone Filter' : 'Disable Duotone Filter');
+              }}
+              className="accent-amber-500"
+            />
+          </label>
+          {creative.duotone && (
+            <div className="grid grid-cols-2 gap-2 pl-1">
+              <label className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800/80 text-[10px]">
+                <span>Shadow</span>
+                <input
+                  type="color"
+                  aria-label="Duotone Shadow Color"
+                  value={creative.duotoneShadow}
+                  onChange={(e) => updateCreative({ duotoneShadow: e.target.value })}
+                  onBlur={() => commitAdjustmentHistory('Change Duotone Shadow Color')}
+                  className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800/80 text-[10px]">
+                <span>Highlight</span>
+                <input
+                  type="color"
+                  aria-label="Duotone Highlight Color"
+                  value={creative.duotoneHighlight}
+                  onChange={(e) => updateCreative({ duotoneHighlight: e.target.value })}
+                  onBlur={() => commitAdjustmentHistory('Change Duotone Highlight Color')}
+                  className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

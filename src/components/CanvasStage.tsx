@@ -34,19 +34,47 @@ import {
   measureLayerBoundingBox,
   removeObjectInpaintOffline,
   renderGradientOnContext,
+  renderPatternTileCanvas,
   sampleCanvasPixelColor,
 } from '../services/pixelTools';
 import {
   applyDodgeBurnAsync,
+  eraseBackgroundStrokeAsync,
+  synthesizeColorReplacementAsync,
   synthesizeHealingAsync,
+  synthesizeMixerBrushAsync,
   synthesizeRetouchAsync,
   synthesizeSharpenAsync,
   synthesizeSmudgeAsync,
 } from '../preset-engine/workerClient';
+import { canvasToDataUrlAsync } from '../services/samplePhotos';
 import {
   combineSelections,
   computeSmartSnapGuides,
 } from '../services/photoshopOps';
+import {
+  computePrecisionSnap,
+  PrecisionSnapResult,
+} from '../services/snapEngine';
+import {
+  DEFAULT_DOCUMENT_DPI,
+  formatUnitValue,
+  pixelsToUnit,
+} from '../services/documentUnits';
+import { DocumentUnit } from '../types/editor';
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16) || 0;
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
 import { applyPressureResponseCurve } from '../services/brushLibrary';
 
 function isFullCanvasBaseLayer(layer: LayerItem): boolean {
@@ -179,6 +207,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     bucketSampleAllLayers,
     gradientType,
     gradientColorMode,
+    patternPreset,
+    patternScale,
     clonePickMode,
     setClonePickMode,
     selectionMode,
@@ -214,6 +244,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     setShowRulers,
     showGrid,
     snapToGuides,
+    snapModes,
+    setActiveDocumentUnit,
     addCanvasGuide,
     updateCanvasGuide,
     removeCanvasGuide,
@@ -275,6 +307,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const [modifierAltOrShift, setModifierAltOrShift] = useState(false);
   const [isDragOverFile, setIsDragOverFile] = useState(false);
   const [activeSnapLines, setActiveSnapLines] = useState<Array<{ axis: 'h' | 'v'; position: number }>>([]);
+  const [activeSnapResult, setActiveSnapResult] = useState<PrecisionSnapResult | null>(null);
   const [rulerMeasure, setRulerMeasure] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [inlineTextEdit, setInlineTextEdit] = useState<{ layerId: string; value: string; x: number; y: number } | null>(null);
   const [polyLassoPoints, setPolyLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
@@ -305,6 +338,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const cloneOffsetRef = useRef<{ dx: number; dy: number } | null>(null);
   const preSelectionRef = useRef<typeof selection>(null);
 
+  const brushCursorRef = useRef<HTMLDivElement | null>(null);
+  const loupeRafRef = useRef<number | null>(null);
+  const [viewRotatePreviewDeg, setViewRotatePreviewDeg] = useState<number | null>(null);
+  const viewRotatePreviewDegRef = useRef<number | null>(null);
+  viewRotatePreviewDegRef.current = viewRotatePreviewDeg;
+
   const dragOrigin = useRef<{
     x: number;
     y: number;
@@ -333,7 +372,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       | 'drag-mask'
       | 'adjust-crop'
       | 'drag-guide'
-      | 'drag-persp-corner';
+      | 'drag-persp-corner'
+      | 'move-slice';
     targetId?: string;
     moved?: boolean;
   } | null>(null);
@@ -735,6 +775,38 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       setDraftSlice(null);
       showToast('Cleared export slices');
     };
+    const handleExportSlices = async () => {
+      if (!canvasSlices.length || !afterCanvasRef.current) {
+        showToast('Draw at least one slice with Slice tool first');
+        return;
+      }
+      const src = afterCanvasRef.current;
+      const w = src.width;
+      const h = src.height;
+      let exported = 0;
+      for (let i = 0; i < canvasSlices.length; i++) {
+        const sl = canvasSlices[i];
+        const sx = Math.max(0, Math.min(w - 1, Math.round(sl.x * w)));
+        const sy = Math.max(0, Math.min(h - 1, Math.round(sl.y * h)));
+        const sw = Math.max(1, Math.min(w - sx, Math.round(sl.width * w)));
+        const sh = Math.max(1, Math.min(h - sy, Math.round(sl.height * h)));
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = sw;
+        sliceCanvas.height = sh;
+        const sCtx = sliceCanvas.getContext('2d');
+        if (!sCtx) continue;
+        sCtx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+        const url = await canvasToDataUrlAsync(sliceCanvas, 'image/png');
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${(activeDoc?.name || 'slice').replace(/\.[^.]+$/, '')}-slice-${i + 1}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        exported++;
+      }
+      showToast(`Exported ${exported} web slice PNG${exported === 1 ? '' : 's'}`);
+    };
 
     window.addEventListener('photomaster-cancel-command', handleCancelCommand);
     window.addEventListener('photomaster-straighten-from-ruler', handleStraightenFromRuler);
@@ -743,6 +815,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     window.addEventListener('photomaster-clear-notes', handleClearNotes);
     window.addEventListener('photomaster-clear-counts', handleClearCounts);
     window.addEventListener('photomaster-clear-slices', handleClearSlices);
+    window.addEventListener('photomaster-export-slices', handleExportSlices);
     return () => {
       window.removeEventListener('photomaster-cancel-command', handleCancelCommand);
       window.removeEventListener('photomaster-straighten-from-ruler', handleStraightenFromRuler);
@@ -751,10 +824,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       window.removeEventListener('photomaster-clear-notes', handleClearNotes);
       window.removeEventListener('photomaster-clear-counts', handleClearCounts);
       window.removeEventListener('photomaster-clear-slices', handleClearSlices);
+      window.removeEventListener('photomaster-export-slices', handleExportSlices);
     };
   }, [
     activeDoc,
     activeTool,
+    canvasSlices,
     contextMenu,
     draftCrop,
     draftShapePreview,
@@ -886,73 +961,85 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   // Render After & Before canvases whenever document, preset, intensity, adjustments, layers, crop, or transform change
   useEffect(() => {
     if (!activeDoc || !afterCanvasRef.current) return;
-    let cancelled = false;
+    const cancelSignal = { cancelled: false };
     const maxDim = isPreviewDragging ? (compact ? 420 : 540) : compact ? 960 : 1280;
+    const shouldRenderBefore = comparisonMode !== 'none' || isHoldingOriginal;
 
-    (async () => {
-      await renderDocumentToCanvas(afterCanvasRef.current!, {
-        originalDataUrl: activeDoc.originalDataUrl,
-        width: activeDoc.width,
-        height: activeDoc.height,
-        activePreset,
-        presetIntensity: activeDoc.presetIntensity,
-        manualAdjustments: activeDoc.manualAdjustments,
-        layers: activeDoc.layers,
-        crop: activeDoc.crop,
-        transform: activeDoc.transform,
-        channelVisibility,
-        proofProfile,
-        showGamutWarning,
-        maxPreviewDim: maxDim,
-        applyEdits: true,
-      });
-      if (cancelled || !afterCanvasRef.current) return;
-      setRenderSize({
-        w: afterCanvasRef.current.width,
-        h: afterCanvasRef.current.height,
-      });
-
-      if (beforeCanvasRef.current) {
-        await renderDocumentToCanvas(beforeCanvasRef.current, {
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelSignal.cancelled || !afterCanvasRef.current) return;
+      void (async () => {
+        await renderDocumentToCanvas(afterCanvasRef.current!, {
           originalDataUrl: activeDoc.originalDataUrl,
           width: activeDoc.width,
           height: activeDoc.height,
-          activePreset: null,
-          presetIntensity: 0,
-          manualAdjustments: {},
+          activePreset,
+          presetIntensity: activeDoc.presetIntensity,
+          manualAdjustments: activeDoc.manualAdjustments,
           layers: activeDoc.layers,
           crop: activeDoc.crop,
           transform: activeDoc.transform,
+          channelVisibility,
+          proofProfile,
+          showGamutWarning,
           maxPreviewDim: maxDim,
-          applyEdits: false,
+          applyEdits: true,
+          cancelSignal,
         });
-      }
+        if (cancelSignal.cancelled || !afterCanvasRef.current) return;
+        setRenderSize({
+          w: afterCanvasRef.current.width,
+          h: afterCanvasRef.current.height,
+        });
 
-      if (workspaceArrangement === 'split-vertical' && secondaryDocCanvasRef.current) {
-        const secondDoc = documents.find((d) => d.id !== activeDoc.id) ?? null;
-        if (secondDoc) {
-          const secondPreset = secondDoc.activePresetId
-            ? allPresets.find((p) => p.id === secondDoc.activePresetId) ?? null
-            : null;
-          await renderDocumentToCanvas(secondaryDocCanvasRef.current, {
-            originalDataUrl: secondDoc.originalDataUrl,
-            width: secondDoc.width,
-            height: secondDoc.height,
-            activePreset: secondPreset,
-            presetIntensity: secondDoc.presetIntensity,
-            manualAdjustments: secondDoc.manualAdjustments,
-            layers: secondDoc.layers,
-            crop: secondDoc.crop,
-            transform: secondDoc.transform,
-            maxPreviewDim: 680,
-            applyEdits: true,
+        if (shouldRenderBefore && beforeCanvasRef.current) {
+          await renderDocumentToCanvas(beforeCanvasRef.current, {
+            originalDataUrl: activeDoc.originalDataUrl,
+            width: activeDoc.width,
+            height: activeDoc.height,
+            activePreset: null,
+            presetIntensity: 0,
+            manualAdjustments: {},
+            layers: activeDoc.layers,
+            crop: activeDoc.crop,
+            transform: activeDoc.transform,
+            maxPreviewDim: maxDim,
+            applyEdits: false,
+            cancelSignal,
           });
         }
-      }
-    })();
+
+        if (
+          !cancelSignal.cancelled &&
+          workspaceArrangement === 'split-vertical' &&
+          secondaryDocCanvasRef.current
+        ) {
+          const secondDoc = documents.find((d) => d.id !== activeDoc.id) ?? null;
+          if (secondDoc) {
+            const secondPreset = secondDoc.activePresetId
+              ? allPresets.find((p) => p.id === secondDoc.activePresetId) ?? null
+              : null;
+            await renderDocumentToCanvas(secondaryDocCanvasRef.current, {
+              originalDataUrl: secondDoc.originalDataUrl,
+              width: secondDoc.width,
+              height: secondDoc.height,
+              activePreset: secondPreset,
+              presetIntensity: secondDoc.presetIntensity,
+              manualAdjustments: secondDoc.manualAdjustments,
+              layers: secondDoc.layers,
+              crop: secondDoc.crop,
+              transform: secondDoc.transform,
+              maxPreviewDim: 680,
+              applyEdits: true,
+              cancelSignal,
+            });
+          }
+        }
+      })();
+    });
 
     return () => {
-      cancelled = true;
+      cancelSignal.cancelled = true;
+      window.cancelAnimationFrame(rafId);
     };
   }, [
     activeDoc,
@@ -967,7 +1054,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     allPresets,
     channelVisibility,
     compact,
+    comparisonMode,
     documents,
+    isHoldingOriginal,
     isPreviewDragging,
     proofProfile,
     showGamutWarning,
@@ -1051,25 +1140,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   };
 
   const createTilePattern = (ctx: CanvasRenderingContext2D, fg: string, bg: string): CanvasPattern | null => {
-    const tile = document.createElement('canvas');
-    tile.width = 16;
-    tile.height = 16;
-    const tCtx = tile.getContext('2d');
-    if (!tCtx) return null;
-    tCtx.fillStyle = bg;
-    tCtx.fillRect(0, 0, 16, 16);
-    tCtx.strokeStyle = fg;
-    tCtx.lineWidth = 2;
-    tCtx.beginPath();
-    tCtx.moveTo(0, 16);
-    tCtx.lineTo(16, 0);
-    tCtx.moveTo(-8, 8);
-    tCtx.lineTo(8, -8);
-    tCtx.moveTo(8, 24);
-    tCtx.lineTo(24, 8);
-    tCtx.stroke();
-    tCtx.fillStyle = fg;
-    tCtx.fillRect(7, 7, 2, 2);
+    const tile = renderPatternTileCanvas(fg, bg, patternPreset, patternScale);
+    if (!tile) return null;
     return ctx.createPattern(tile, 'repeat');
   };
 
@@ -1144,34 +1216,65 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     if (shouldPaintMask && eraserTarget) {
       const effectiveHide = isEraserMode ? true : maskPaintMode === 'hide';
-      const paintMaskStrokes = () => {
+      let smartBgEraserMask: Uint8ClampedArray | null = null;
+      if (mode === 'background-eraser' && afterCanvasRef.current) {
+        const sw = afterCanvasRef.current.width;
+        const sh = afterCanvasRef.current.height;
+        const aCtx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (aCtx && sw > 0 && sh > 0) {
+          const srcData = aCtx.getImageData(0, 0, sw, sh);
+          smartBgEraserMask = await eraseBackgroundStrokeAsync(
+            srcData.data,
+            sw,
+            sh,
+            displayPoints,
+            brushSize,
+            toolTolerance
+          );
+        }
+      }
+
+      const paintMaskStrokes = async () => {
         const strokeMaskC = document.createElement('canvas');
         strokeMaskC.width = w;
         strokeMaskC.height = h;
         const smCtx = strokeMaskC.getContext('2d');
         if (smCtx) {
-          smCtx.lineCap = 'round';
-          smCtx.lineJoin = 'round';
-          smCtx.lineWidth = scaledBrushSize;
-          smCtx.strokeStyle = '#ffffff';
-          smCtx.fillStyle = '#ffffff';
-          if (docPoints.length === 1) {
-            smCtx.beginPath();
-            smCtx.arc(
-              docPoints[0].x * w,
-              docPoints[0].y * h,
-              Math.max(1, scaledBrushSize / 2),
-              0,
-              Math.PI * 2
-            );
-            smCtx.fill();
-          } else {
-            smCtx.beginPath();
-            smCtx.moveTo(docPoints[0].x * w, docPoints[0].y * h);
-            for (let i = 1; i < docPoints.length; i++) {
-              smCtx.lineTo(docPoints[i].x * w, docPoints[i].y * h);
+          if (smartBgEraserMask && afterCanvasRef.current) {
+            const sw = afterCanvasRef.current.width;
+            const sh = afterCanvasRef.current.height;
+            const tmpC = document.createElement('canvas');
+            tmpC.width = sw;
+            tmpC.height = sh;
+            const tmpCtx = tmpC.getContext('2d');
+            if (tmpCtx) {
+              tmpCtx.putImageData(new ImageData(new Uint8ClampedArray(smartBgEraserMask), sw, sh), 0, 0);
+              smCtx.drawImage(tmpC, 0, 0, w, h);
             }
-            smCtx.stroke();
+          } else {
+            smCtx.lineCap = 'round';
+            smCtx.lineJoin = 'round';
+            smCtx.lineWidth = scaledBrushSize;
+            smCtx.strokeStyle = '#ffffff';
+            smCtx.fillStyle = '#ffffff';
+            if (docPoints.length === 1) {
+              smCtx.beginPath();
+              smCtx.arc(
+                docPoints[0].x * w,
+                docPoints[0].y * h,
+                Math.max(1, scaledBrushSize / 2),
+                0,
+                Math.PI * 2
+              );
+              smCtx.fill();
+            } else {
+              smCtx.beginPath();
+              smCtx.moveTo(docPoints[0].x * w, docPoints[0].y * h);
+              for (let i = 1; i < docPoints.length; i++) {
+                smCtx.lineTo(docPoints[i].x * w, docPoints[i].y * h);
+              }
+              smCtx.stroke();
+            }
           }
           if (selection) {
             const selMask = buildSelectionMaskCanvas(selection, w, h, selectionFeather * resScale);
@@ -1187,28 +1290,32 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           ctx.drawImage(strokeMaskC, 0, 0);
           ctx.restore();
         }
+        const maskUrl = await canvasToDataUrlAsync(c, 'image/png');
         updateLayerProps(
           eraserTarget.id,
           {
             hasMask: true,
             maskEnabled: true,
-            maskDataUrl: c.toDataURL('image/png'),
+            maskDataUrl: maskUrl,
           },
           true
         );
       };
 
       if (eraserTarget.maskDataUrl) {
-        const maskImg = new Image();
-        maskImg.onload = () => {
-          ctx.drawImage(maskImg, 0, 0, w, h);
-          paintMaskStrokes();
-        };
-        maskImg.src = eraserTarget.maskDataUrl;
+        await new Promise<void>((resolve) => {
+          const maskImg = new Image();
+          maskImg.onload = () => {
+            ctx.drawImage(maskImg, 0, 0, w, h);
+            void paintMaskStrokes().then(resolve);
+          };
+          maskImg.onerror = () => resolve();
+          maskImg.src = eraserTarget.maskDataUrl!;
+        });
       } else {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, w, h);
-        paintMaskStrokes();
+        await paintMaskStrokes();
       }
       return;
     }
@@ -1365,7 +1472,31 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       sCtx.lineJoin = 'round';
       sCtx.globalAlpha = Math.max(0.05, brushOpacity / 100);
 
-      if (mode === 'eraser' || mode === 'background-eraser') {
+      if (mode === 'background-eraser' && afterCanvasRef.current) {
+        const sw = afterCanvasRef.current.width;
+        const sh = afterCanvasRef.current.height;
+        const aCtx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (aCtx && sw > 0 && sh > 0) {
+          const srcData = aCtx.getImageData(0, 0, sw, sh);
+          const bgMatte = await eraseBackgroundStrokeAsync(
+            srcData.data,
+            sw,
+            sh,
+            displayPoints,
+            brushSize,
+            toolTolerance
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = sw;
+          tmp.height = sh;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(bgMatte), sw, sh), 0, 0);
+            sCtx.globalAlpha = Math.max(0.08, brushOpacity / 100);
+            sCtx.drawImage(tmp, 0, 0, w, h);
+          }
+        }
+      } else if (mode === 'eraser' || mode === 'background-eraser') {
         sCtx.globalAlpha = Math.max(0.05, brushOpacity / 100);
         sCtx.strokeStyle = 'rgba(0,0,0,1)';
         drawDotOrPath(sCtx, scaledBrushSize);
@@ -1404,61 +1535,101 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           im.onerror = () => resolve(null);
           im.src = activeDoc.originalDataUrl;
         });
-        sCtx.strokeStyle = '#ffffff';
-        sCtx.fillStyle = '#ffffff';
-        if (mode === 'art-history-brush') {
+        if (mode === 'art-history-brush' && origImg) {
+          const sampleC = document.createElement('canvas');
+          sampleC.width = w;
+          sampleC.height = h;
+          const sampleCtx = sampleC.getContext('2d', { willReadFrequently: true });
+          sampleCtx?.drawImage(origImg, 0, 0, w, h);
+          const origPixels = sampleCtx?.getImageData(0, 0, w, h).data;
+          const dabRx = Math.max(3, scaledBrushSize * 0.55);
+          const dabRy = Math.max(2, scaledBrushSize * 0.24);
           for (let i = 0; i < pts.length; i++) {
+            const px = Math.max(0, Math.min(w - 1, Math.round(pts[i].x * (w - 1))));
+            const py = Math.max(0, Math.min(h - 1, Math.round(pts[i].y * (h - 1))));
+            let fillCol = brushColor;
+            if (origPixels) {
+              const idx = (py * w + px) * 4;
+              const boost = (i % 3 === 0 ? 12 : i % 3 === 1 ? -10 : 4);
+              const cr = Math.max(0, Math.min(255, origPixels[idx] + boost));
+              const cg = Math.max(0, Math.min(255, origPixels[idx + 1] + boost));
+              const cb = Math.max(0, Math.min(255, origPixels[idx + 2] + boost));
+              fillCol = `rgba(${cr},${cg},${cb},0.88)`;
+            }
+            const nextPt = pts[Math.min(pts.length - 1, i + 1)];
+            const prevPt = pts[Math.max(0, i - 1)];
+            const angle = Math.atan2((nextPt.y - prevPt.y) * h, (nextPt.x - prevPt.x) * w) + ((i % 5) - 2) * 0.16;
             sCtx.save();
             sCtx.translate(pts[i].x * w, pts[i].y * h);
-            sCtx.rotate((i % 5) * 0.45);
+            sCtx.rotate(angle);
+            sCtx.fillStyle = fillCol;
             sCtx.beginPath();
-            sCtx.ellipse(0, 0, Math.max(3, scaledBrushSize * 0.55), Math.max(2, scaledBrushSize * 0.25), 0, 0, Math.PI * 2);
+            sCtx.ellipse(0, 0, dabRx, dabRy, 0, 0, Math.PI * 2);
             sCtx.fill();
             sCtx.restore();
           }
         } else {
+          sCtx.strokeStyle = '#ffffff';
+          sCtx.fillStyle = '#ffffff';
           drawDotOrPath(sCtx, scaledBrushSize, true);
-        }
-        if (origImg) {
-          sCtx.globalCompositeOperation = 'source-in';
-          sCtx.drawImage(origImg, 0, 0, w, h);
-          sCtx.globalCompositeOperation = 'source-over';
+          if (origImg) {
+            sCtx.globalCompositeOperation = 'source-in';
+            sCtx.drawImage(origImg, 0, 0, w, h);
+            sCtx.globalCompositeOperation = 'source-over';
+          }
         }
       } else if (mode === 'color-replacement' && afterCanvasRef.current) {
-        sCtx.strokeStyle = brushColor;
-        drawDotOrPath(sCtx, scaledBrushSize, true);
-        const tinted = document.createElement('canvas');
-        tinted.width = w;
-        tinted.height = h;
-        const tCtx = tinted.getContext('2d');
-        if (tCtx) {
-          tCtx.drawImage(afterCanvasRef.current, 0, 0, w, h);
-          tCtx.globalCompositeOperation = 'color';
-          tCtx.drawImage(strokeCanvas, 0, 0);
-          tCtx.globalCompositeOperation = 'destination-in';
-          tCtx.drawImage(strokeCanvas, 0, 0);
-          sCtx.clearRect(0, 0, w, h);
-          sCtx.globalAlpha = 1;
-          sCtx.drawImage(tinted, 0, 0);
-        }
-      } else if (mode === 'mixer-brush' && afterCanvasRef.current) {
-        const aCtx = afterCanvasRef.current.getContext('2d');
         const sw = afterCanvasRef.current.width;
         const sh = afterCanvasRef.current.height;
-        const pickedHex = aCtx
-          ? sampleCanvasPixelColor(aCtx, Math.floor(displayPoints[0].x * (sw - 1)), Math.floor(displayPoints[0].y * (sh - 1)), '3x3')
-          : brushColor;
-        const grad = sCtx.createLinearGradient(
-          pts[0].x * w,
-          pts[0].y * h,
-          pts[pts.length - 1].x * w,
-          pts[pts.length - 1].y * h
-        );
-        grad.addColorStop(0, pickedHex);
-        grad.addColorStop(1, brushColor);
-        sCtx.strokeStyle = grad;
-        sCtx.globalAlpha = Math.max(0.12, ((brushOpacity / 100) * brushFlow) / 100);
-        drawDotOrPath(sCtx, scaledBrushSize, true);
+        const aCtx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (aCtx && sw > 0 && sh > 0) {
+          const srcData = aCtx.getImageData(0, 0, sw, sh);
+          const replaced = await synthesizeColorReplacementAsync(
+            srcData.data,
+            sw,
+            sh,
+            displayPoints,
+            brushSize,
+            brushOpacity,
+            hexToRgbTuple(brushColor),
+            toolTolerance
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = sw;
+          tmp.height = sh;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(replaced), sw, sh), 0, 0);
+            sCtx.globalAlpha = 1;
+            sCtx.drawImage(tmp, 0, 0, w, h);
+          }
+        }
+      } else if (mode === 'mixer-brush' && afterCanvasRef.current) {
+        const sw = afterCanvasRef.current.width;
+        const sh = afterCanvasRef.current.height;
+        const aCtx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
+        if (aCtx && sw > 0 && sh > 0) {
+          const srcData = aCtx.getImageData(0, 0, sw, sh);
+          const mixed = await synthesizeMixerBrushAsync(
+            srcData.data,
+            sw,
+            sh,
+            displayPoints,
+            brushSize,
+            brushOpacity,
+            brushFlow,
+            hexToRgbTuple(brushColor)
+          );
+          const tmp = document.createElement('canvas');
+          tmp.width = sw;
+          tmp.height = sh;
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.putImageData(new ImageData(new Uint8ClampedArray(mixed), sw, sh), 0, 0);
+            sCtx.globalAlpha = 1;
+            sCtx.drawImage(tmp, 0, 0, w, h);
+          }
+        }
       } else if (mode === 'red-eye' && afterCanvasRef.current) {
         const sw = afterCanvasRef.current.width;
         const sh = afterCanvasRef.current.height;
@@ -1467,7 +1638,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           const imgData = aCtx.getImageData(0, 0, sw, sh);
           const d = imgData.data;
           const out = new Uint8ClampedArray(sw * sh * 4);
-          const rad = Math.max(3, Math.round(brushSize * 0.5));
+          const rad = Math.max(4, Math.round(brushSize * 0.55));
+          let fixedPixels = 0;
           for (const p of displayPoints) {
             const cx = Math.round(p.x * (sw - 1));
             const cy = Math.round(p.y * (sh - 1));
@@ -1477,17 +1649,22 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             const x1 = Math.min(sw - 1, cx + rad);
             for (let py = y0; py <= y1; py++) {
               for (let px = x0; px <= x1; px++) {
-                if (Math.hypot(px - cx, py - cy) > rad) continue;
+                const dist = Math.hypot(px - cx, py - cy);
+                if (dist > rad) continue;
                 const idx = (py * sw + px) * 4;
                 const r = d[idx];
                 const g = d[idx + 1];
                 const b = d[idx + 2];
-                if (r > Math.max(g, b) * 1.25 && r > 60) {
-                  const dark = Math.round((g + b) * 0.38);
-                  out[idx] = dark;
-                  out[idx + 1] = Math.round(g * 0.85);
-                  out[idx + 2] = Math.round(b * 0.85);
-                  out[idx + 3] = 240;
+                // Preserve natural white/iris glints
+                if (r > 210 && g > 210 && b > 210) continue;
+                if (r > Math.max(g, b) * 1.22 && r > 55) {
+                  const falloff = 1 - (dist / Math.max(1, rad)) * 0.35;
+                  const dark = Math.round((g * 0.55 + b * 0.45) * 0.65);
+                  out[idx] = Math.max(8, dark);
+                  out[idx + 1] = Math.max(8, Math.round(g * 0.8));
+                  out[idx + 2] = Math.max(8, Math.round(b * 0.8));
+                  out[idx + 3] = Math.min(255, Math.round(245 * falloff));
+                  fixedPixels++;
                 }
               }
             }
@@ -1500,6 +1677,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             tCtx.putImageData(new ImageData(out, sw, sh), 0, 0);
             sCtx.globalAlpha = 1;
             sCtx.drawImage(tmp, 0, 0, w, h);
+          }
+          if (fixedPixels > 0) {
+            showToast(`Removed red-eye across ${fixedPixels.toLocaleString()} px`);
           }
         }
       } else if (mode === 'clone-stamp' && sampleSourceCanvas) {
@@ -1765,7 +1945,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       }
       ctx.restore();
 
-      const dataUrl = c.toDataURL('image/png');
+      const dataUrl = await canvasToDataUrlAsync(c, 'image/png');
       const gradientLabelMap: Record<typeof gradientType, string> = {
         linear: 'Linear',
         radial: 'Radial',
@@ -1865,11 +2045,13 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         ctx.lineWidth = Math.max(2, Math.round(brushSize * 0.25));
         ctx.stroke();
         ctx.restore();
-        addLayer('paint', {
-          name: 'Vector Shape Layer',
-          rasterDataUrl: c.toDataURL('image/png'),
-          opacity: 100,
-          blendMode: 'source-over',
+        void canvasToDataUrlAsync(c, 'image/png').then((dataUrl) => {
+          addLayer('paint', {
+            name: 'Vector Shape Layer',
+            rasterDataUrl: dataUrl,
+            opacity: 100,
+            blendMode: 'source-over',
+          });
         });
       }
       savePenPath(anchorsToCommit, closed || anchorsToCommit.length >= 3, 'Vector Shape Path');
@@ -2018,6 +2200,44 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     showToast(`${promptState.vertical ? 'Vertical' : 'Horizontal'} Type Mask created (${count.toLocaleString()} px)`);
   };
 
+  const resolveToolSnap = (
+    nx: number,
+    ny: number,
+    opts?: {
+      anchorOrigin?: { x: number; y: number } | null;
+      excludeLayerId?: string;
+      updateUi?: boolean;
+    }
+  ): PrecisionSnapResult => {
+    if (!activeDoc) {
+      return {
+        snapped: { x: nx, y: ny },
+        didSnap: false,
+        kind: null,
+        label: '',
+        referenceLines: [],
+      };
+    }
+    const res = computePrecisionSnap(
+      { x: nx, y: ny },
+      {
+        doc: activeDoc,
+        snapModes,
+        anchorOrigin: opts?.anchorOrigin,
+        draftPenAnchors: penAnchors,
+        draftPolyPoints: polyLassoPoints,
+        excludeLayerId: opts?.excludeLayerId,
+        renderWidthPx: renderSize.w,
+        renderHeightPx: renderSize.h,
+        zoom,
+      }
+    );
+    if (opts?.updateUi !== false) {
+      setActiveSnapResult(res.didSnap || res.referenceLines.length > 0 ? res : null);
+    }
+    return res;
+  };
+
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!activeDoc) return;
     if (activePointersRef.current.size >= 2 || pinchStateRef.current?.active) return;
@@ -2121,8 +2341,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'ruler') {
+      const snapStart = resolveToolSnap(nx, ny);
+      const sx = snapStart.snapped.x;
+      const sy = snapStart.snapped.y;
       setIsDrawing(true);
-      setRulerMeasure({ x1: nx, y1: ny, x2: nx, y2: ny });
+      setRulerMeasure({ x1: sx, y1: sy, x2: sx, y2: sy });
       return;
     }
 
@@ -2224,9 +2447,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'shape') {
+      const snapStart = resolveToolSnap(nx, ny);
+      const sx = snapStart.snapped.x;
+      const sy = snapStart.snapped.y;
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
-      setDraftShapePreview({ x: nx, y: ny, dx: 0, dy: 0 });
+      drawPoints.current = [{ x: sx, y: sy }];
+      setDraftShapePreview({ x: sx, y: sy, dx: 0, dy: 0 });
       return;
     }
 
@@ -2278,37 +2504,28 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                 ctx.globalCompositeOperation = 'source-over';
               }
             }
-            addLayer('paint', {
-              name: 'Pattern Drop Layer',
-              rasterDataUrl: c.toDataURL('image/png'),
-              opacity: 100,
-              blendMode: brushBlendMode,
-              ...(activeDoc.crop
-                ? {
-                    x: activeDoc.crop.x,
-                    y: activeDoc.crop.y,
-                    width: activeDoc.crop.width,
-                    height: activeDoc.crop.height,
-                  }
-                : {}),
+            void canvasToDataUrlAsync(c, 'image/png').then((dataUrl) => {
+              addLayer('paint', {
+                name: 'Pattern Drop Layer',
+                rasterDataUrl: dataUrl,
+                opacity: 100,
+                blendMode: brushBlendMode,
+                ...(activeDoc.crop
+                  ? {
+                      x: activeDoc.crop.x,
+                      y: activeDoc.crop.y,
+                      width: activeDoc.crop.width,
+                      height: activeDoc.crop.height,
+                    }
+                  : {}),
+              });
             });
-            showToast(`Dropped seamless pattern across ${region.pixelCount.toLocaleString()} px`);
+            showToast(`Dropped seamless ${patternPreset} pattern across ${region.pixelCount.toLocaleString()} px`);
           }
           return;
         }
 
-        const cleanHex = brushColor.replace('#', '');
-        const fullHex =
-          cleanHex.length === 3
-            ? cleanHex
-                .split('')
-                .map((ch) => ch + ch)
-                .join('')
-            : cleanHex.padEnd(6, '0').slice(0, 6);
-        const num = parseInt(fullHex, 16) || 0;
-        const fr = (num >> 16) & 255;
-        const fg = (num >> 8) & 255;
-        const fb = num & 255;
+        const [fr, fg, fb] = hexToRgbTuple(brushColor);
         const fa = Math.round((brushOpacity / 100) * 255);
 
         const { data: filledRgba, filledCount } = applyAntiAliasedFloodFillRgba(
@@ -2335,19 +2552,21 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             ctx.clearRect(0, 0, w, h);
             ctx.drawImage(feathered, 0, 0);
           }
-          addLayer('paint', {
-            name: 'Flood Fill Layer',
-            rasterDataUrl: c.toDataURL('image/png'),
-            opacity: 100,
-            blendMode: brushBlendMode,
-            ...(activeDoc.crop
-              ? {
-                  x: activeDoc.crop.x,
-                  y: activeDoc.crop.y,
-                  width: activeDoc.crop.width,
-                  height: activeDoc.crop.height,
-                }
-              : {}),
+          void canvasToDataUrlAsync(c, 'image/png').then((dataUrl) => {
+            addLayer('paint', {
+              name: 'Flood Fill Layer',
+              rasterDataUrl: dataUrl,
+              opacity: 100,
+              blendMode: brushBlendMode,
+              ...(activeDoc.crop
+                ? {
+                    x: activeDoc.crop.x,
+                    y: activeDoc.crop.y,
+                    width: activeDoc.crop.width,
+                    height: activeDoc.crop.height,
+                  }
+                : {}),
+            });
           });
           showToast(`Filled ${filledCount.toLocaleString()} pixels (Anti-Aliased)`);
         }
@@ -2422,8 +2641,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             ctx.drawImage(img, 0, 0, w, h);
             ctx.globalCompositeOperation = 'destination-out';
             ctx.drawImage(holeCanvas, 0, 0);
-            updateLayerProps(eraserTarget.id, { rasterDataUrl: c.toDataURL('image/png') }, true);
-            showToast(`Magic Eraser cleared ${region.pixelCount.toLocaleString()} px`);
+            void canvasToDataUrlAsync(c, 'image/png').then((dataUrl) => {
+              updateLayerProps(eraserTarget.id, { rasterDataUrl: dataUrl }, true);
+              showToast(`Magic Eraser cleared ${region.pixelCount.toLocaleString()} px`);
+            });
           };
           img.src = eraserTarget.rasterDataUrl;
         }
@@ -2436,12 +2657,14 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           if (!ctx) return;
           ctx.globalCompositeOperation = 'destination-out';
           ctx.drawImage(holeCanvas, 0, 0);
-          updateLayerProps(
-            eraserTarget.id,
-            { hasMask: true, maskEnabled: true, maskDataUrl: c.toDataURL('image/png') },
-            true
-          );
-          showToast(`Magic Eraser masked ${region.pixelCount.toLocaleString()} px`);
+          void canvasToDataUrlAsync(c, 'image/png').then((dataUrl) => {
+            updateLayerProps(
+              eraserTarget.id,
+              { hasMask: true, maskEnabled: true, maskDataUrl: dataUrl },
+              true
+            );
+            showToast(`Magic Eraser masked ${region.pixelCount.toLocaleString()} px`);
+          });
         };
         if (eraserTarget.maskDataUrl) {
           const maskImg = new Image();
@@ -2528,13 +2751,16 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'lasso' ||
       activeTool === 'magnetic-lasso'
     ) {
+      const snapStart = activeTool === 'magnetic-lasso' ? { snapped: { x: nx, y: ny } } : resolveToolSnap(nx, ny);
+      const sx = snapStart.snapped.x;
+      const sy = snapStart.snapped.y;
       preSelectionRef.current = selection;
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
+      drawPoints.current = [{ x: sx, y: sy }];
       const isLasso = activeTool === 'lasso' || activeTool === 'magnetic-lasso';
       const initSel = {
-        x: nx,
-        y: ny,
+        x: sx,
+        y: sy,
         width: 0.01,
         height: 0.01,
         shape: isLasso
@@ -2542,7 +2768,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           : activeTool === 'elliptical-marquee'
             ? ('ellipse' as const)
             : ('rect' as const),
-        points: isLasso ? [{ x: nx, y: ny }] : undefined,
+        points: isLasso ? [{ x: sx, y: sy }] : undefined,
       };
       if (selectionMode === 'new') {
         setSelection(initSel);
@@ -2551,16 +2777,22 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'crop') {
+      const snapStart = resolveToolSnap(nx, ny);
+      const sx = snapStart.snapped.x;
+      const sy = snapStart.snapped.y;
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
-      setDraftCrop({ x: nx, y: ny, width: 0.05, height: 0.05 });
+      drawPoints.current = [{ x: sx, y: sy }];
+      setDraftCrop({ x: sx, y: sy, width: 0.05, height: 0.05 });
       return;
     }
 
     if (activeTool === 'slice') {
+      const snapStart = resolveToolSnap(nx, ny);
+      const sx = snapStart.snapped.x;
+      const sy = snapStart.snapped.y;
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
-      setDraftSlice({ x: nx, y: ny, width: 0.02, height: 0.02 });
+      drawPoints.current = [{ x: sx, y: sy }];
+      setDraftSlice({ x: sx, y: sy, width: 0.02, height: 0.02 });
       return;
     }
 
@@ -2569,7 +2801,21 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         .reverse()
         .find((s) => nx >= s.x && nx <= s.x + s.width && ny >= s.y && ny <= s.y + s.height);
       setSelectedSliceId(hit ? hit.id : null);
-      showToast(hit ? 'Slice selected — press Delete to remove' : 'No slice at clicked point');
+      if (hit) {
+        setIsDraggingCanvas(true);
+        dragOrigin.current = {
+          x: nx,
+          y: ny,
+          startX: hit.x,
+          startY: hit.y,
+          startW: hit.width,
+          startH: hit.height,
+          mode: 'move-slice',
+          targetId: hit.id,
+          moved: false,
+        };
+      }
+      showToast(hit ? 'Slice selected — drag to move or press Delete' : 'No slice at clicked point');
       return;
     }
 
@@ -2588,14 +2834,17 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           return;
         }
       }
-      setPolyLassoPoints((prev) => [...prev, { x: nx, y: ny }]);
+      const prevPt = polyLassoPoints.length > 0 ? polyLassoPoints[polyLassoPoints.length - 1] : null;
+      const snapPt = resolveToolSnap(nx, ny, { anchorOrigin: prevPt }).snapped;
+      setPolyLassoPoints((prev) => [...prev, { x: snapPt.x, y: snapPt.y }]);
       return;
     }
 
     if (activeTool === 'freeform-pen') {
+      const snapPt = resolveToolSnap(nx, ny).snapped;
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
-      setPenAnchors([{ x: nx, y: ny }]);
+      drawPoints.current = [{ x: snapPt.x, y: snapPt.y }];
+      setPenAnchors([{ x: snapPt.x, y: snapPt.y }]);
       return;
     }
 
@@ -2753,12 +3002,14 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           return;
         }
       }
+      const lastAnchor = penAnchors.length > 0 ? penAnchors[penAnchors.length - 1] : null;
+      const snapPt = resolveToolSnap(nx, ny, { anchorOrigin: lastAnchor }).snapped;
       const nextIdx = penAnchors.length;
       penDraggingIdxRef.current = nextIdx;
       penDragTargetRef.current = null;
-      setPenAnchors((prev) => [...prev, { x: nx, y: ny }]);
+      setPenAnchors((prev) => [...prev, { x: snapPt.x, y: snapPt.y }]);
       setIsDrawing(true);
-      drawPoints.current = [{ x: nx, y: ny }];
+      drawPoints.current = [{ x: snapPt.x, y: snapPt.y }];
       return;
     }
 
@@ -2788,49 +3039,98 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'dodge-burn' ||
       activeTool === 'gradient'
     ) {
+      const startPt = activeTool === 'gradient' ? resolveToolSnap(nx, ny).snapped : { x: nx, y: ny };
       setIsDrawing(true);
       const pressure = e.pressure && e.pressure > 0 ? e.pressure : 1;
-      drawPoints.current = [{ x: nx, y: ny, pressure }];
+      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure }];
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (activePointersRef.current.size >= 2 || pinchStateRef.current?.active) return;
     const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
-    setHoverPos({ nx, ny });
 
-    // Update live 9x9 pixel loupe readout when Eyedropper hovers over canvas
+    // Zero React re-render brush cursor ring positioning via ref
+    if (brushCursorRef.current && afterCanvasRef.current) {
+      const displayScale =
+        afterCanvasRef.current.clientWidth > 0
+          ? afterCanvasRef.current.clientWidth / Math.max(1, renderSize.w)
+          : 1;
+      const rawDiameter = activeTool === 'pencil' ? brushSize * 0.3 : brushSize;
+      const ringPx = Math.max(6, Math.round(rawDiameter * displayScale));
+      brushCursorRef.current.style.display = 'block';
+      brushCursorRef.current.style.left = `${nx * 100}%`;
+      brushCursorRef.current.style.top = `${ny * 100}%`;
+      brushCursorRef.current.style.width = `${ringPx}px`;
+      brushCursorRef.current.style.height = `${ringPx}px`;
+    }
+
+    // Update live 9x9 pixel loupe readout when Eyedropper hovers, or rubber-band hover for Polygonal Lasso
     if (activeTool === 'eyedropper' && afterCanvasRef.current) {
-      const ctx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
-      const w = afterCanvasRef.current.width;
-      const h = afterCanvasRef.current.height;
-      if (ctx && w > 0 && h > 0) {
-        const cx = Math.max(0, Math.min(w - 1, Math.floor(nx * (w - 1))));
-        const cy = Math.max(0, Math.min(h - 1, Math.floor(ny * (h - 1))));
-        const x0 = Math.max(0, cx - 4);
-        const y0 = Math.max(0, cy - 4);
-        const sw = Math.min(w - x0, 9);
-        const sh = Math.min(h - y0, 9);
-        const data = ctx.getImageData(x0, y0, sw, sh).data;
-        const grid: string[] = [];
-        for (let gy = -4; gy <= 4; gy++) {
-          for (let gx = -4; gx <= 4; gx++) {
-            const sx = Math.max(0, Math.min(sw - 1, cx + gx - x0));
-            const sy = Math.max(0, Math.min(sh - 1, cy + gy - y0));
-            const idx = (sy * sw + sx) * 4;
-            grid.push(`rgb(${data[idx]},${data[idx + 1]},${data[idx + 2]})`);
+      if (loupeRafRef.current === null) {
+        loupeRafRef.current = window.requestAnimationFrame(() => {
+          loupeRafRef.current = null;
+          setHoverPos({ nx, ny });
+          if (!afterCanvasRef.current) return;
+          const ctx = afterCanvasRef.current.getContext('2d', { willReadFrequently: true });
+          const w = afterCanvasRef.current.width;
+          const h = afterCanvasRef.current.height;
+          if (ctx && w > 0 && h > 0) {
+            const cx = Math.max(0, Math.min(w - 1, Math.floor(nx * (w - 1))));
+            const cy = Math.max(0, Math.min(h - 1, Math.floor(ny * (h - 1))));
+            const x0 = Math.max(0, cx - 4);
+            const y0 = Math.max(0, cy - 4);
+            const sw = Math.min(w - x0, 9);
+            const sh = Math.min(h - y0, 9);
+            const data = ctx.getImageData(x0, y0, sw, sh).data;
+            const grid: string[] = [];
+            for (let gy = -4; gy <= 4; gy++) {
+              for (let gx = -4; gx <= 4; gx++) {
+                const sx = Math.max(0, Math.min(sw - 1, cx + gx - x0));
+                const sy = Math.max(0, Math.min(sh - 1, cy + gy - y0));
+                const idx = (sy * sw + sx) * 4;
+                grid.push(`rgb(${data[idx]},${data[idx + 1]},${data[idx + 2]})`);
+              }
+            }
+            const cIdx = (Math.min(sh - 1, cy - y0) * sw + Math.min(sw - 1, cx - x0)) * 4;
+            const hex = sampleCanvasPixelColor(ctx, cx, cy, eyedropperSampleSize);
+            setLoupeInfo({
+              hex,
+              rgb: [data[cIdx] ?? 0, data[cIdx + 1] ?? 0, data[cIdx + 2] ?? 0],
+              grid,
+            });
           }
-        }
-        const cIdx = (Math.min(sh - 1, cy - y0) * sw + Math.min(sw - 1, cx - x0)) * 4;
-        const hex = sampleCanvasPixelColor(ctx, cx, cy, eyedropperSampleSize);
-        setLoupeInfo({
-          hex,
-          rgb: [data[cIdx] ?? 0, data[cIdx + 1] ?? 0, data[cIdx + 2] ?? 0],
-          grid,
         });
       }
-    } else if (loupeInfo) {
-      setLoupeInfo(null);
+    } else {
+      if (loupeInfo) setLoupeInfo(null);
+      if (activeTool === 'polygonal-lasso' && polyLassoPoints.length > 0) {
+        const prevPt = polyLassoPoints[polyLassoPoints.length - 1];
+        const snapPt = resolveToolSnap(nx, ny, { anchorOrigin: prevPt }).snapped;
+        setHoverPos({ nx: snapPt.x, ny: snapPt.y });
+      } else if (
+        !isDrawing &&
+        !isDraggingCanvas &&
+        snapModes.enabled &&
+        (activeTool === 'pen' ||
+          activeTool === 'add-anchor' ||
+          activeTool === 'direct-select' ||
+          activeTool === 'shape' ||
+          activeTool === 'ruler' ||
+          activeTool === 'marquee' ||
+          activeTool === 'elliptical-marquee' ||
+          activeTool === 'lasso' ||
+          activeTool === 'polygonal-lasso' ||
+          activeTool === 'crop' ||
+          activeTool === 'slice' ||
+          activeTool === 'gradient')
+      ) {
+        const origin =
+          (activeTool === 'pen' || activeTool === 'add-anchor') && penAnchors.length > 0
+            ? penAnchors[penAnchors.length - 1]
+            : null;
+        resolveToolSnap(nx, ny, { anchorOrigin: origin });
+      }
     }
 
     if (isDraggingSplit && containerRef.current) {
@@ -2847,11 +3147,28 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           x: origin.startX + (e.clientX - origin.x),
           y: origin.startY + (e.clientY - origin.y),
         });
+      } else if (origin.mode === 'move-slice' && origin.targetId) {
+        const dx = nx - origin.x;
+        const dy = ny - origin.y;
+        const sw = origin.startW ?? 0.2;
+        const sh = origin.startH ?? 0.2;
+        origin.moved = true;
+        setCanvasSlices((prev) =>
+          prev.map((sl) =>
+            sl.id === origin.targetId
+              ? {
+                  ...sl,
+                  x: Math.max(0, Math.min(1 - sw, origin.startX + dx)),
+                  y: Math.max(0, Math.min(1 - sh, origin.startY + dy)),
+                }
+              : sl
+          )
+        );
       } else if (origin.mode === 'rotate-view') {
         const deltaDeg = (e.clientX - origin.x) * 0.25;
         const nextDeg = Math.max(-45, Math.min(45, Math.round(((origin.startRotation ?? 0) + deltaDeg) * 10) / 10));
         origin.moved = true;
-        updateTransform({ straighten: nextDeg });
+        setViewRotatePreviewDeg(nextDeg);
       } else if (origin.mode === 'move-path' && pathMoveStartRef.current) {
         const dx = nx - origin.x;
         const dy = ny - origin.y;
@@ -2912,7 +3229,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         let nextX = Math.max(-0.5, Math.min(0.98, origin.startX + dx));
         let nextY = Math.max(-0.5, Math.min(0.98, origin.startY + dy));
 
-        if (snapToGuides && movingLayer) {
+        if (snapModes.enabled && movingLayer) {
           const box = getLayerBoundingBox(movingLayer, activeDoc.width, activeDoc.height);
           const candidateLeft = movingLayer.type === 'text' ? nextX - box.width / 2 : nextX;
           const candidateTop = movingLayer.type === 'text' ? nextY - box.height / 2 : nextY;
@@ -2932,6 +3249,32 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             nextY = snapped.y;
           }
           setActiveSnapLines(snapped.activeGuides);
+          // Also evaluate CAD snap at moved center/corner for visual indicator & reference lines
+          const cornerSnap = resolveToolSnap(candidateLeft, candidateTop, {
+            excludeLayerId: movingLayer.id,
+            updateUi: false,
+          });
+          if (cornerSnap.didSnap && snapped.activeGuides.length === 0) {
+            const dxCorner = cornerSnap.snapped.x - candidateLeft;
+            const dyCorner = cornerSnap.snapped.y - candidateTop;
+            nextX = movingLayer.type === 'text' ? cornerSnap.snapped.x + box.width / 2 : nextX + dxCorner;
+            nextY = movingLayer.type === 'text' ? cornerSnap.snapped.y + box.height / 2 : nextY + dyCorner;
+            setActiveSnapResult(cornerSnap);
+          } else if (snapped.activeGuides.length > 0 && snapModes.showReferenceLines) {
+            setActiveSnapResult({
+              snapped: { x: candidateLeft, y: candidateTop },
+              didSnap: true,
+              kind: 'guide',
+              label: 'Smart Guide',
+              referenceLines: snapped.activeGuides.map((g) =>
+                g.axis === 'v'
+                  ? { x1: g.position, y1: 0, x2: g.position, y2: 1, kind: 'alignment' }
+                  : { x1: 0, y1: g.position, x2: 1, y2: g.position, kind: 'alignment' }
+              ),
+            });
+          } else {
+            setActiveSnapResult(null);
+          }
         }
 
         if (origin.multiStarts && origin.multiStarts.length > 1) {
@@ -3106,15 +3449,23 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     if ((activeTool === 'pen' || activeTool === 'direct-select') && penDragTargetRef.current) {
       const { idx, part, breakSymmetry } = penDragTargetRef.current;
       const symmetric = !breakSymmetry && !e.altKey;
+      const anchorOrigin =
+        part === 'anchor' && penAnchors.length > 1
+          ? penAnchors[idx > 0 ? idx - 1 : 1]
+          : null;
+      const snapPt =
+        part === 'anchor'
+          ? resolveToolSnap(nx, ny, { anchorOrigin }).snapped
+          : { x: nx, y: ny };
       setPenAnchors((prev) =>
         prev.map((a, i) => {
           if (i !== idx) return a;
           if (part === 'anchor') {
-            const dx = nx - a.x;
-            const dy = ny - a.y;
+            const dx = snapPt.x - a.x;
+            const dy = snapPt.y - a.y;
             return {
-              x: nx,
-              y: ny,
+              x: snapPt.x,
+              y: snapPt.y,
               inX: a.inX !== undefined ? a.inX + dx : undefined,
               inY: a.inY !== undefined ? a.inY + dy : undefined,
               outX: a.outX !== undefined ? a.outX + dx : undefined,
@@ -3201,7 +3552,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'ruler') {
-      setRulerMeasure((prev) => (prev ? { ...prev, x2: nx, y2: ny } : null));
+      const snapEnd = resolveToolSnap(nx, ny, {
+        anchorOrigin: rulerMeasure ? { x: rulerMeasure.x1, y: rulerMeasure.y1 } : null,
+      });
+      setRulerMeasure((prev) =>
+        prev ? { ...prev, x2: snapEnd.snapped.x, y2: snapEnd.snapped.y } : null
+      );
       return;
     }
 
@@ -3245,6 +3601,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             snappedY = Math.max(0, Math.min(1, (cy + bestDy) / (h - 1)));
           }
         }
+      } else {
+        const snapEnd = resolveToolSnap(nx, ny, { anchorOrigin: start });
+        snappedX = snapEnd.snapped.x;
+        snappedY = snapEnd.snapped.y;
       }
       drawPoints.current.push({ x: snappedX, y: snappedY });
       const isLasso = activeTool === 'lasso' || activeTool === 'magnetic-lasso';
@@ -3267,30 +3627,35 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     if (activeTool === 'slice') {
+      const snapEnd = resolveToolSnap(nx, ny, { anchorOrigin: start });
       setDraftSlice({
-        x: Math.min(start.x, nx),
-        y: Math.min(start.y, ny),
-        width: Math.max(0.01, Math.abs(nx - start.x)),
-        height: Math.max(0.01, Math.abs(ny - start.y)),
+        x: Math.min(start.x, snapEnd.snapped.x),
+        y: Math.min(start.y, snapEnd.snapped.y),
+        width: Math.max(0.01, Math.abs(snapEnd.snapped.x - start.x)),
+        height: Math.max(0.01, Math.abs(snapEnd.snapped.y - start.y)),
       });
       return;
     }
 
     if (activeTool === 'shape') {
+      const snapEnd = resolveToolSnap(nx, ny, { anchorOrigin: start });
       setDraftShapePreview({
         x: start.x,
         y: start.y,
-        dx: nx - start.x,
-        dy: ny - start.y,
+        dx: snapEnd.snapped.x - start.x,
+        dy: snapEnd.snapped.y - start.y,
       });
       return;
     }
 
     if (activeTool === 'crop') {
-      const minX = Math.min(start.x, nx);
-      const minY = Math.min(start.y, ny);
-      let cw = Math.max(0.06, Math.min(1 - minX, Math.abs(nx - start.x)));
-      let ch = Math.max(0.06, Math.min(1 - minY, Math.abs(ny - start.y)));
+      const snapEnd = resolveToolSnap(nx, ny, { anchorOrigin: start });
+      const sx = snapEnd.snapped.x;
+      const sy = snapEnd.snapped.y;
+      const minX = Math.min(start.x, sx);
+      const minY = Math.min(start.y, sy);
+      let cw = Math.max(0.06, Math.min(1 - minX, Math.abs(sx - start.x)));
+      let ch = Math.max(0.06, Math.min(1 - minY, Math.abs(sy - start.y)));
       if (cropAspectRatio !== 'free' && renderSize.w > 0 && renderSize.h > 0) {
         const ratioMap: Record<string, number> = {
           '1:1': 1,
@@ -3308,7 +3673,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     }
 
     const pressure = e.pressure && e.pressure > 0 ? e.pressure : 1;
-    drawPoints.current.push({ x: nx, y: ny, pressure });
+    const ptToPush =
+      activeTool === 'gradient'
+        ? resolveToolSnap(nx, ny, { anchorOrigin: start }).snapped
+        : { x: nx, y: ny };
+    drawPoints.current.push({ x: ptToPush.x, y: ptToPush.y, pressure });
     // WYSIWYG Live Stroke / Gradient / Vector Preview Overlay
     const overlay = paintOverlayRef.current;
     if (overlay && drawPoints.current.length >= 1) {
@@ -3369,6 +3738,22 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
           }
           ctx.stroke();
+          if (activeTool === 'content-aware-move' && drawPoints.current.length >= 3) {
+            const p0 = drawPoints.current[0];
+            const pLast = drawPoints.current[drawPoints.current.length - 1];
+            const sdx = pLast.x - p0.x;
+            const sdy = pLast.y - p0.y;
+            if (Math.hypot(sdx, sdy) > 0.03) {
+              ctx.strokeStyle = '#fbbf24';
+              ctx.beginPath();
+              ctx.moveTo((drawPoints.current[0].x + sdx) * overlay.width, (drawPoints.current[0].y + sdy) * overlay.height);
+              for (const p of drawPoints.current) {
+                ctx.lineTo((p.x + sdx) * overlay.width, (p.y + sdy) * overlay.height);
+              }
+              ctx.closePath();
+              ctx.stroke();
+            }
+          }
           ctx.setLineDash([]);
         } else {
           const widthScale = overlay.width / Math.max(1, renderSize.w);
@@ -3423,6 +3808,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     setIsDraggingSplit(false);
     setIsDraggingCanvas(false);
     setActiveSnapLines([]);
+    setActiveSnapResult(null);
     if (finishedOrigin?.mode === 'scrub-zoom' && !finishedOrigin.moved) {
       const zoomOut = Boolean(e && (e.altKey || e.shiftKey));
       const baseZ = finishedOrigin.startZoom ?? zoomRef.current;
@@ -3434,7 +3820,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         setIsPreviewDragging(false);
         commitAdjustmentHistory('Move Local Mask');
       } else if (finishedOrigin.mode === 'rotate-view') {
-        updateTransform({}, 'Rotate View Canvas');
+        const finalDeg = viewRotatePreviewDegRef.current;
+        setViewRotatePreviewDeg(null);
+        if (finalDeg !== null) {
+          updateTransform({ straighten: finalDeg }, 'Rotate View Canvas');
+        }
       } else if (finishedOrigin.mode === 'move-path') {
         pathMoveStartRef.current = null;
         if (editingPathId && penAnchors.length >= 2) {
@@ -3506,7 +3896,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           sampled.push({ x: last.x, y: last.y });
         }
         if (sampled.length >= 2) {
-          commitPenAnchors(sampled, false);
+          const isLoopClosed =
+            sampled.length >= 3 &&
+            Math.hypot(sampled[0].x - sampled[sampled.length - 1].x, sampled[0].y - sampled[sampled.length - 1].y) < 0.03;
+          commitPenAnchors(sampled, isLoopClosed);
         }
       }
       return;
@@ -3530,42 +3923,60 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         points: pts,
       };
       const baseCanvas = afterCanvasRef.current;
-      const baseDataUrl = baseCanvas.toDataURL('image/png');
       const w = baseCanvas.width;
       const h = baseCanvas.height;
       const shiftDx = activeTool === 'content-aware-move' ? pts[pts.length - 1].x - pts[0].x : 0;
       const shiftDy = activeTool === 'content-aware-move' ? pts[pts.length - 1].y - pts[0].y : 0;
       const layerTitle = activeTool === 'patch' ? 'Patch Retouch' : 'Content-Aware Move';
 
-      void removeObjectInpaintOffline(baseDataUrl, patchSel).then((healedUrl) => {
-        if (activeTool === 'content-aware-move' && Math.hypot(shiftDx, shiftDy) > 0.03) {
-          const outC = document.createElement('canvas');
-          outC.width = w;
-          outC.height = h;
-          const oCtx = outC.getContext('2d');
-          const imgHealed = new Image();
-          imgHealed.onload = () => {
-            if (!oCtx) return;
-            oCtx.drawImage(imgHealed, 0, 0, w, h);
-            oCtx.save();
-            oCtx.beginPath();
-            oCtx.moveTo((pts[0].x + shiftDx) * w, (pts[0].y + shiftDy) * h);
-            for (let i = 1; i < pts.length; i++) {
-              oCtx.lineTo((pts[i].x + shiftDx) * w, (pts[i].y + shiftDy) * h);
-            }
-            oCtx.closePath();
-            oCtx.clip();
-            oCtx.drawImage(baseCanvas, shiftDx * w, shiftDy * h);
-            oCtx.restore();
-            addLayer('paint', { name: layerTitle, rasterDataUrl: outC.toDataURL('image/png'), opacity: 100 });
-            showToast('Applied Content-Aware Move');
-          };
-          imgHealed.src = healedUrl;
-        } else {
-          addLayer('paint', { name: layerTitle, rasterDataUrl: healedUrl, opacity: 100 });
-          showToast('Applied Patch Heal retouch');
-        }
-      });
+      void canvasToDataUrlAsync(baseCanvas, 'image/png').then((baseDataUrl) =>
+        removeObjectInpaintOffline(baseDataUrl, patchSel).then((healedUrl) => {
+          if (activeTool === 'content-aware-move' && Math.hypot(shiftDx, shiftDy) > 0.03) {
+            const outC = document.createElement('canvas');
+            outC.width = w;
+            outC.height = h;
+            const oCtx = outC.getContext('2d');
+            const imgHealed = new Image();
+            imgHealed.onload = () => {
+              if (!oCtx) return;
+              oCtx.drawImage(imgHealed, 0, 0, w, h);
+
+              // Feathered destination cutout composite for smooth edge transition
+              const patchC = document.createElement('canvas');
+              patchC.width = w;
+              patchC.height = h;
+              const pCtx = patchC.getContext('2d');
+              if (pCtx) {
+                pCtx.save();
+                pCtx.beginPath();
+                pCtx.moveTo((pts[0].x + shiftDx) * w, (pts[0].y + shiftDy) * h);
+                for (let i = 1; i < pts.length; i++) {
+                  pCtx.lineTo((pts[i].x + shiftDx) * w, (pts[i].y + shiftDy) * h);
+                }
+                pCtx.closePath();
+                pCtx.fillStyle = '#ffffff';
+                pCtx.fill();
+                pCtx.globalCompositeOperation = 'source-in';
+                pCtx.drawImage(baseCanvas, shiftDx * w, shiftDy * h);
+                pCtx.restore();
+                oCtx.save();
+                oCtx.filter = 'blur(0.8px)';
+                oCtx.drawImage(patchC, 0, 0);
+                oCtx.restore();
+              }
+
+              void canvasToDataUrlAsync(outC, 'image/png').then((outUrl) => {
+                addLayer('paint', { name: layerTitle, rasterDataUrl: outUrl, opacity: 100 });
+                showToast('Applied Content-Aware Move');
+              });
+            };
+            imgHealed.src = healedUrl;
+          } else {
+            addLayer('paint', { name: layerTitle, rasterDataUrl: healedUrl, opacity: 100 });
+            showToast('Applied Patch Heal retouch');
+          }
+        })
+      );
       return;
     }
 
@@ -3900,56 +4311,71 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       className="relative flex-1 overflow-hidden flex items-center justify-center select-none touch-none bg-zinc-200 dark:bg-[#0d0d10]"
     >
       {/* Viewport-Docked Photoshop Rulers (Always crisp regardless of Zoom / Pan) */}
-      {showRulers && !compact && (
-        <>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-              showToast('Reset canvas view to 100%');
-            }}
-            title="Rulers Origin (PX) · Click to center canvas"
-            className="absolute top-0 left-0 w-5 h-5 bg-zinc-200 dark:bg-zinc-900 border-r border-b border-zinc-300 dark:border-zinc-700 text-[8px] font-mono-nums font-semibold text-zinc-500 flex items-center justify-center z-30 hover:text-sky-400"
-          >
-            px
-          </button>
-          <button
-            type="button"
-            aria-label="Horizontal Canvas Ruler"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const pos = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / Math.max(1, rect.width)));
-              addCanvasGuide('h', pos);
-              showToast('Added horizontal guide — drag on canvas or double-click to remove');
-            }}
-            title="Click top ruler to drop a horizontal guide"
-            className="absolute top-0 left-5 right-0 h-5 bg-zinc-100/95 dark:bg-zinc-900/95 border-b border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex items-center justify-between px-3 cursor-s-resize z-30 select-none"
-          >
-            <span>0</span>
-            <span>{Math.round(activeDoc.width * 0.25)}</span>
-            <span>{Math.round(activeDoc.width * 0.5)}</span>
-            <span>{Math.round(activeDoc.width * 0.75)}</span>
-            <span>{activeDoc.width}px</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Vertical Canvas Ruler"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const pos = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / Math.max(1, rect.height)));
-              addCanvasGuide('v', pos);
-              showToast('Added vertical guide — drag on canvas or double-click to remove');
-            }}
-            title="Click left ruler to drop a vertical guide"
-            className="absolute top-5 left-0 bottom-0 w-5 bg-zinc-100/95 dark:bg-zinc-900/95 border-r border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex flex-col items-center justify-between py-3 cursor-e-resize z-30 select-none"
-          >
-            <span>0</span>
-            <span>{Math.round(activeDoc.height / 2)}</span>
-            <span>{activeDoc.height}</span>
-          </button>
-        </>
-      )}
+      {showRulers && !compact && (() => {
+        const docUnit: DocumentUnit = activeDoc.displayUnit ?? 'px';
+        const docDpi = activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI;
+        const unitOrder: DocumentUnit[] = ['px', 'pt', 'mm', 'cm', 'in'];
+        const nextUnit = unitOrder[(unitOrder.indexOf(docUnit) + 1) % unitOrder.length];
+        const fmtTick = (pxVal: number) => {
+          const val = pixelsToUnit(pxVal, docUnit, docDpi);
+          return docUnit === 'px' ? String(Math.round(val)) : String(Math.round(val * 10) / 10);
+        };
+        return (
+          <>
+            <button
+              type="button"
+              aria-label="Cycle Document Measurement Unit"
+              onClick={() => {
+                setActiveDocumentUnit(nextUnit);
+                showToast(`Ruler unit switched to ${nextUnit.toUpperCase()}`);
+              }}
+              onDoubleClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+                showToast('Reset canvas view to 100%');
+              }}
+              title={`Unit: ${docUnit.toUpperCase()} (Click to cycle px/pt/mm/cm/in · Double-click to reset view)`}
+              className="absolute top-0 left-0 w-6 h-5 bg-zinc-200 dark:bg-zinc-900 border-r border-b border-zinc-300 dark:border-zinc-700 text-[8px] font-mono-nums font-semibold text-zinc-600 dark:text-zinc-300 flex items-center justify-center z-30 hover:text-sky-400"
+            >
+              {docUnit}
+            </button>
+            <button
+              type="button"
+              aria-label="Horizontal Canvas Ruler"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pos = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                addCanvasGuide('h', pos);
+                showToast('Added horizontal reference line — drag on canvas or double-click to remove');
+              }}
+              title="Click top ruler to add a horizontal reference line"
+              className="absolute top-0 left-6 right-0 h-5 bg-zinc-100/95 dark:bg-zinc-900/95 border-b border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex items-center justify-between px-3 cursor-s-resize z-30 select-none"
+            >
+              <span>0</span>
+              <span>{fmtTick(activeDoc.width * 0.25)}</span>
+              <span>{fmtTick(activeDoc.width * 0.5)}</span>
+              <span>{fmtTick(activeDoc.width * 0.75)}</span>
+              <span>{formatUnitValue(activeDoc.width, docUnit, docDpi)}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Vertical Canvas Ruler"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pos = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / Math.max(1, rect.height)));
+                addCanvasGuide('v', pos);
+                showToast('Added vertical reference line — drag on canvas or double-click to remove');
+              }}
+              title="Click left ruler to add a vertical reference line"
+              className="absolute top-5 left-0 bottom-0 w-6 bg-zinc-100/95 dark:bg-zinc-900/95 border-r border-zinc-300 dark:border-zinc-700 text-[9px] font-mono-nums text-zinc-500 flex flex-col items-center justify-between py-3 cursor-e-resize z-30 select-none"
+            >
+              <span>0</span>
+              <span>{fmtTick(activeDoc.height / 2)}</span>
+              <span>{fmtTick(activeDoc.height)}</span>
+            </button>
+          </>
+        );
+      })()}
 
       {/* Transient smooth-zoom percentage HUD */}
       {zoomHudVisible && (
@@ -4013,8 +4439,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               onPointerMove={handlePointerMove}
               onPointerUp={(e) => handlePointerUp(e)}
               onPointerLeave={() => {
+                if (brushCursorRef.current) {
+                  brushCursorRef.current.style.display = 'none';
+                }
                 setHoverPos(null);
                 setLoupeInfo(null);
+                setActiveSnapResult(null);
               }}
               onDoubleClick={(e) => {
                 if (activeTool === 'polygonal-lasso') {
@@ -4052,7 +4482,13 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                   });
                 }
               }}
-              style={{ cursor: effectiveCursor }}
+              style={{
+                cursor: effectiveCursor,
+                transform:
+                  viewRotatePreviewDeg !== null
+                    ? `rotate(${viewRotatePreviewDeg - (activeDoc.transform?.straighten ?? 0)}deg)`
+                    : undefined,
+              }}
             >
               {/* Edited (After) Canvas */}
               <canvas
@@ -4098,40 +4534,84 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                 <div className="absolute inset-0 pointer-events-none bg-rose-600/30 mix-blend-multiply" />
               )}
 
-              {/* User Draggable Canvas Guides */}
-              {(activeDoc.guides ?? []).map((g) => (
-                <div
-                  key={g.id}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
-                    setIsDraggingCanvas(true);
-                    dragOrigin.current = {
-                      x: nx,
-                      y: ny,
-                      startX: g.position,
-                      startY: g.position,
-                      mode: 'drag-guide',
-                      targetId: g.id,
-                    };
-                  }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    removeCanvasGuide(g.id);
-                  }}
-                  title="Drag guide to reposition · Double-click to delete"
-                  className={`absolute z-20 ${
-                    g.axis === 'v'
-                      ? 'top-0 bottom-0 w-0.5 bg-cyan-400 cursor-ew-resize'
-                      : 'left-0 right-0 h-0.5 bg-cyan-400 cursor-ns-resize'
-                  }`}
-                  style={
-                    g.axis === 'v'
-                      ? { left: `${g.position * 100}%` }
-                      : { top: `${g.position * 100}%` }
-                  }
-                />
-              ))}
+              {/* Static Reference Lines Display (Center Axes & Rule of Thirds) */}
+              {snapModes.showReferenceLines && (
+                <svg
+                  data-testid="reference-lines-overlay"
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none z-20"
+                >
+                  {snapModes.showCenterAxes && (
+                    <>
+                      <line x1="50" y1="0" x2="50" y2="100" stroke="rgba(56, 189, 248, 0.45)" strokeWidth="0.3" strokeDasharray="1.5 1.2" />
+                      <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(56, 189, 248, 0.45)" strokeWidth="0.3" strokeDasharray="1.5 1.2" />
+                    </>
+                  )}
+                  {snapModes.showRuleOfThirds && (
+                    <>
+                      <line x1="33.333" y1="0" x2="33.333" y2="100" stroke="rgba(251, 191, 36, 0.38)" strokeWidth="0.25" strokeDasharray="1 1.2" />
+                      <line x1="66.667" y1="0" x2="66.667" y2="100" stroke="rgba(251, 191, 36, 0.38)" strokeWidth="0.25" strokeDasharray="1 1.2" />
+                      <line x1="0" y1="33.333" x2="100" y2="33.333" stroke="rgba(251, 191, 36, 0.38)" strokeWidth="0.25" strokeDasharray="1 1.2" />
+                      <line x1="0" y1="66.667" x2="100" y2="66.667" stroke="rgba(251, 191, 36, 0.38)" strokeWidth="0.25" strokeDasharray="1 1.2" />
+                    </>
+                  )}
+                </svg>
+              )}
+
+              {/* User Draggable Reference Guides */}
+              {(activeDoc.guides ?? []).map((g) => {
+                const unit = activeDoc.displayUnit ?? 'px';
+                const dpi = activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI;
+                const posLabel = formatUnitValue(
+                  g.position * (g.axis === 'v' ? activeDoc.width : activeDoc.height),
+                  unit,
+                  dpi
+                );
+                return (
+                  <div
+                    key={g.id}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const { nx, ny } = getNormalizedCoords(e.clientX, e.clientY);
+                      setIsDraggingCanvas(true);
+                      dragOrigin.current = {
+                        x: nx,
+                        y: ny,
+                        startX: g.position,
+                        startY: g.position,
+                        mode: 'drag-guide',
+                        targetId: g.id,
+                      };
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      removeCanvasGuide(g.id);
+                    }}
+                    title={`Reference Line (${posLabel}) · Drag to move · Double-click to delete`}
+                    className={`absolute z-20 ${
+                      g.axis === 'v'
+                        ? 'top-0 bottom-0 w-0.5 bg-cyan-400/90 cursor-ew-resize'
+                        : 'left-0 right-0 h-0.5 bg-cyan-400/90 cursor-ns-resize'
+                    }`}
+                    style={
+                      g.axis === 'v'
+                        ? { left: `${g.position * 100}%` }
+                        : { top: `${g.position * 100}%` }
+                    }
+                  >
+                    {snapModes.showReferenceLines && (
+                      <span
+                        className={`pointer-events-none absolute px-1 py-0.25 rounded-xs bg-zinc-950/85 text-cyan-300 border border-cyan-500/40 font-mono-nums text-[9px] whitespace-nowrap ${
+                          g.axis === 'v' ? 'top-1 left-1' : 'left-1 top-1'
+                        }`}
+                      >
+                        {posLabel}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
 
               {/* Smart Snap Magenta Guides */}
               {activeSnapLines.map((line, i) => (
@@ -4149,6 +4629,120 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                   }
                 />
               ))}
+
+              {/* Dynamic Precision CAD Snap Reference Lines, Perpendicular Right-Angle & Marker */}
+              {activeSnapResult && (
+                <>
+                  {activeSnapResult.referenceLines.length > 0 && (
+                    <svg
+                      data-testid="snap-reference-lines"
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-20"
+                    >
+                      {activeSnapResult.referenceLines.map((rl, idx) => {
+                        const stroke =
+                          rl.kind === 'perpendicular'
+                            ? '#fbbf24'
+                            : rl.kind === 'intersection'
+                              ? '#e879f9'
+                              : rl.kind === 'extension'
+                                ? '#34d399'
+                                : '#38bdf8';
+                        return (
+                          <line
+                            key={idx}
+                            x1={rl.x1 * 100}
+                            y1={rl.y1 * 100}
+                            x2={rl.x2 * 100}
+                            y2={rl.y2 * 100}
+                            stroke={stroke}
+                            strokeWidth="0.45"
+                            strokeDasharray="1.4 1"
+                          />
+                        );
+                      })}
+                      {activeSnapResult.rightAngleAt && (() => {
+                        const ra = activeSnapResult.rightAngleAt;
+                        const s = 1.8;
+                        const px = ra.x * 100;
+                        const py = ra.y * 100;
+                        const p1x = px + ra.ux * s;
+                        const p1y = py + ra.uy * s;
+                        const p2x = p1x + ra.vx * s;
+                        const p2y = p1y + ra.vy * s;
+                        const p3x = px + ra.vx * s;
+                        const p3y = py + ra.vy * s;
+                        return (
+                          <polyline
+                            fill="none"
+                            stroke="#fbbf24"
+                            strokeWidth="0.5"
+                            points={`${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}`}
+                          />
+                        );
+                      })()}
+                    </svg>
+                  )}
+
+                  {activeSnapResult.didSnap && (
+                    <div
+                      data-testid="snap-indicator-badge"
+                      className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+                      style={{
+                        left: `${activeSnapResult.snapped.x * 100}%`,
+                        top: `${activeSnapResult.snapped.y * 100}%`,
+                      }}
+                    >
+                      {/* CAD Marker Shape */}
+                      {activeSnapResult.kind === 'endpoint' && (
+                        <div className="w-3 h-3 border-2 border-emerald-400 bg-emerald-400/20" />
+                      )}
+                      {activeSnapResult.kind === 'midpoint' && (
+                        <div
+                          className="w-3.5 h-3.5 border-2 border-cyan-400 bg-cyan-400/20"
+                          style={{ clipPath: 'polygon(50% 0%, 0% 100%, 100% 100%)' }}
+                        />
+                      )}
+                      {activeSnapResult.kind === 'intersection' && (
+                        <div className="w-3.5 h-3.5 flex items-center justify-center text-fuchsia-400 font-bold text-xs leading-none">
+                          ×
+                        </div>
+                      )}
+                      {activeSnapResult.kind === 'perpendicular' && (
+                        <div className="w-3.5 h-3.5 border-l-2 border-b-2 border-amber-400" />
+                      )}
+                      {activeSnapResult.kind === 'center' && (
+                        <div className="w-3 h-3 rounded-full border-2 border-sky-400 bg-sky-400/20" />
+                      )}
+                      {(activeSnapResult.kind === 'guide' ||
+                        activeSnapResult.kind === 'grid' ||
+                        activeSnapResult.kind === 'extension') && (
+                        <div className="w-2.5 h-2.5 rotate-45 border-2 border-sky-400 bg-sky-400/20" />
+                      )}
+
+                      <div className="absolute left-3 top-2 px-1.5 py-0.5 rounded-xs bg-zinc-950/90 text-zinc-100 border border-zinc-700 font-mono-nums text-[9px] whitespace-nowrap shadow-md">
+                        <span className="text-amber-300 font-sans font-semibold mr-1">
+                          {activeSnapResult.label}
+                        </span>
+                        <span>
+                          {formatUnitValue(
+                            activeSnapResult.snapped.x * activeDoc.width,
+                            activeDoc.displayUnit ?? 'px',
+                            activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI
+                          )}
+                          ,{' '}
+                          {formatUnitValue(
+                            activeSnapResult.snapped.y * activeDoc.height,
+                            activeDoc.displayUnit ?? 'px',
+                            activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Ruler Measure Vector Overlay */}
               {rulerMeasure && (
@@ -4472,26 +5066,14 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                 </div>
               )}
 
-              {/* Live Display-Scaled Brush Diameter Cursor Ring */}
-              {hoverPos && isBrushLikeTool && !spacePressed && (() => {
-                const displayScale =
-                  afterCanvasRef.current && afterCanvasRef.current.clientWidth > 0
-                    ? afterCanvasRef.current.clientWidth / Math.max(1, renderSize.w)
-                    : 1;
-                const rawDiameter = activeTool === 'pencil' ? brushSize * 0.3 : brushSize;
-                const ringPx = Math.max(6, Math.round(rawDiameter * displayScale));
-                return (
-                  <div
-                    className="absolute rounded-full border border-white/85 shadow-[0_0_0_1px_rgba(0,0,0,0.65)] pointer-events-none z-10 -translate-x-1/2 -translate-y-1/2"
-                    style={{
-                      left: `${hoverPos.nx * 100}%`,
-                      top: `${hoverPos.ny * 100}%`,
-                      width: `${ringPx}px`,
-                      height: `${ringPx}px`,
-                    }}
-                  />
-                );
-              })()}
+              {/* Live Display-Scaled Brush Diameter Cursor Ring (zero-rerender DOM positioning) */}
+              {isBrushLikeTool && !spacePressed && (
+                <div
+                  ref={brushCursorRef}
+                  className="absolute rounded-full border border-white/85 shadow-[0_0_0_1px_rgba(0,0,0,0.65)] pointer-events-none z-10 -translate-x-1/2 -translate-y-1/2"
+                  style={{ display: 'none' }}
+                />
+              )}
 
               {/* Eyedropper Magnified 9x9 Loupe HUD */}
               {activeTool === 'eyedropper' && hoverPos && loupeInfo && (
@@ -4943,11 +5525,15 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         const dy = Math.round((rulerMeasure.y2 - rulerMeasure.y1) * activeDoc.height);
         const len = Math.round(Math.hypot(dx, dy));
         const angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        const unit = activeDoc.displayUnit ?? 'px';
+        const dpi = activeDoc.dpi ?? DEFAULT_DOCUMENT_DPI;
         return (
           <div className="absolute bottom-3 left-3 z-30 flex items-center gap-2 px-3 py-1 rounded-md bg-zinc-900/90 text-xs text-sky-300 border border-sky-500/40 font-mono-nums shadow-lg">
             <span>ΔX {dx}px</span>
             <span>ΔY {dy}px</span>
-            <span className="text-white font-semibold">L {len}px</span>
+            <span className="text-white font-semibold">
+              L {len}px{unit !== 'px' ? ` (${formatUnitValue(len, unit, dpi)})` : ''}
+            </span>
             <span>{angle}°</span>
             {len >= 4 && (
               <button

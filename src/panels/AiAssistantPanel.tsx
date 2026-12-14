@@ -30,7 +30,8 @@ export const AiAssistantPanel: React.FC = () => {
     performBackgroundReplacement,
     performObjectRemoval,
     performSkyReplacement,
-    performUpscale2x,
+    performResolutionEnhance,
+    setResolutionModalOpen,
     performAiInstruction,
     performAiDescribe,
     askAiAssistant,
@@ -94,7 +95,7 @@ export const AiAssistantPanel: React.FC = () => {
       {/* Offline Pixel AI Tools */}
       <div className="space-y-2">
         <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-          Cutout, Healing & Resolution (Works Offline)
+          Cutout, Healing &amp; Resolution (Works Offline)
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -114,12 +115,12 @@ export const AiAssistantPanel: React.FC = () => {
             <span>Remove Object</span>
           </button>
           <button
-            onClick={performUpscale2x}
+            onClick={() => setResolutionModalOpen(true)}
             disabled={!activeDoc || isProcessingAi}
-            className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
+            className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-left flex items-center gap-2 disabled:opacity-40"
           >
             <Maximize2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span>Upscale 2× Detail</span>
+            <span className="font-semibold text-amber-500">AI Resolution Studio…</span>
           </button>
           <button
             onClick={() => runAutoEnhance('balanced')}
@@ -129,6 +130,28 @@ export const AiAssistantPanel: React.FC = () => {
             <Wand2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span>AI Color Balance</span>
           </button>
+        </div>
+
+        {/* Quick Resolution Presets */}
+        <div className="pt-1">
+          <div className="text-[11px] text-zinc-500 mb-1">Quick Super-Resolution</div>
+          <div className="grid grid-cols-3 gap-1">
+            {([
+              { label: '2× HD', opts: { scale: '2x', presetId: 'hd-clarity' } },
+              { label: '4× Ultra', opts: { scale: '4x', presetId: 'ultra-4k-cinema' } },
+              { label: 'Portrait HD', opts: { scale: '2x', presetId: 'portrait-recover' } },
+            ] as const).map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => performResolutionEnhance(item.opts)}
+                disabled={!activeDoc || isProcessingAi}
+                className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[11px] font-medium disabled:opacity-40"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Background Replacement */}

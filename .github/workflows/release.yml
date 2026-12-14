@@ -87,6 +87,21 @@ jobs:
               fs.writeFileSync(p, xml);
             '
           fi
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+          LOGO_SRC="public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png"
+          if [ -f "$LOGO_SRC" ]; then
+            for entry in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+              DENSITY="${entry%%:*}"
+              SIZE="${entry##*:}"
+              RES_DIR="android/app/src/main/res/mipmap-${DENSITY}"
+              mkdir -p "$RES_DIR"
+              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher.png"
+              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher_round.png"
+              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher_foreground.png"
+            done
+          fi
           npx --yes cap sync android
           cd android
           chmod +x gradlew
@@ -134,7 +149,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "src-tauri/icons/icon.ico")) {
-            npx tauri icon src-tauri/icons/icon.png
+            npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis

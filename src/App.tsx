@@ -11,10 +11,13 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CameraCaptureModal } from './components/CameraCaptureModal';
 import { LiquifyModal, NewDocumentModal, CanvasSizeModal, ImageSizeModal } from './components/PhotoshopModals';
+import { ResolutionEnhanceModal } from './components/ResolutionEnhanceModal';
 import { SelectAndMaskModal } from './components/SelectAndMaskModal';
 import { RawDevelopModal } from './components/RawDevelopModal';
 import { MultiPhotoMergeModal } from './components/MultiPhotoMergeModal';
+import { PrintModal } from './components/PrintModal';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
+import { OfflineIndicator } from './components/PWAPrompts';
 
 const WorkspaceRouter: React.FC = () => {
   const { isAndroidLayout, toastMessage } = useEditor();
@@ -33,11 +36,14 @@ const WorkspaceRouter: React.FC = () => {
       <CameraCaptureModal />
       <NewDocumentModal />
       <ImageSizeModal />
+      <ResolutionEnhanceModal />
       <CanvasSizeModal />
       <LiquifyModal />
       <SelectAndMaskModal />
       <RawDevelopModal />
       <MultiPhotoMergeModal />
+      <PrintModal />
+      <OfflineIndicator />
 
       {toastMessage && (
         <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-950 text-xs font-medium shadow-2xl border border-zinc-700/40 pointer-events-none">

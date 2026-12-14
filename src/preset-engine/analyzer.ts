@@ -1,4 +1,5 @@
 import {
+  AiResolutionAnalysis,
   AutoCropSuggestion,
   AutoEnhanceMode,
   CropRect,
@@ -555,3 +556,82 @@ export function computeAutoCropSuggestions(
     suggestions,
   };
 }
+
+/**
+ * Offline pixel-metrics resolution & sharpness analyzer recommending super-resolution scale and preset.
+ */
+export function analyzeResolutionLocally(
+  metrics: ImageMetrics,
+  width: number,
+  height: number
+): AiResolutionAnalysis {
+  const longEdge = Math.max(width, height);
+  const sharpnessScore = Math.max(
+    12,
+    Math.min(96, Math.round(metrics.edgeDetail * 2.4 + metrics.contrastSpread * 0.35))
+  );
+
+  let recommendedScale: AiResolutionAnalysis['recommendedScale'] = '2x';
+  if (longEdge < 720) recommendedScale = '4x';
+  else if (longEdge < 1800) recommendedScale = '2x';
+  else if (longEdge < 3200) recommendedScale = '4k';
+  else recommendedScale = '1x';
+
+  const isPortrait = metrics.skinToneRatio > 0.14;
+  const isSoft = sharpnessScore < 42;
+  const isHighContrastGraphic = metrics.edgeDetail > 26 && metrics.avgSaturation < 0.18;
+
+  let recommendedPresetId: AiResolutionAnalysis['recommendedPresetId'] = 'hd-clarity';
+  let detailBoost = 62;
+  let denoisePrepass = 26;
+  let haloSuppression = 74;
+  let microContrast = 38;
+  let subjectFocus = 'General Photography';
+  let artifactSeverity = isSoft ? 'Moderate Softness / Compression' : 'Clean Source Detail';
+
+  if (isHighContrastGraphic) {
+    recommendedPresetId = 'text-crisp';
+    detailBoost = 82;
+    denoisePrepass = 18;
+    haloSuppression = 86;
+    microContrast = 52;
+    subjectFocus = 'Typography / Graphics';
+  } else if (isPortrait) {
+    recommendedPresetId = 'portrait-recover';
+    detailBoost = isSoft ? 56 : 46;
+    denoisePrepass = metrics.avgLuminance < 95 ? 56 : 42;
+    haloSuppression = 84;
+    microContrast = 24;
+    subjectFocus = 'Portrait / Skin & Eyes';
+  } else if (isSoft && longEdge >= 1600) {
+    recommendedPresetId = 'photo-restore';
+    detailBoost = 70;
+    denoisePrepass = 58;
+    haloSuppression = 78;
+    microContrast = 34;
+    subjectFocus = 'Soft Focus Restoration';
+    artifactSeverity = 'Soft Focus / Compression Halo';
+  } else if (recommendedScale === '4k') {
+    recommendedPresetId = 'ultra-4k-cinema';
+    detailBoost = 72;
+    denoisePrepass = 30;
+    haloSuppression = 74;
+    microContrast = 44;
+    subjectFocus = 'High-Res UHD Mastering';
+  }
+
+  return {
+    recommendedScale,
+    recommendedPresetId,
+    detailBoost,
+    denoisePrepass,
+    haloSuppression,
+    microContrast,
+    sharpnessScore,
+    artifactSeverity,
+    subjectFocus,
+    explanation: `Detected ${width}×${height} source (${sharpnessScore}/100 acuity, ${subjectFocus.toLowerCase()}). Recommended ${recommendedScale.toUpperCase()} Catmull-Rom super-resolution with ${denoisePrepass}% pre-denoise and ${haloSuppression}% anti-ringing guard.`,
+    source: 'local',
+  };
+}
+

@@ -403,8 +403,8 @@ export async function parsePsdToDocument(
   }
 
   const channels = view.getUint16(12, false);
-  const height = Math.max(1, Math.min(8192, view.getUint32(14, false)));
-  const width = Math.max(1, Math.min(8192, view.getUint32(18, false)));
+  const height = Math.max(1, Math.min(20000, view.getUint32(14, false)));
+  const width = Math.max(1, Math.min(20000, view.getUint32(18, false)));
   const depth = view.getUint16(22, false);
   const colorMode = view.getUint16(24, false);
 

@@ -12,7 +12,7 @@ export interface SamplePhotoAsset {
   exif?: ExifMetadata;
 }
 
-export const BRAND_EMBLEM_URL = '/src/assets/images/photo_master_emblem_1796617115499.jpg';
+export const BRAND_EMBLEM_URL = '/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png';
 
 export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
   {
@@ -112,14 +112,97 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
   },
 ];
 
+const MAX_DECODED_IMAGE_CACHE = 32;
+const decodedImageCache = new Map<string, Promise<HTMLImageElement>>();
+
+export function clearDecodedImageCache(): void {
+  decodedImageCache.clear();
+}
+
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
+  const existing = decodedImageCache.get(src);
+  if (existing) {
+    // Touch LRU entry so frequently edited document sources stay warm
+    decodedImageCache.delete(src);
+    decodedImageCache.set(src, existing);
+    return existing;
+  }
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
+    img.onload = async () => {
+      if (typeof img.decode === 'function') {
+        try {
+          await img.decode();
+        } catch {
+          // Safe fallback in headless or data-URL environments where decode rejects
+        }
+      }
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      decodedImageCache.delete(src);
+      reject(err);
+    };
     img.src = src;
   });
+
+  decodedImageCache.set(src, promise);
+  if (decodedImageCache.size > MAX_DECODED_IMAGE_CACHE) {
+    const oldestKey = decodedImageCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      decodedImageCache.delete(oldestKey);
+    }
+  }
+  return promise;
+}
+
+/**
+ * Encodes a canvas cleanly without blocking the main thread with synchronous PNG serialization when toBlob is available.
+ * Safely falls back to canvas.toDataURL in synchronous/headless DOM environments.
+ */
+export async function canvasToDataUrlAsync(
+  canvas: HTMLCanvasElement,
+  mimeType = 'image/png',
+  quality?: number
+): Promise<string> {
+  if (
+    canvas.width > 0 &&
+    canvas.height > 0 &&
+    typeof canvas.toBlob === 'function' &&
+    typeof FileReader !== 'undefined' &&
+    canvas.getContext('2d') !== null
+  ) {
+    try {
+      const blob = await new Promise<Blob | null>((resolve) => {
+        let settled = false;
+        const finish = (b: Blob | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(b);
+        };
+        const timer = window.setTimeout(() => finish(null), 1500);
+        try {
+          canvas.toBlob((b) => finish(b), mimeType, quality);
+        } catch {
+          finish(null);
+        }
+      });
+      if (blob && blob.size > 0) {
+        return await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error ?? new Error('Failed to encode canvas blob'));
+          reader.readAsDataURL(blob);
+        });
+      }
+    } catch {
+      // Fall through to synchronous toDataURL fallback
+    }
+  }
+  return canvas.toDataURL(mimeType, quality);
 }
 
 export async function urlToDataUrl(url: string, maxDim = 2048): Promise<{ dataUrl: string; width: number; height: number }> {
@@ -138,7 +221,7 @@ export async function urlToDataUrl(url: string, maxDim = 2048): Promise<{ dataUr
   if (!ctx) throw new Error('Canvas 2D context unavailable');
   ctx.drawImage(img, 0, 0, w, h);
   return {
-    dataUrl: canvas.toDataURL('image/png'),
+    dataUrl: await canvasToDataUrlAsync(canvas, 'image/png'),
     width: w,
     height: h,
   };

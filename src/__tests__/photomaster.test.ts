@@ -16,11 +16,22 @@ import {
   applyLiquifyWarpAsync,
   applyOutputSharpenAsync,
   computeSelectAndMaskAsync,
+  enhanceResolutionAsync,
+  eraseBackgroundStrokeAsync,
+  removeBackgroundAsync,
+  removeObjectInpaintAsync,
+  replaceSkyAsync,
+  synthesizeColorReplacementAsync,
   synthesizeHealingAsync,
+  synthesizeMixerBrushAsync,
 } from '../preset-engine/workerClient';
+import { canUseFastWebGLPath } from '../preset-engine/webglEngine';
+import { BRAND_EMBLEM_URL, clearDecodedImageCache } from '../services/samplePhotos';
+import { shouldRegisterServiceWorker } from '../hooks/usePWA';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
   analyzeImageMetrics,
+  analyzeResolutionLocally,
   computeAutoCropSuggestions,
   computeAutoEnhance,
   extractImageMetadata,
@@ -42,18 +53,36 @@ import {
   computeFloodFillRegion,
   computeSelectAndMaskBuffer,
   computeWaveformAndParade,
+  enhanceResolutionBuffer,
+  eraseBackgroundStrokeBuffer,
   isPointInSelection,
   mapDisplayNormToDocNorm,
   measureLayerBoundingBox,
   rasterizeBezierSelectionMask,
+  removeBackgroundBuffer,
+  removeObjectInpaintBuffer,
+  replaceSkyBuffer,
+  RESOLUTION_ENHANCE_PRESETS,
+  resolveTargetResolutionDimensions,
   rgbToHsbCmyk,
   solveHomographyMatrix,
+  synthesizeColorReplacementBuffer,
   synthesizeHealingLayerBuffer,
+  synthesizeMixerBrushBuffer,
   synthesizeRetouchLayerBuffer,
   synthesizeSharpenLayerBuffer,
   synthesizeSmudgeLayerBuffer,
   warpPerspectiveBuffer,
 } from '../services/pixelTools';
+import {
+  computePrintLayoutCells,
+  DEFAULT_PRINT_SETTINGS,
+  evaluatePrintQuality,
+  inchesToMm,
+  mmToInches,
+  PRINT_PAPER_PRESETS,
+  resolvePrintSheetDimensions,
+} from '../services/printEngine';
 import {
   BUILTIN_BATCH_RECIPES,
   buildBatchDocument,
@@ -69,6 +98,20 @@ import {
 import { extractExifFromJpegBytes, formatExifSummary, injectExifIntoJpegBytes } from '../services/exif';
 import { summarizeHistoryEntry } from '../panels/HistoryPanel';
 import { computeRgbHistogram } from '../components/RgbHistogram';
+import {
+  clampBlankBackingDimensions,
+  convertLengthUnit,
+  MAX_DOCUMENT_DIM,
+  pixelsToUnit,
+  UNIVERSAL_DOCUMENT_PRESETS,
+  unitToPixels,
+} from '../services/documentUnits';
+import {
+  computePrecisionSnap,
+  DEFAULT_SNAP_MODES,
+  projectPointOntoSegment,
+  segmentIntersection,
+} from '../services/snapEngine';
 import { autoBlendLayerStack, computeLayerPixelStats } from '../layers/autoBlend';
 import { collectLayerSubtreeIds } from '../layers/compositor';
 import { resolveThemeMode } from '../services/theme';
@@ -1889,4 +1932,658 @@ describe('Universal Batch Photo Processing Engine', () => {
     expect(afterDelete.some((r) => r.id === saved.id)).toBe(false);
   });
 });
+
+describe('AI Super-Resolution & Clarity Enhancement Engine', () => {
+  it('ships Resolution & Clarity presets in BUILTIN_PRESETS and 5 Super-Resolution profiles', () => {
+    const resPresets = BUILTIN_PRESETS.filter((p) => p.category === 'Resolution & Clarity');
+    expect(resPresets.length).toBeGreaterThanOrEqual(6);
+    expect(PRESET_CATEGORIES).toContain('Resolution & Clarity');
+    expect(RESOLUTION_ENHANCE_PRESETS.map((p) => p.id)).toEqual([
+      'hd-clarity',
+      'portrait-recover',
+      'text-crisp',
+      'photo-restore',
+      'ultra-4k-cinema',
+    ]);
+  });
+
+  it('computes exact target dimensions across 1x, 1.5x, 2x, 4x, and 4K UHD with safe 4096px clamp', () => {
+    expect(resolveTargetResolutionDimensions(800, 600, '1x')).toEqual({ width: 800, height: 600 });
+    expect(resolveTargetResolutionDimensions(800, 600, '1.5x')).toEqual({ width: 1200, height: 900 });
+    expect(resolveTargetResolutionDimensions(800, 600, '2x')).toEqual({ width: 1600, height: 1200 });
+    expect(resolveTargetResolutionDimensions(800, 600, '4x')).toEqual({ width: 3200, height: 2400 });
+    expect(resolveTargetResolutionDimensions(1600, 800, '4k')).toEqual({ width: 3840, height: 1920 });
+    // Clamps extreme 4x enlargements safely to 4096px longest edge
+    expect(resolveTargetResolutionDimensions(2000, 1000, '4x')).toEqual({ width: 4096, height: 2048 });
+  });
+
+  it('upscales RGBA buffers cleanly via Catmull-Rom 4x4 + bilateral pre-denoise + anti-ringing detail synthesis', () => {
+    const w = 16;
+    const h = 16;
+    // Step-edge image (left half dark [40], right half bright [200]) with noise speckle at (3,8)
+    const src = makeSyntheticBuffer(w, h, [40, 40, 40, 255]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 8; x < w; x++) {
+        const i = (y * w + x) * 4;
+        src[i] = 200;
+        src[i + 1] = 200;
+        src[i + 2] = 200;
+      }
+    }
+    src[(8 * w + 3) * 4] = 85;
+    src[(8 * w + 3) * 4 + 1] = 85;
+    src[(8 * w + 3) * 4 + 2] = 85;
+
+    const out2x = enhanceResolutionBuffer(src, w, h, {
+      scale: '2x',
+      presetId: 'text-crisp',
+      detailBoost: 80,
+      denoisePrepass: 65,
+      haloSuppression: 90,
+      microContrast: 40,
+    });
+    expect(out2x.width).toBe(32);
+    expect(out2x.height).toBe(32);
+    expect(out2x.data.length).toBe(32 * 32 * 4);
+
+    // Pre-denoise attenuates isolated flat-region noise speckle instead of magnifying it
+    const smoothedPixelR = out2x.data[(16 * 32 + 6) * 4];
+    expect(smoothedPixelR).toBeLessThan(76);
+
+    // Anti-ringing clamp prevents massive overshoots above 255 or drops below 0
+    for (let i = 0; i < out2x.data.length; i += 4) {
+      expect(out2x.data[i]).toBeGreaterThanOrEqual(0);
+      expect(out2x.data[i]).toBeLessThanOrEqual(255);
+    }
+
+    // Left stays dark, right stays bright
+    expect(out2x.data[(16 * 32 + 2) * 4]).toBeLessThan(55);
+    expect(out2x.data[(16 * 32 + 26) * 4]).toBeGreaterThan(190);
+  });
+
+  it('analyzes image metrics locally to recommend portrait, text, or 4x super-resolution presets', () => {
+    const portraitRec = analyzeResolutionLocally(
+      {
+        avgLuminance: 90,
+        contrastSpread: 32,
+        highlightClipRatio: 0.01,
+        shadowCrushRatio: 0.05,
+        warmthBalance: 12,
+        avgSaturation: 0.38,
+        skinToneRatio: 0.28,
+        greenRatio: 0.04,
+        blueSkyRatio: 0.05,
+        edgeDetail: 10,
+      },
+      640,
+      480
+    );
+    expect(portraitRec.source).toBe('local');
+    expect(portraitRec.recommendedScale).toBe('4x');
+    expect(portraitRec.recommendedPresetId).toBe('portrait-recover');
+
+    const textRec = analyzeResolutionLocally(
+      {
+        avgLuminance: 185,
+        contrastSpread: 65,
+        highlightClipRatio: 0.1,
+        shadowCrushRatio: 0.02,
+        warmthBalance: 0,
+        avgSaturation: 0.06,
+        skinToneRatio: 0.01,
+        greenRatio: 0,
+        blueSkyRatio: 0,
+        edgeDetail: 34,
+      },
+      1200,
+      900
+    );
+    expect(textRec.recommendedScale).toBe('2x');
+    expect(textRec.recommendedPresetId).toBe('text-crisp');
+  });
+});
+
+describe('Universal Print & Prepress Engine', () => {
+  it('provides global ISO, ANSI, and Photo paper standards with exact metric/imperial conversions', () => {
+    const ids = new Set(PRINT_PAPER_PRESETS.map((p) => p.id));
+    expect(ids.has('iso-a4')).toBe(true);
+    expect(ids.has('iso-a3')).toBe(true);
+    expect(ids.has('ansi-letter')).toBe(true);
+    expect(ids.has('photo-4x6')).toBe(true);
+    expect(ids.has('photo-12x18')).toBe(true);
+
+    expect(inchesToMm(1)).toBeCloseTo(25.4, 4);
+    expect(mmToInches(25.4)).toBeCloseTo(1, 4);
+
+    // US Letter landscape auto-matched for wide landscape photo at 300 DPI with 3mm bleed
+    const sheet = resolvePrintSheetDimensions(
+      {
+        ...DEFAULT_PRINT_SETTINGS,
+        paperId: 'ansi-letter',
+        orientation: 'auto',
+        dpi: 300,
+        bleedMm: 3,
+      },
+      2400,
+      1600
+    );
+    expect(sheet.effectiveOrientation).toBe('landscape');
+    expect(sheet.widthMm).toBeCloseTo(279.4, 1);
+    expect(sheet.heightMm).toBeCloseTo(215.9, 1);
+    expect(sheet.widthIn).toBeCloseTo(11, 2);
+    expect(sheet.heightIn).toBeCloseTo(8.5, 2);
+    // Exact PDF MediaBox points including 6mm total bleed
+    expect(sheet.widthPt).toBeCloseTo(((279.4 + 6) / 25.4) * 72, 0);
+  });
+
+  it('computes single borderless fill, actual size @ DPI, and non-overlapping 4-Up contact grid cells', () => {
+    const a4Sheet = resolvePrintSheetDimensions(
+      {
+        ...DEFAULT_PRINT_SETTINGS,
+        paperId: 'iso-a4',
+        orientation: 'portrait',
+        marginPreset: 'standard',
+      },
+      1200,
+      1800
+    );
+
+    // 4-Up Grid yields 4 distinct cells in 2 columns x 2 rows
+    const gridCells = computePrintLayoutCells(
+      [
+        { width: 1200, height: 1800 },
+        { width: 1800, height: 1200 },
+      ],
+      {
+        ...DEFAULT_PRINT_SETTINGS,
+        paperId: 'iso-a4',
+        orientation: 'portrait',
+        layoutMode: 'contact-4up',
+      },
+      a4Sheet
+    );
+    expect(gridCells).toHaveLength(4);
+    // Row 0 Col 1 sits cleanly to the right of Row 0 Col 0
+    expect(gridCells[1].cellX).toBeGreaterThan(gridCells[0].cellX + gridCells[0].cellW);
+    // Row 1 Col 0 sits cleanly below Row 0 Col 0
+    expect(gridCells[2].cellY).toBeGreaterThan(gridCells[0].cellY + gridCells[0].cellH);
+
+    // Borderless Fill covers the entire sheet edges
+    const fillCells = computePrintLayoutCells(
+      [{ width: 1600, height: 1000 }],
+      {
+        ...DEFAULT_PRINT_SETTINGS,
+        paperId: 'photo-4x6',
+        orientation: 'landscape',
+        marginPreset: 'borderless',
+        scaleMode: 'fill',
+      },
+      resolvePrintSheetDimensions(
+        {
+          ...DEFAULT_PRINT_SETTINGS,
+          paperId: 'photo-4x6',
+          orientation: 'landscape',
+          marginPreset: 'borderless',
+        },
+        1600,
+        1000
+      )
+    );
+    expect(fillCells).toHaveLength(1);
+    expect(fillCells[0].cropMode).toBe('cover');
+    expect(fillCells[0].printedWidthIn).toBeCloseTo(6, 1);
+    expect(fillCells[0].printedHeightIn).toBeCloseTo(4, 1);
+  });
+
+  it('evaluates effective print PPI accurately and resolves Ctrl+P shortcut', () => {
+    const crisp = evaluatePrintQuality(2400, 3000, 8, 10);
+    expect(crisp.effectivePpi).toBe(300);
+    expect(crisp.rating).toBe('optimal');
+    expect(crisp.needsUpscale).toBe(false);
+
+    const low = evaluatePrintQuality(800, 600, 18, 12);
+    expect(low.effectivePpi).toBeLessThan(75);
+    expect(low.rating).toBe('low');
+    expect(low.needsUpscale).toBe(true);
+
+    expect(
+      resolveKeyboardShortcut({ key: 'p', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false })
+    ).toEqual({ handled: true, action: 'print' });
+  });
+});
+
+describe('Performance Acceleration & Upgraded Studio Tool Kernels', () => {
+  it('routes HSL, Tone Curve, Split Toning, 3D LUT, and Grain to WebGL fast path while keeping spatial ops on CPU/worker', () => {
+    clearDecodedImageCache();
+
+    expect(
+      canUseFastWebGLPath({
+        ...DEFAULT_PARAMETERS,
+        exposure: 15,
+        hsl: { ...DEFAULT_HSL_MIXER, blues: { hue: 8, saturation: 20, luminance: -5 } },
+        toneCurve: {
+          ...DEFAULT_TONE_CURVE,
+          rgb: [
+            { x: 0, y: 0 },
+            { x: 0.5, y: 0.62 },
+            { x: 1, y: 1 },
+          ],
+        },
+        splitToning: {
+          ...DEFAULT_PARAMETERS.splitToning,
+          shadowHue: 220,
+          shadowSaturation: 25,
+        },
+        grain: 18,
+        lut3d: { name: 'Test', size: 2, data: new Array(24).fill(0.5) },
+      })
+    ).toBe(true);
+
+    expect(canUseFastWebGLPath({ ...DEFAULT_PARAMETERS, clarity: 25 })).toBe(false);
+    expect(
+      canUseFastWebGLPath({
+        ...DEFAULT_PARAMETERS,
+        creative: { ...DEFAULT_PARAMETERS.creative, blur: 10 },
+      })
+    ).toBe(false);
+    expect(canUseFastWebGLPath({ ...DEFAULT_PARAMETERS, denoise: 20 })).toBe(false);
+    expect(
+      canUseFastWebGLPath({
+        ...DEFAULT_PARAMETERS,
+        lensCorrection: { enabled: true, distortion: 10, chromaticAberration: 0, vignetteCorrection: 0 },
+      })
+    ).toBe(false);
+  });
+
+  it('executes Background Eraser color tolerance cutout, luminance-preserving Color Replacement, and wet Mixer Brush', () => {
+    const w = 20;
+    const h = 20;
+    // Left half blue background [40, 120, 230], right half warm orange subject [235, 130, 35]
+    const img = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (x < 10) {
+          img[i] = 40;
+          img[i + 1] = 120;
+          img[i + 2] = 230;
+        } else {
+          img[i] = 235;
+          img[i + 1] = 130;
+          img[i + 2] = 35;
+        }
+        img[i + 3] = 255;
+      }
+    }
+
+    // Background Eraser centered near seam (x=0.45 -> x=9 in blue bg) with tight tolerance protects orange foreground
+    const bgErased = eraseBackgroundStrokeBuffer(img, w, h, [{ x: 0.45, y: 0.5 }], 14, 24);
+    expect(bgErased[(10 * w + 7) * 4 + 3]).toBeGreaterThan(200); // Blue background punched into eraser matte
+    expect(bgErased[(10 * w + 13) * 4 + 3]).toBeLessThan(40); // Orange foreground protected outside tolerance
+
+    // Color Replacement targeting blue half with bright green [30, 210, 60]
+    const colorReplaced = synthesizeColorReplacementBuffer(
+      img,
+      w,
+      h,
+      [{ x: 0.25, y: 0.5 }, { x: 0.55, y: 0.5 }],
+      14,
+      100,
+      [30, 210, 60],
+      35
+    );
+    const leftChangedIdx = (10 * w + 5) * 4;
+    const rightProtectedIdx = (10 * w + 13) * 4;
+    expect(colorReplaced[leftChangedIdx + 3]).toBeGreaterThan(200);
+    expect(colorReplaced[leftChangedIdx + 1]).toBeGreaterThan(colorReplaced[leftChangedIdx + 2]);
+    // Orange side stays untouched by blue color replacement
+    expect(colorReplaced[rightProtectedIdx + 3]).toBe(0);
+
+    // Mixer Brush picks up canvas blue at left and mixes toward red [240, 40, 40] along stroke
+    const mixed = synthesizeMixerBrushBuffer(
+      img,
+      w,
+      h,
+      [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }],
+      10,
+      100,
+      60,
+      [240, 40, 40]
+    );
+    const startIdx = (10 * w + 4) * 4;
+    const endIdx = (10 * w + 16) * 4;
+    expect(mixed[startIdx + 3]).toBeGreaterThan(200);
+    expect(mixed[endIdx + 3]).toBeGreaterThan(200);
+    // Start has stronger sampled blue reservoir than stroke end
+    expect(mixed[startIdx + 2]).toBeGreaterThan(mixed[endIdx + 2]);
+    // End has stronger loaded red pigment than stroke start
+    expect(mixed[endIdx]).toBeGreaterThan(mixed[startIdx]);
+  });
+
+  it('runs pure buffer & async worker fallback pipelines for BG removal, Sky replace, Object Inpaint, and Super-Res', async () => {
+    const w = 16;
+    const h = 16;
+    const img = makeSyntheticBuffer(w, h, [160, 180, 220, 255]);
+    // Put darker subject center
+    for (let y = 5; y <= 11; y++) {
+      for (let x = 5; x <= 11; x++) {
+        const idx = (y * w + x) * 4;
+        img[idx] = 195;
+        img[idx + 1] = 110;
+        img[idx + 2] = 65;
+      }
+    }
+
+    const bgRemoved = removeBackgroundBuffer(img, w, h);
+    expect(bgRemoved).toHaveLength(w * h * 4);
+    expect(bgRemoved[(8 * w + 8) * 4 + 3]).toBeGreaterThan(bgRemoved[3]);
+
+    const skyReplaced = replaceSkyBuffer(img, w, h, 'golden-sunset');
+    expect(skyReplaced).toHaveLength(w * h * 4);
+    // Top row blends toward deep twilight slate and mid-sky row receives warm sunset gold shift
+    expect(skyReplaced[0]).not.toBe(img[0]);
+    expect(skyReplaced[(6 * w) * 4]).toBeGreaterThan(img[0]);
+
+    const inpainted = removeObjectInpaintBuffer(img, w, h, {
+      x: 0.3,
+      y: 0.3,
+      width: 0.4,
+      height: 0.4,
+      shape: 'rect',
+    });
+    expect(inpainted).toHaveLength(w * h * 4);
+
+    // Async workerClient wrappers resolve identically in jsdom fallback mode
+    const [
+      asyncBg,
+      asyncSky,
+      asyncInpaint,
+      asyncBgErase,
+      asyncColorRep,
+      asyncMix,
+      asyncRes,
+    ] = await Promise.all([
+      removeBackgroundAsync(img, w, h),
+      replaceSkyAsync(img, w, h, 'azure-day'),
+      removeObjectInpaintAsync(img, w, h, { x: 0.3, y: 0.3, width: 0.4, height: 0.4, shape: 'rect' }),
+      eraseBackgroundStrokeAsync(img, w, h, [{ x: 0.1, y: 0.1 }], 6, 25),
+      synthesizeColorReplacementAsync(img, w, h, [{ x: 0.5, y: 0.5 }], 8, 90, [40, 200, 90], 30),
+      synthesizeMixerBrushAsync(img, w, h, [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }], 8, 90, 50, [220, 60, 40]),
+      enhanceResolutionAsync(img, w, h, {
+        scale: '2x',
+        presetId: 'hd-clarity',
+        detailBoost: 50,
+        haloSuppression: 50,
+        denoisePrepass: 20,
+        microContrast: 25,
+      }),
+    ]);
+
+    expect(asyncBg).toHaveLength(w * h * 4);
+    expect(asyncSky).toHaveLength(w * h * 4);
+    expect(asyncInpaint).toHaveLength(w * h * 4);
+    expect(asyncBgErase).toHaveLength(w * h * 4);
+    expect(asyncColorRep).toHaveLength(w * h * 4);
+    expect(asyncMix).toHaveLength(w * h * 4);
+    expect(asyncRes.width).toBe(w * 2);
+    expect(asyncRes.height).toBe(h * 2);
+    expect(asyncRes.data).toHaveLength(w * 2 * h * 2 * 4);
+  });
+
+  it('executes creative High Pass detail extraction and Watercolor pigment wash engines', () => {
+    expect(BRAND_EMBLEM_URL).toBe('/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(shouldRegisterServiceWorker('https:', false, false)).toBe(true);
+    expect(shouldRegisterServiceWorker('http:', false, false)).toBe(true);
+    expect(shouldRegisterServiceWorker('tauri:', true, false)).toBe(false);
+    expect(shouldRegisterServiceWorker('capacitor:', false, true)).toBe(false);
+
+    const w = 16;
+    const h = 16;
+    const img = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const edge = x >= 8 ? 200 : 70;
+        img[i] = edge;
+        img[i + 1] = Math.min(255, edge + 20);
+        img[i + 2] = Math.max(0, edge - 25);
+        img[i + 3] = 255;
+      }
+    }
+
+    const hpOut = applyPixelPipeline(img, w, h, {
+      ...DEFAULT_PARAMETERS,
+      creative: { ...DEFAULT_PARAMETERS.creative, highPass: 40 },
+    });
+    // High Pass boosts local edge contrast across the vertical seam (x=7 darkens, x=8 brightens)
+    const leftEdgeIdx = (8 * w + 7) * 4;
+    const rightEdgeIdx = (8 * w + 8) * 4;
+    expect(hpOut[leftEdgeIdx]).toBeLessThan(img[leftEdgeIdx]);
+    expect(hpOut[rightEdgeIdx]).toBeGreaterThan(img[rightEdgeIdx]);
+    expect(
+      canUseFastWebGLPath({
+        ...DEFAULT_PARAMETERS,
+        creative: { ...DEFAULT_PARAMETERS.creative, highPass: 40 },
+      })
+    ).toBe(false);
+
+    const wcOut = applyPixelPipeline(img, w, h, {
+      ...DEFAULT_PARAMETERS,
+      creative: { ...DEFAULT_PARAMETERS.creative, watercolor: 75 },
+    });
+    expect(wcOut).toHaveLength(w * h * 4);
+    // Watercolor bleeds across boundaries and pools wet pigment edges
+    expect(wcOut[leftEdgeIdx]).not.toBe(img[leftEdgeIdx]);
+    expect(wcOut[rightEdgeIdx]).toBeLessThan(img[rightEdgeIdx]);
+    expect(
+      canUseFastWebGLPath({
+        ...DEFAULT_PARAMETERS,
+        creative: { ...DEFAULT_PARAMETERS.creative, watercolor: 75 },
+      })
+    ).toBe(false);
+  });
+});
+
+describe('Universal Document Units, Paper Sizes & 20,000px Capacity', () => {
+  it('converts px, pt, mm, cm, and in accurately across 72 and 300 DPI and includes ISO A0-A6, B0-B5, ANSI & 20K presets', () => {
+    const presetIds = new Set(UNIVERSAL_DOCUMENT_PRESETS.map((p) => p.id));
+    for (const id of ['iso-a0', 'iso-a1', 'iso-a2', 'iso-a3', 'iso-a4', 'iso-b0', 'iso-b4', 'ansi-letter', 'dig-20k']) {
+      expect(presetIds.has(id)).toBe(true);
+    }
+
+    expect(MAX_DOCUMENT_DIM).toBe(20000);
+    // 1 in === 72 pt === 25.4 mm === 2.54 cm === 300 px @ 300 DPI
+    expect(unitToPixels(1, 'in', 300)).toBe(300);
+    expect(unitToPixels(72, 'pt', 300)).toBe(300);
+    expect(unitToPixels(25.4, 'mm', 300)).toBe(300);
+    expect(unitToPixels(2.54, 'cm', 300)).toBe(300);
+    expect(unitToPixels(72, 'pt', 72)).toBe(72);
+
+    // ISO A0 (841 x 1189 mm) and ISO A4 (210 x 297 mm) at 300 DPI
+    expect(unitToPixels(841, 'mm', 300)).toBe(9933);
+    expect(unitToPixels(1189, 'mm', 300)).toBe(14043);
+    expect(unitToPixels(210, 'mm', 300)).toBe(2480);
+    expect(unitToPixels(297, 'mm', 300)).toBe(3508);
+
+    // Lossless physical unit conversion & 20,000px ceiling
+    expect(convertLengthUnit(1, 'in', 'pt', 300)).toBeCloseTo(72, 2);
+    expect(convertLengthUnit(1, 'in', 'mm', 300)).toBeCloseTo(25.4, 2);
+    expect(pixelsToUnit(600, 'in', 300)).toBeCloseTo(2, 3);
+    expect(unitToPixels(25000, 'px', 300)).toBe(20000);
+
+    // Backing raster clamps extreme 20,000x20,000 blank canvas safely for memory stability
+    expect(clampBlankBackingDimensions(20000, 20000)).toEqual({ width: 2048, height: 2048 });
+    expect(clampBlankBackingDimensions(20000, 10000)).toEqual({ width: 2048, height: 1024 });
+  });
+});
+
+describe('CAD Precision Snap Engine & Reference Lines', () => {
+  const baseSnapDoc: Pick<PhotoDocument, 'width' | 'height' | 'layers' | 'guides' | 'savedPaths' | 'artboards'> = {
+    width: 1000,
+    height: 1000,
+    guides: [{ id: 'g1', axis: 'v', position: 0.75 }],
+    savedPaths: [],
+    artboards: [],
+    layers: [
+      {
+        id: 'line-a',
+        name: 'Line A',
+        type: 'shape',
+        shapeKind: 'line',
+        visible: true,
+        opacity: 100,
+        blendMode: 'source-over',
+        locked: false,
+        x: 0.2,
+        y: 0.2,
+        width: 0.4, // ends at (0.6, 0.2), midpoint (0.4, 0.2)
+        height: 0,
+      },
+      {
+        id: 'line-b',
+        name: 'Line B',
+        type: 'shape',
+        shapeKind: 'line',
+        visible: true,
+        opacity: 100,
+        blendMode: 'source-over',
+        locked: false,
+        x: 0.4,
+        y: 0.1,
+        width: 0,
+        height: 0.4, // crosses Line A at (0.4, 0.2)
+      },
+      {
+        id: 'line-diag',
+        name: 'Diag Line',
+        type: 'shape',
+        shapeKind: 'line',
+        visible: true,
+        opacity: 100,
+        blendMode: 'source-over',
+        locked: false,
+        x: 0.1,
+        y: 0.8,
+        width: 0.4,
+        height: 0, // horizontal segment for perpendicular projection
+      },
+    ],
+  };
+
+  it('computes segment intersection and orthogonal segment projection cleanly', () => {
+    const inter = segmentIntersection({ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.2 }, { x: 0.4, y: 0.1 }, { x: 0.4, y: 0.5 });
+    expect(inter).not.toBeNull();
+    expect(inter!.x).toBeCloseTo(0.4, 4);
+    expect(inter!.y).toBeCloseTo(0.2, 4);
+
+    const proj = projectPointOntoSegment({ x: 0.3, y: 0.6 }, { x: 0.1, y: 0.8 }, { x: 0.5, y: 0.8 });
+    expect(proj).not.toBeNull();
+    expect(proj!.x).toBeCloseTo(0.3, 4);
+    expect(proj!.y).toBeCloseTo(0.8, 4);
+  });
+
+  it('snaps to Endpoint, Midpoint, Intersection, Perpendicular (with rightAngleAt), Guides, Center, Grid, and respects disabled mode', () => {
+    const commonCtx = {
+      doc: baseSnapDoc,
+      snapModes: { ...DEFAULT_SNAP_MODES, showCenterAxes: true, grid: false },
+      renderWidthPx: 1000,
+      renderHeightPx: 1000,
+      zoom: 1,
+    };
+
+    // 1. Endpoint snap near (0.6, 0.2)
+    const endSnap = computePrecisionSnap({ x: 0.596, y: 0.203 }, commonCtx);
+    expect(endSnap.didSnap).toBe(true);
+    expect(endSnap.kind).toBe('endpoint');
+    expect(endSnap.snapped.x).toBeCloseTo(0.6, 3);
+    expect(endSnap.snapped.y).toBeCloseTo(0.2, 3);
+
+    // 2. Intersection snap at (0.4, 0.2) beats midpoint at equal point
+    const interSnap = computePrecisionSnap({ x: 0.402, y: 0.202 }, commonCtx);
+    expect(interSnap.didSnap).toBe(true);
+    expect(interSnap.kind).toBe('intersection');
+    expect(interSnap.snapped.x).toBeCloseTo(0.4, 3);
+    expect(interSnap.snapped.y).toBeCloseTo(0.2, 3);
+    expect(interSnap.referenceLines.length).toBeGreaterThanOrEqual(2);
+
+    // 3. Midpoint snap on vertical Line B midpoint (0.4, 0.3)
+    const midSnap = computePrecisionSnap({ x: 0.403, y: 0.302 }, commonCtx);
+    expect(midSnap.didSnap).toBe(true);
+    expect(midSnap.kind).toBe('midpoint');
+    expect(midSnap.snapped.x).toBeCloseTo(0.4, 3);
+    expect(midSnap.snapped.y).toBeCloseTo(0.3, 3);
+
+    // 4. Perpendicular projection from anchorOrigin (0.25, 0.6) onto horizontal Line Diag y=0.8 -> foot (0.25, 0.8)
+    const perpSnap = computePrecisionSnap(
+      { x: 0.254, y: 0.797 },
+      {
+        ...commonCtx,
+        snapModes: { ...commonCtx.snapModes, midpoint: false, intersection: false, endpoint: false },
+        anchorOrigin: { x: 0.25, y: 0.6 },
+      }
+    );
+    expect(perpSnap.didSnap).toBe(true);
+    expect(perpSnap.kind).toBe('perpendicular');
+    expect(perpSnap.snapped.x).toBeCloseTo(0.25, 3);
+    expect(perpSnap.snapped.y).toBeCloseTo(0.8, 3);
+    expect(perpSnap.rightAngleAt).toBeDefined();
+    expect(perpSnap.referenceLines.some((r) => r.kind === 'perpendicular')).toBe(true);
+
+    // 5. Guide snap to v=0.75 reference guide
+    const guideSnap = computePrecisionSnap({ x: 0.747, y: 0.35 }, commonCtx);
+    expect(guideSnap.didSnap).toBe(true);
+    expect(guideSnap.kind).toBe('guide');
+    expect(guideSnap.snapped.x).toBeCloseTo(0.75, 3);
+
+    // 6. Center snap to canvas center (0.5, 0.5)
+    const centerSnap = computePrecisionSnap(
+      { x: 0.503, y: 0.498 },
+      {
+        ...commonCtx,
+        snapModes: { ...commonCtx.snapModes, guides: false, intersection: false },
+      }
+    );
+    expect(centerSnap.didSnap).toBe(true);
+    expect(centerSnap.kind).toBe('center');
+    expect(centerSnap.snapped.x).toBeCloseTo(0.5, 3);
+    expect(centerSnap.snapped.y).toBeCloseTo(0.5, 3);
+
+    // 7. Grid snap with 10 divisions
+    const gridSnap = computePrecisionSnap(
+      { x: 0.304, y: 0.696 },
+      {
+        ...commonCtx,
+        snapModes: {
+          ...commonCtx.snapModes,
+          endpoint: false,
+          midpoint: false,
+          intersection: false,
+          perpendicular: false,
+          center: false,
+          guides: false,
+          grid: true,
+          gridDivisions: 10,
+        },
+      }
+    );
+    expect(gridSnap.didSnap).toBe(true);
+    expect(gridSnap.kind).toBe('grid');
+    expect(gridSnap.snapped.x).toBeCloseTo(0.3, 3);
+    expect(gridSnap.snapped.y).toBeCloseTo(0.7, 3);
+
+    // 8. Disabled snap returns unmodified clamped point
+    const disabledSnap = computePrecisionSnap(
+      { x: 0.596, y: 0.203 },
+      { ...commonCtx, snapModes: { ...commonCtx.snapModes, enabled: false } }
+    );
+    expect(disabledSnap.didSnap).toBe(false);
+    expect(disabledSnap.kind).toBeNull();
+    expect(disabledSnap.snapped.x).toBeCloseTo(0.596, 4);
+  });
+});
+
+
+
+
+
 

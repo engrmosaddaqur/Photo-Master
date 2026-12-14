@@ -15,7 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { SAMPLE_PHOTOS } from '../services/samplePhotos';
+import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { RightPanelTab, ToolId } from '../types/editor';
 
@@ -121,8 +121,8 @@ const MORE_TUTORIALS: StudioTutorial[] = [
 const QUICK_BLANK_PRESETS = [
   { id: 'blank-1080', label: 'Square Social', dims: '1080 × 1080 px', width: 1080, height: 1080, fill: 'white' as const },
   { id: 'blank-hd', label: 'HD Widescreen', dims: '1920 × 1080 px', width: 1920, height: 1080, fill: 'dark' as const },
-  { id: 'blank-portrait', label: 'Portrait 4:5', dims: '1080 × 1350 px', width: 1080, height: 1350, fill: 'white' as const },
-  { id: 'blank-transparent', label: 'Transparent Canvas', dims: '1200 × 1200 px', width: 1200, height: 1200, fill: 'transparent' as const },
+  { id: 'blank-a4', label: 'A4 Print (300 DPI)', dims: '2480 × 3508 px · 210×297 mm', width: 2480, height: 3508, fill: 'white' as const },
+  { id: 'blank-20k', label: '20K Ultra Master', dims: '20,000 × 20,000 px', width: 20000, height: 20000, fill: 'transparent' as const },
 ];
 
 interface HomeScreenProps {
@@ -189,6 +189,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
 
       {/* LEFT PHOTOSHOP HOME SIDEBAR */}
       <aside className="w-52 sm:w-56 border-r border-zinc-200 dark:border-[#323237] bg-white dark:bg-[#232326] px-3.5 py-5 flex flex-col shrink-0 select-none">
+        <div className="flex items-center gap-2.5 px-1 pb-4 mb-3 border-b border-zinc-200 dark:border-[#35353a]">
+          <img
+            src={BRAND_EMBLEM_URL}
+            alt="PHOTO MASTER"
+            className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm border border-zinc-200/70 dark:border-zinc-700/70"
+          />
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
+              PHOTO MASTER
+            </div>
+            <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+              AI Photo Studio v1.0
+            </div>
+          </div>
+        </div>
+
         <div className="space-y-1.5">
           <button
             type="button"

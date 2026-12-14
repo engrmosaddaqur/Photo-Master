@@ -36,6 +36,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'reset-all', keys: ['Shift', 'Backspace'], action: 'Reset All Edits', description: 'Revert all adjustments to original while keeping history', category: 'Editing & History' },
   { id: 'new-doc', keys: ['Ctrl / Cmd', 'N'], action: 'New Blank Document', description: 'Create a new blank multi-layer canvas', category: 'Editing & History' },
   { id: 'save', keys: ['Ctrl / Cmd', 'S'], action: 'Save Project', description: 'Save current document locally with layers & presets', category: 'Editing & History' },
+  { id: 'print', keys: ['Ctrl / Cmd', 'P'], action: 'Print & Prepress Studio', description: 'Configure paper size, contact sheet grid, ICC color & print or export PDF', category: 'Editing & History' },
   { id: 'export', keys: ['Ctrl / Cmd', 'E'], action: 'Export Photograph', description: 'Open Export modal (JPG, PNG, WebP, TIFF, BMP, PDF)', category: 'Editing & History' },
   { id: 'split', keys: ['\\'], action: 'Toggle Before/After Split', description: 'Compare original vs. edited photo side by side', category: 'Editing & History' },
   { id: 'escape', keys: ['Esc'], action: 'Cancel Active Command', description: 'Close any open menu, modal, drawer, crop box, stroke, selection, or active tool', category: 'Editing & History' },
@@ -142,6 +143,7 @@ export interface ShortcutMatchResult {
     | 'fill-foreground'
     | 'fill-background'
     | 'export'
+    | 'print'
     | 'save'
     | 'new-document'
     | 'free-transform'
@@ -219,6 +221,9 @@ export function resolveKeyboardShortcut(params: {
   }
   if (mod && lower === 'e') {
     return { handled: true, action: 'export' };
+  }
+  if (mod && !shiftKey && lower === 'p') {
+    return { handled: true, action: 'print' };
   }
   if (mod && lower === 's') {
     return { handled: true, action: 'save' };
@@ -395,12 +400,16 @@ export const GlobalShortcuts: React.FC = () => {
     saveCurrentProject,
     exportModalOpen,
     setExportModalOpen,
+    printModalOpen,
+    setPrintModalOpen,
     batchModalOpen,
     setBatchModalOpen,
     newDocModalOpen,
     setNewDocModalOpen,
     imageSizeModalOpen,
     setImageSizeModalOpen,
+    resolutionModalOpen,
+    setResolutionModalOpen,
     canvasSizeModalOpen,
     setCanvasSizeModalOpen,
     liquifyModalOpen,
@@ -537,6 +546,9 @@ export const GlobalShortcuts: React.FC = () => {
         case 'export':
           setExportModalOpen(true);
           break;
+        case 'print':
+          setPrintModalOpen(true);
+          break;
         case 'save':
           saveCurrentProject();
           break;
@@ -617,9 +629,11 @@ export const GlobalShortcuts: React.FC = () => {
           const cancelled = [...cancelEvt.detail.cancelled];
 
           if (exportModalOpen) { setExportModalOpen(false); cancelled.push('Export'); }
+          if (printModalOpen) { setPrintModalOpen(false); cancelled.push('Print Studio'); }
           if (batchModalOpen) { setBatchModalOpen(false); cancelled.push('Batch'); }
           if (newDocModalOpen) { setNewDocModalOpen(false); cancelled.push('New Doc'); }
           if (imageSizeModalOpen) { setImageSizeModalOpen(false); cancelled.push('Image Size'); }
+          if (resolutionModalOpen) { setResolutionModalOpen(false); cancelled.push('Resolution Studio'); }
           if (canvasSizeModalOpen) { setCanvasSizeModalOpen(false); cancelled.push('Canvas Size'); }
           if (liquifyModalOpen) { setLiquifyModalOpen(false); cancelled.push('Liquify'); }
           if (selectAndMaskModalOpen) { setSelectAndMaskModalOpen(false); cancelled.push('Select & Mask'); }
@@ -797,10 +811,12 @@ export const GlobalShortcuts: React.FC = () => {
     liquifyModalOpen,
     newDocModalOpen,
     pasteClipboard,
+    printModalOpen,
     quickMaskMode,
     redo,
     resetAllEdits,
     resetFgBgColors,
+    resolutionModalOpen,
     runAutoCropAnalysis,
     runAutoEnhance,
     saveCurrentProject,
@@ -817,8 +833,10 @@ export const GlobalShortcuts: React.FC = () => {
     setClonePickMode,
     setComparisonMode,
     setExportModalOpen,
+    setPrintModalOpen,
     setFreeTransformActive,
     setImageSizeModalOpen,
+    setResolutionModalOpen,
     setIsPaintingMask,
     setLiquifyModalOpen,
     setNewDocModalOpen,

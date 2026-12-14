@@ -53,6 +53,7 @@ import {
   Pencil,
   Pipette,
   Plus,
+  Printer,
   RectangleHorizontal,
   Redo2,
   RotateCcw,
@@ -87,6 +88,7 @@ import {
 import { useEditor } from '../state/EditorContext';
 import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
+import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
@@ -111,6 +113,7 @@ import {
   GradientColorMode,
   GradientType,
   LayerItem,
+  PatternStampPreset,
   PressureCurveMode,
   ProofProfile,
   RightPanelTab,
@@ -430,6 +433,10 @@ export const DesktopWorkspace: React.FC = () => {
     setGradientType,
     gradientColorMode,
     setGradientColorMode,
+    patternPreset,
+    setPatternPreset,
+    patternScale,
+    setPatternScale,
     clonePickMode,
     setClonePickMode,
     selectionMode,
@@ -470,6 +477,9 @@ export const DesktopWorkspace: React.FC = () => {
     setShowGrid,
     snapToGuides,
     setSnapToGuides,
+    snapModes,
+    toggleSnapModeFlag,
+    addCanvasGuide,
     clearCanvasGuides,
     channelVisibility,
     setChannelVisibility,
@@ -497,6 +507,7 @@ export const DesktopWorkspace: React.FC = () => {
     showLeftToolbar,
     setShowLeftToolbar,
     setExportModalOpen,
+    openPrintModal,
     openBatchModal,
     setWorkflowModalType,
     setAboutModalOpen,
@@ -505,6 +516,7 @@ export const DesktopWorkspace: React.FC = () => {
     setCameraModalOpen,
     setNewDocModalOpen,
     setImageSizeModalOpen,
+    setResolutionModalOpen,
     setCanvasSizeModalOpen,
     setLiquifyModalOpen,
     setSelectAndMaskModalOpen,
@@ -526,6 +538,7 @@ export const DesktopWorkspace: React.FC = () => {
   const [twoColumnToolbar, setTwoColumnToolbar] = useState(false);
   const [activeWorkspaceName, setActiveWorkspaceName] = useState<'Essentials' | 'Photography' | 'Compositing' | 'Retouch'>('Essentials');
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+  const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const placeLayerInputRef = useRef<HTMLInputElement | null>(null);
   const abrInputRef = useRef<HTMLInputElement | null>(null);
@@ -545,6 +558,10 @@ export const DesktopWorkspace: React.FC = () => {
       if (brushDynamicsOpen) {
         setBrushDynamicsOpen(false);
         detail?.cancelled?.push('Brush Dynamics');
+      }
+      if (snapPopoverOpen) {
+        setSnapPopoverOpen(false);
+        detail?.cancelled?.push('Snap Options');
       }
       if (showTemplatesDrawer) {
         setShowTemplatesDrawer(false);
@@ -658,6 +675,7 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Batch Process Photos...', dividerBefore: true, action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally', shortcut: 'Ctrl+S', dividerBefore: true, action: () => { saveCurrentProject(); close(); } },
+        { label: 'Print & Prepress Studio...', shortcut: 'Ctrl+P', action: () => { openPrintModal(); close(); } },
         { label: 'Export Photograph / PSD / SVG / PDF...', shortcut: 'Ctrl+E', action: () => { setExportModalOpen(true); close(); } },
         ...SAMPLE_PHOTOS.slice(0, 3).map((s, idx) => ({
           label: `Open Sample: ${s.name}`,
@@ -691,6 +709,7 @@ export const DesktopWorkspace: React.FC = () => {
     } else if (menu === 'Image') {
       items.push(
         { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', action: () => { setImageSizeModalOpen(true); close(); } },
+        { label: 'AI Resolution Enhancer...', shortcut: 'Alt+Ctrl+U', action: () => { setResolutionModalOpen(true); close(); } },
         { label: 'Canvas Size...', shortcut: 'Alt+Ctrl+C', action: () => { setCanvasSizeModalOpen(true); close(); } },
         { label: 'Auto-Crop Composition Suggestions', dividerBefore: true, action: () => { runAutoCropAnalysis(); close(); } },
         { label: 'Auto Enhance (Natural)', action: () => { runAutoEnhance('natural'); close(); } },
@@ -711,6 +730,7 @@ export const DesktopWorkspace: React.FC = () => {
     } else if (menu === 'AI Studio') {
       items.push(
         { label: 'Open AI Studio Panel', action: () => { setRightPanelTab('ai-assistant'); close(); } },
+        { label: 'AI Resolution & Clarity Studio...', action: () => { setResolutionModalOpen(true); close(); } },
         { label: 'Batch AI Enhance Gallery...', action: () => { openBatchModal(); close(); } },
         { label: 'Recommend 5 Presets (Gemini Vision)', dividerBefore: true, action: () => { setRightPanelTab('presets'); recommendPresetsForPhoto(true); close(); } }
       );
@@ -755,7 +775,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Motion Blur', action: () => { updateManualAdjustment('creative', { blur: 6, blurType: 'motion', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Lens Blur (Bokeh)', action: () => { updateManualAdjustment('creative', { blur: 5, blurType: 'lens', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Dreamy Glow', dividerBefore: true, action: () => { applyPreset('cre-dreamy-glow', 85); close(); } },
-        { label: 'Pencil Sketch', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 85, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } }
+        { label: 'Pencil Sketch', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 85, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
+        { label: 'Watercolor Paint', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 65, highPass: 0 }); setRightPanelTab('adjustments'); close(); } }
       );
     } else if (menu === 'View') {
       items.push(
@@ -763,9 +784,16 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Zoom Out', shortcut: 'Ctrl+-', action: () => { setZoom(Math.max(0.15, Number((zoom / 1.25).toFixed(2)))); close(); } },
         { label: 'Fit / 100% Actual Pixels', shortcut: 'Ctrl+0', action: () => { setZoom(1); setPan({ x: 0, y: 0 }); close(); } },
         { label: 'Rulers & Guides', shortcut: 'Ctrl+R', dividerBefore: true, checked: showRulers, action: () => { setShowRulers(!showRulers); close(); } },
+        { label: 'Reference Lines Display', checked: snapModes.showReferenceLines, action: () => { toggleSnapModeFlag('showReferenceLines'); close(); } },
         { label: 'Pixel / Layout Grid', checked: showGrid, action: () => { setShowGrid(!showGrid); close(); } },
-        { label: 'Smart Guides Snapping', checked: snapToGuides, action: () => { setSnapToGuides(!snapToGuides); close(); } },
-        { label: 'Clear All Canvas Guides', action: () => { clearCanvasGuides(); close(); } },
+        { label: 'Snap Mode (CAD + Guides)', checked: snapToGuides, action: () => { setSnapToGuides(!snapToGuides); close(); } },
+        { label: 'Snap: Endpoint', checked: snapModes.endpoint, action: () => { toggleSnapModeFlag('endpoint'); close(); } },
+        { label: 'Snap: Midpoint', checked: snapModes.midpoint, action: () => { toggleSnapModeFlag('midpoint'); close(); } },
+        { label: 'Snap: Intersection', checked: snapModes.intersection, action: () => { toggleSnapModeFlag('intersection'); close(); } },
+        { label: 'Snap: Perpendicular', checked: snapModes.perpendicular, action: () => { toggleSnapModeFlag('perpendicular'); close(); } },
+        { label: 'Add Horizontal Reference (50%)', dividerBefore: true, action: () => { addCanvasGuide('h', 0.5); close(); } },
+        { label: 'Add Vertical Reference (50%)', action: () => { addCanvasGuide('v', 0.5); close(); } },
+        { label: 'Clear All Reference Guides', action: () => { clearCanvasGuides(); close(); } },
         { label: 'Soft Proof: sRGB (Web Standard)', dividerBefore: true, checked: proofProfile === 'srgb', action: () => { setProofProfile('srgb'); close(); } },
         { label: 'Soft Proof: Display P3', checked: proofProfile === 'display-p3', action: () => { setProofProfile('display-p3'); close(); } },
         { label: 'Soft Proof: Adobe RGB', checked: proofProfile === 'adobe-rgb', action: () => { setProofProfile('adobe-rgb'); close(); } },
@@ -951,6 +979,8 @@ export const DesktopWorkspace: React.FC = () => {
             <option value="Compositing">Workspace: Compositing</option>
             <option value="Retouch">Workspace: Retouch</option>
           </select>
+
+          <PWAInstallButton compact />
 
           <button
             onClick={() => setPlatformMode('android')}
@@ -1257,6 +1287,66 @@ export const DesktopWorkspace: React.FC = () => {
                       className="w-5 h-5 rounded cursor-pointer bg-transparent"
                     />
                   )}
+                {activeTool === 'color-replacement' && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                    Tolerance
+                    <input
+                      type="range"
+                      aria-label="Color Replacement Tolerance"
+                      min={5}
+                      max={100}
+                      value={toolTolerance}
+                      onChange={(e) => setToolTolerance(Number(e.target.value))}
+                      className="w-16 studio-slider"
+                    />
+                    <span className="font-mono-nums w-6">{toolTolerance}</span>
+                  </label>
+                )}
+                {activeTool === 'mixer-brush' && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                    Wetness
+                    <input
+                      type="range"
+                      aria-label="Mixer Brush Wetness"
+                      min={5}
+                      max={100}
+                      value={brushFlow}
+                      onChange={(e) => setBrushFlow(Number(e.target.value))}
+                      className="w-16 studio-slider"
+                    />
+                    <span className="font-mono-nums w-7">{brushFlow}%</span>
+                  </label>
+                )}
+                {activeTool === 'pattern-stamp' && (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Pattern Preset"
+                      value={patternPreset}
+                      onChange={(e) => setPatternPreset(e.target.value as PatternStampPreset)}
+                      className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                    >
+                      <option value="crosshatch">Crosshatch</option>
+                      <option value="checker">Checker</option>
+                      <option value="stripes">Stripes</option>
+                      <option value="dots">Dots</option>
+                      <option value="grid">Grid</option>
+                      <option value="carbon">Carbon</option>
+                    </select>
+                    <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+                      Scale
+                      <input
+                        type="range"
+                        aria-label="Pattern Scale"
+                        min={8}
+                        max={48}
+                        value={patternScale}
+                        onChange={(e) => setPatternScale(Number(e.target.value))}
+                        className="w-12 studio-slider"
+                      />
+                      <span className="font-mono-nums w-7">{patternScale}px</span>
+                    </label>
+                  </div>
+                )}
                 {activeTool === 'gradient' && (
                   <div className="flex items-center gap-1.5">
                     <div className="flex items-center gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded">
@@ -1502,6 +1592,36 @@ export const DesktopWorkspace: React.FC = () => {
                         className="w-5 h-5 rounded cursor-pointer bg-transparent"
                       />
                     </label>
+                    {activeTool === 'pattern-drop' && (
+                      <>
+                        <select
+                          aria-label="Pattern Drop Preset"
+                          value={patternPreset}
+                          onChange={(e) => setPatternPreset(e.target.value as PatternStampPreset)}
+                          className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                        >
+                          <option value="crosshatch">Crosshatch</option>
+                          <option value="checker">Checker</option>
+                          <option value="stripes">Stripes</option>
+                          <option value="dots">Dots</option>
+                          <option value="grid">Grid</option>
+                          <option value="carbon">Carbon</option>
+                        </select>
+                        <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+                          Scale
+                          <input
+                            type="range"
+                            aria-label="Pattern Drop Scale"
+                            min={8}
+                            max={48}
+                            value={patternScale}
+                            onChange={(e) => setPatternScale(Number(e.target.value))}
+                            className="w-12 studio-slider"
+                          />
+                          <span className="font-mono-nums w-7">{patternScale}px</span>
+                        </label>
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -2056,8 +2176,17 @@ export const DesktopWorkspace: React.FC = () => {
                 {(activeTool === 'slice' || activeTool === 'slice-select') && (
                   <>
                     <span className="text-[11px] text-zinc-500 whitespace-nowrap">
-                      {activeTool === 'slice' ? 'Drag to create web/export slice regions' : 'Click a slice to select · Backspace or Clear'}
+                      {activeTool === 'slice'
+                        ? 'Drag to create web/export slice regions'
+                        : 'Click or drag slice to reposition · Backspace deletes'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-export-slices'))}
+                      className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] whitespace-nowrap"
+                    >
+                      Export Slices
+                    </button>
                     <button
                       type="button"
                       onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-slices'))}
@@ -2277,8 +2406,146 @@ export const DesktopWorkspace: React.FC = () => {
             </div>
           )}
 
-        {/* Rulers Toggle, Comparison, Undo/Redo, Import, Save & Export */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Snap Mode, Reference Lines, Rulers Toggle, Comparison, Undo/Redo, Import, Save & Export */}
+        <div className="flex items-center gap-1 shrink-0 relative">
+          <div className="flex items-center">
+            <button
+              type="button"
+              aria-label="Toggle Snap Mode"
+              aria-pressed={snapModes.enabled}
+              onClick={() => setSnapToGuides(!snapModes.enabled)}
+              title="Toggle CAD Precision Snap Mode (Endpoint, Midpoint, Intersection, Perpendicular)"
+              className={`px-2 py-1 rounded-l-xs text-[11px] font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
+                snapModes.enabled
+                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <Magnet className="w-3 h-3" />
+              <span>Snap</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Snap & Reference Settings"
+              aria-expanded={snapPopoverOpen}
+              onClick={() => setSnapPopoverOpen((v) => !v)}
+              title="Configure Snap Modes & Reference Lines"
+              className={`px-1.5 py-1 rounded-r-xs text-[11px] border-y border-r transition-colors ${
+                snapPopoverOpen || snapModes.showReferenceLines
+                  ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <Crosshair className="w-3 h-3" />
+            </button>
+          </div>
+
+          {snapPopoverOpen && (
+            <div
+              role="dialog"
+              aria-label="Snap Mode & Reference Lines Settings"
+              className="fixed right-16 top-16 z-50 w-64 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl p-3 space-y-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-2">
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  Snap &amp; Reference Lines
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close Snap Settings"
+                  onClick={() => setSnapPopoverOpen(false)}
+                  className="text-zinc-400 hover:text-zinc-200"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['enabled', 'Snap Mode'],
+                    ['showReferenceLines', 'Ref Lines'],
+                    ['showCenterAxes', 'Center Axes'],
+                    ['showRuleOfThirds', 'Thirds Grid'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={snapModes[key]}
+                    onClick={() => toggleSnapModeFlag(key)}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-medium text-left flex items-center justify-between ${
+                      snapModes[key]
+                        ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-300'
+                        : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-500'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span>{snapModes[key] ? 'ON' : 'OFF'}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1">
+                  Object Snap Targets
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      ['endpoint', 'Endpoint', '□'],
+                      ['midpoint', 'Midpoint', '△'],
+                      ['intersection', 'Intersect', '×'],
+                      ['perpendicular', 'Perpendic.', '∟'],
+                      ['center', 'Center', '○'],
+                      ['guides', 'Guides/Ext', '◇'],
+                      ['grid', 'Grid Snap', '#'],
+                    ] as const
+                  ).map(([key, label, glyph]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={snapModes[key]}
+                      onClick={() => toggleSnapModeFlag(key)}
+                      className={`px-2 py-1 rounded-md border text-[11px] flex items-center gap-1.5 ${
+                        snapModes[key]
+                          ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-300 font-medium'
+                          : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-500'
+                      }`}
+                    >
+                      <span className="font-mono-nums text-[11px] w-3 text-center">{glyph}</span>
+                      <span className="truncate">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-1.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => addCanvasGuide('h', 0.5)}
+                  className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
+                >
+                  + H Ref
+                </button>
+                <button
+                  type="button"
+                  onClick={() => addCanvasGuide('v', 0.5)}
+                  className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
+                >
+                  + V Ref
+                </button>
+                <button
+                  type="button"
+                  onClick={clearCanvasGuides}
+                  className="py-1 px-2 rounded bg-zinc-100 dark:bg-zinc-800 hover:text-rose-400 text-[10px] font-medium"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             aria-label="Toggle Rulers"
@@ -2347,6 +2614,14 @@ export const DesktopWorkspace: React.FC = () => {
             className="px-2 py-1 rounded-xs bg-white dark:bg-[#323237] hover:bg-zinc-200 dark:hover:bg-[#3d3d44] border border-zinc-300 dark:border-[#424249] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
             <Save className="w-3 h-3" /> Save
+          </button>
+
+          <button
+            onClick={() => openPrintModal()}
+            title="Universal Print & Prepress Studio (Ctrl+P)"
+            className="px-2 py-1 rounded-xs bg-white dark:bg-[#323237] hover:bg-zinc-200 dark:hover:bg-[#3d3d44] border border-zinc-300 dark:border-[#424249] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
+          >
+            <Printer className="w-3 h-3" /> Print
           </button>
 
           <button

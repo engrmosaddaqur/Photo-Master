@@ -11,6 +11,12 @@ import {
   rasterizeBezierSelectionMask,
 } from './pixelTools';
 import { loadImageElement } from './samplePhotos';
+import {
+  clampBlankBackingDimensions,
+  MAX_DOCUMENT_DIM,
+  MAX_SAFE_RASTER_DIM,
+  MIN_DOCUMENT_DIM,
+} from './documentUnits';
 
 export type CanvasAnchor9 = 'tl' | 'tc' | 'tr' | 'ml' | 'mc' | 'mr' | 'bl' | 'bc' | 'br';
 
@@ -50,9 +56,10 @@ export function createBlankDocumentDataUrl(
   fillMode: 'white' | 'dark' | 'transparent' | 'custom',
   customColor = '#ffffff'
 ): string {
+  const safe = clampBlankBackingDimensions(width, height);
   const c = document.createElement('canvas');
-  c.width = Math.max(16, Math.round(width));
-  c.height = Math.max(16, Math.round(height));
+  c.width = safe.width;
+  c.height = safe.height;
   const ctx = c.getContext('2d');
   if (ctx) {
     if (fillMode === 'white') {
@@ -75,8 +82,12 @@ export async function resizeDataUrlImage(
   targetHeight: number
 ): Promise<string> {
   const img = await loadImageElement(sourceDataUrl);
-  const w = Math.max(16, Math.min(6000, Math.round(targetWidth)));
-  const h = Math.max(16, Math.min(6000, Math.round(targetHeight)));
+  const logicalW = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(targetWidth)));
+  const logicalH = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(targetHeight)));
+  const maxSide = Math.max(logicalW, logicalH);
+  const scale = maxSide > MAX_SAFE_RASTER_DIM ? MAX_SAFE_RASTER_DIM / maxSide : 1;
+  const w = Math.max(MIN_DOCUMENT_DIM, Math.round(logicalW * scale));
+  const h = Math.max(MIN_DOCUMENT_DIM, Math.round(logicalH * scale));
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -114,8 +125,15 @@ export async function resizeDataUrlCanvasBounds(
   fillColor: string | 'transparent'
 ): Promise<string> {
   const img = await loadImageElement(sourceDataUrl);
-  const dstW = Math.max(16, Math.min(6000, Math.round(targetWidth)));
-  const dstH = Math.max(16, Math.min(6000, Math.round(targetHeight)));
+  const logicalDstW = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(targetWidth)));
+  const logicalDstH = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(targetHeight)));
+  const maxSide = Math.max(logicalDstW, logicalDstH);
+  const backingScale = maxSide > MAX_SAFE_RASTER_DIM ? MAX_SAFE_RASTER_DIM / maxSide : 1;
+  const dstW = Math.max(MIN_DOCUMENT_DIM, Math.round(logicalDstW * backingScale));
+  const dstH = Math.max(MIN_DOCUMENT_DIM, Math.round(logicalDstH * backingScale));
+  const scaledSrcW = Math.max(1, Math.round(srcWidth * backingScale));
+  const scaledSrcH = Math.max(1, Math.round(srcHeight * backingScale));
+
   const c = document.createElement('canvas');
   c.width = dstW;
   c.height = dstH;
@@ -125,8 +143,8 @@ export async function resizeDataUrlCanvasBounds(
     ctx.fillStyle = fillColor;
     ctx.fillRect(0, 0, dstW, dstH);
   }
-  const { dx, dy } = computeCanvasAnchorOffset(srcWidth, srcHeight, dstW, dstH, anchor);
-  ctx.drawImage(img, dx, dy, srcWidth, srcHeight);
+  const { dx, dy } = computeCanvasAnchorOffset(scaledSrcW, scaledSrcH, dstW, dstH, anchor);
+  ctx.drawImage(img, dx, dy, scaledSrcW, scaledSrcH);
   return c.toDataURL('image/png');
 }
 

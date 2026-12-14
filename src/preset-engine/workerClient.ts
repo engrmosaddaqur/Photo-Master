@@ -1,11 +1,18 @@
 import { applyPixelPipeline } from './engine';
 import { applyWebGL2Grading } from './webglEngine';
-import { PresetParameters, SelectionRect } from '../types/editor';
+import { PresetParameters, ResolutionEnhanceOptions, SelectionRect } from '../types/editor';
 import type { PipelineWorkerResponse, WorkerOpRequest } from '../workers/pipeline.worker';
 import {
   applyOutputSharpenBuffer,
   computeSelectAndMaskBuffer,
+  enhanceResolutionBuffer,
+  eraseBackgroundStrokeBuffer,
+  removeBackgroundBuffer,
+  removeObjectInpaintBuffer,
+  replaceSkyBuffer,
+  synthesizeColorReplacementBuffer,
   synthesizeHealingLayerBuffer,
+  synthesizeMixerBrushBuffer,
   synthesizeRetouchLayerBuffer,
   synthesizeSharpenLayerBuffer,
   synthesizeSmudgeLayerBuffer,
@@ -20,10 +27,17 @@ let workerInstance: Worker | null = null;
 let workerFailed = false;
 let nextJobId = 1;
 
+interface WorkerResult {
+  buffer: Uint8ClampedArray;
+  extraBuffer?: Uint8ClampedArray;
+  width?: number;
+  height?: number;
+}
+
 const pendingJobs = new Map<
   number,
   {
-    resolve: (res: { buffer: Uint8ClampedArray; extraBuffer?: Uint8ClampedArray }) => void;
+    resolve: (res: WorkerResult) => void;
     reject: (err: unknown) => void;
   }
 >();
@@ -36,13 +50,15 @@ function getWorker(): Worker | null {
       type: 'module',
     });
     workerInstance.onmessage = (event: MessageEvent<PipelineWorkerResponse>) => {
-      const { jobId, buffer, extraBuffer } = event.data;
+      const { jobId, buffer, extraBuffer, width, height } = event.data;
       const entry = pendingJobs.get(jobId);
       if (!entry) return;
       pendingJobs.delete(jobId);
       entry.resolve({
         buffer: new Uint8ClampedArray(buffer),
         extraBuffer: extraBuffer ? new Uint8ClampedArray(extraBuffer) : undefined,
+        width,
+        height,
       });
     };
     workerInstance.onerror = (err) => {
@@ -63,8 +79,8 @@ function getWorker(): Worker | null {
 async function runWorkerOp(
   buildPayload: (jobId: number, transferBuf: ArrayBuffer) => WorkerOpRequest,
   sourceData: Uint8ClampedArray,
-  fallbackSync: () => { buffer: Uint8ClampedArray; extraBuffer?: Uint8ClampedArray }
-): Promise<{ buffer: Uint8ClampedArray; extraBuffer?: Uint8ClampedArray }> {
+  fallbackSync: () => WorkerResult
+): Promise<WorkerResult> {
   const worker = getWorker();
   if (!worker) {
     return fallbackSync();
@@ -90,8 +106,8 @@ async function runWorkerOp(
 }
 
 /**
- * Executes applyPixelPipeline asynchronously on a background Web Worker when supported,
- * seamlessly falling back to synchronous execution in headless/test environments.
+ * Executes applyPixelPipeline on WebGL2 GPU when supported, otherwise background Web Worker
+ * with transparent synchronous fallback in headless/test environments.
  */
 export async function applyPixelPipelineAsync(
   sourceData: Uint8ClampedArray,
@@ -315,3 +331,184 @@ export async function applyOutputSharpenAsync(
   );
   return res.buffer;
 }
+
+export async function enhanceResolutionAsync(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  options?: Partial<ResolutionEnhanceOptions>
+): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({ type: 'resolution-enhance', jobId, buffer, width: srcW, height: srcH, options }),
+    src,
+    () => {
+      const r = enhanceResolutionBuffer(src, srcW, srcH, options);
+      return { buffer: r.data, width: r.width, height: r.height };
+    }
+  );
+  return {
+    data: res.buffer,
+    width: res.width ?? srcW,
+    height: res.height ?? srcH,
+  };
+}
+
+export async function removeBackgroundAsync(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  tolerance = 36
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({ type: 'bg-remove', jobId, buffer, width, height, tolerance }),
+    pixels,
+    () => ({ buffer: removeBackgroundBuffer(pixels, width, height, tolerance) })
+  );
+  return res.buffer;
+}
+
+export async function replaceSkyAsync(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  skyPreset: 'golden-sunset' | 'azure-day' | 'dramatic-dusk'
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({ type: 'sky-replace', jobId, buffer, width, height, skyPreset }),
+    pixels,
+    () => ({ buffer: replaceSkyBuffer(pixels, width, height, skyPreset) })
+  );
+  return res.buffer;
+}
+
+export async function removeObjectInpaintAsync(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  selection: { x: number; y: number; width: number; height: number } | SelectionRect
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({ type: 'object-inpaint', jobId, buffer, width, height, selection }),
+    pixels,
+    () => ({ buffer: removeObjectInpaintBuffer(pixels, width, height, selection) })
+  );
+  return res.buffer;
+}
+
+export async function eraseBackgroundStrokeAsync(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  tolerance = 32,
+  targetRgb?: [number, number, number] | null
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({
+      type: 'background-eraser',
+      jobId,
+      buffer,
+      width,
+      height,
+      points,
+      brushSizePx,
+      tolerance,
+      targetRgb,
+    }),
+    sourcePixels,
+    () => ({
+      buffer: eraseBackgroundStrokeBuffer(
+        sourcePixels,
+        width,
+        height,
+        points,
+        brushSizePx,
+        tolerance,
+        targetRgb
+      ),
+    })
+  );
+  return res.buffer;
+}
+
+export async function synthesizeColorReplacementAsync(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number,
+  replacementRgb: [number, number, number],
+  tolerance = 36
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({
+      type: 'color-replacement',
+      jobId,
+      buffer,
+      width,
+      height,
+      points,
+      brushSizePx,
+      opacity,
+      replacementRgb,
+      tolerance,
+    }),
+    sourcePixels,
+    () => ({
+      buffer: synthesizeColorReplacementBuffer(
+        sourcePixels,
+        width,
+        height,
+        points,
+        brushSizePx,
+        opacity,
+        replacementRgb,
+        tolerance
+      ),
+    })
+  );
+  return res.buffer;
+}
+
+export async function synthesizeMixerBrushAsync(
+  sourcePixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  points: Array<{ x: number; y: number }>,
+  brushSizePx: number,
+  opacity: number,
+  flow: number,
+  brushColorRgb: [number, number, number]
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({
+      type: 'mixer-brush',
+      jobId,
+      buffer,
+      width,
+      height,
+      points,
+      brushSizePx,
+      opacity,
+      flow,
+      brushColorRgb,
+    }),
+    sourcePixels,
+    () => ({
+      buffer: synthesizeMixerBrushBuffer(
+        sourcePixels,
+        width,
+        height,
+        points,
+        brushSizePx,
+        opacity,
+        flow,
+        brushColorRgb
+      ),
+    })
+  );
+  return res.buffer;
+}
+

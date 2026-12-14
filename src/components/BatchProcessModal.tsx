@@ -54,12 +54,15 @@ import {
   triggerBlobDownload,
 } from '../export/exporter';
 import { renderDocumentToCanvas } from '../layers/compositor';
+import { RESOLUTION_ENHANCE_PRESETS } from '../services/pixelTools';
 import { PrintIccProfile } from '../services/proFormats';
 import {
   AutoEnhanceMode,
   ExifMetadata,
   PresetCategory,
   PresetParameters,
+  ResolutionEnhancePresetId,
+  ResolutionScaleMode,
 } from '../types/editor';
 
 type BatchControlTab = 'preset' | 'framing' | 'export';
@@ -167,6 +170,8 @@ export const BatchProcessModal: React.FC = () => {
   const [maxLongEdge, setMaxLongEdge] = useState<number>(1920);
   const [targetWidth, setTargetWidth] = useState<number>(1920);
   const [targetHeight, setTargetHeight] = useState<number>(1080);
+  const [resolutionScale, setResolutionScale] = useState<'none' | ResolutionScaleMode>('none');
+  const [resolutionPresetId, setResolutionPresetId] = useState<ResolutionEnhancePresetId>('hd-clarity');
   const [rotation90, setRotation90] = useState<0 | 90 | 180 | 270>(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
@@ -422,6 +427,8 @@ export const BatchProcessModal: React.FC = () => {
     if (typeof c.maxLongEdge === 'number') setMaxLongEdge(c.maxLongEdge);
     if (typeof c.targetWidth === 'number') setTargetWidth(c.targetWidth);
     if (typeof c.targetHeight === 'number') setTargetHeight(c.targetHeight);
+    setResolutionScale(c.resolutionScale ?? 'none');
+    if (c.resolutionPresetId) setResolutionPresetId(c.resolutionPresetId);
     if (c.rotation90 !== undefined) setRotation90(c.rotation90);
     setFlipH(Boolean(c.flipH));
     setFlipV(Boolean(c.flipV));
@@ -463,6 +470,8 @@ export const BatchProcessModal: React.FC = () => {
     maxLongEdge,
     targetWidth,
     targetHeight,
+    resolutionScale,
+    resolutionPresetId,
     rotation90,
     flipH,
     flipV,
@@ -1383,6 +1392,63 @@ export const BatchProcessModal: React.FC = () => {
                             className="w-full h-8 px-2 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
                           />
                         </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* AI Resolution Boost (Super-Res) */}
+                  <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                        <span>AI Resolution Boost (Super-Res)</span>
+                      </div>
+                      <span className="font-mono-nums text-[10px] text-amber-500 uppercase font-semibold">
+                        {resolutionScale === 'none' ? 'Off' : resolutionScale}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                      {([
+                        ['none', 'Off'],
+                        ['1x', '1× Fix'],
+                        ['1.5x', '1.5×'],
+                        ['2x', '2× HD'],
+                        ['4x', '4×'],
+                        ['4k', '4K'],
+                      ] as Array<['none' | ResolutionScaleMode, string]>).map(([sc, label]) => (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => setResolutionScale(sc)}
+                          className={`py-1.5 px-1.5 rounded-lg text-[11px] font-mono-nums font-medium border whitespace-nowrap ${
+                            resolutionScale === sc
+                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {resolutionScale !== 'none' && (
+                      <div className="space-y-1">
+                        <label className="block text-[10px] text-zinc-500 font-medium">
+                          Super-Resolution Profile
+                        </label>
+                        <select
+                          aria-label="Batch Resolution Preset"
+                          value={resolutionPresetId}
+                          onChange={(e) =>
+                            setResolutionPresetId(e.target.value as ResolutionEnhancePresetId)
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs"
+                        >
+                          {RESOLUTION_ENHANCE_PRESETS.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} — {p.subtitle}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
                   </div>

@@ -1,11 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PRESETS } from '../presets/library';
-import { analyzeImageMetrics, computeAutoCropSuggestions, computeAutoEnhance, extractImageMetadata, recommendPresetsOffline } from '../preset-engine/analyzer';
+import { analyzeImageMetrics, analyzeResolutionLocally, computeAutoCropSuggestions, computeAutoEnhance, extractImageMetadata, recommendPresetsOffline } from '../preset-engine/analyzer';
 import { combineParameters, DEFAULT_PARAMETERS, DEFAULT_TRANSFORM, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
 import {
   ActionMacro,
   ActionMacroStep,
+  AiResolutionAnalysis,
   AlignLayerMode,
   AndroidTabId,
   AppLanguage,
@@ -20,12 +21,14 @@ import {
   ChannelVisibility,
   ComparisonMode,
   CropRect,
+  DocumentUnit,
   EyedropperSampleSize,
   GradientColorMode,
   GradientType,
   HistoryEntry,
   LayerEffects,
   LayerItem,
+  PatternStampPreset,
   PenToolMode,
   PhotoDocument,
   PresetCategory,
@@ -35,11 +38,13 @@ import {
   PressureCurveMode,
   ProofProfile,
   RecommendationSummary,
+  ResolutionEnhanceOptions,
   RightPanelTab,
   SavedSelectionChannel,
   ScreenDisplayMode,
   SelectionCombineMode,
   SelectionRect,
+  SnapModeFlags,
   TemplateDefinition,
   ThemeMode,
   ToolId,
@@ -48,6 +53,12 @@ import {
   WorkspaceArrangement,
   WorkspacePlatformMode,
 } from '../types/editor';
+import { DEFAULT_SNAP_MODES } from '../services/snapEngine';
+import {
+  DEFAULT_DOCUMENT_DPI,
+  MAX_DOCUMENT_DIM,
+  MIN_DOCUMENT_DIM,
+} from '../services/documentUnits';
 import { SAMPLE_PHOTOS, fileToDataUrl, loadImageElement, urlToDataUrl } from '../services/samplePhotos';
 import {
   deleteProjectFromDb,
@@ -64,12 +75,13 @@ import {
   buildSelectionMaskCanvas,
   createWandHighlightDataUrl,
   drawBezierPathOnContext,
+  enhanceImageResolutionOffline,
   measureLayerBoundingBox,
   rasterizeBezierSelectionMask,
   removeBackgroundOffline,
   removeObjectInpaintOffline,
   replaceSkyOffline,
-  upscaleImageOffline,
+  RESOLUTION_ENHANCE_PRESETS,
 } from '../services/pixelTools';
 import {
   exportLayerAsTransparentPng,
@@ -319,6 +331,10 @@ interface EditorContextValue {
   setGradientType: (g: GradientType) => void;
   gradientColorMode: GradientColorMode;
   setGradientColorMode: (m: GradientColorMode) => void;
+  patternPreset: PatternStampPreset;
+  setPatternPreset: (p: PatternStampPreset) => void;
+  patternScale: number;
+  setPatternScale: (s: number) => void;
   clonePickMode: boolean;
   setClonePickMode: (v: boolean) => void;
   selectionMode: SelectionCombineMode;
@@ -361,6 +377,25 @@ interface EditorContextValue {
   setShowGrid: (v: boolean) => void;
   snapToGuides: boolean;
   setSnapToGuides: (v: boolean) => void;
+  snapModes: SnapModeFlags;
+  setSnapModes: React.Dispatch<React.SetStateAction<SnapModeFlags>>;
+  toggleSnapModeFlag: (
+    key: keyof Pick<
+      SnapModeFlags,
+      | 'enabled'
+      | 'endpoint'
+      | 'midpoint'
+      | 'intersection'
+      | 'perpendicular'
+      | 'center'
+      | 'grid'
+      | 'guides'
+      | 'showReferenceLines'
+      | 'showRuleOfThirds'
+      | 'showCenterAxes'
+    >
+  ) => void;
+  setActiveDocumentUnit: (unit: DocumentUnit) => void;
   addCanvasGuide: (axis: 'h' | 'v', position: number) => void;
   updateCanvasGuide: (id: string, position: number) => void;
   removeCanvasGuide: (id: string) => void;
@@ -371,7 +406,14 @@ interface EditorContextValue {
   setScreenMode: (m: ScreenDisplayMode) => void;
   workspaceArrangement: WorkspaceArrangement;
   setWorkspaceArrangement: (a: WorkspaceArrangement) => void;
-  createNewDocument: (name: string, width: number, height: number, fillMode: 'white' | 'dark' | 'transparent' | 'custom', customColor?: string) => void;
+  createNewDocument: (
+    name: string,
+    width: number,
+    height: number,
+    fillMode: 'white' | 'dark' | 'transparent' | 'custom',
+    customColor?: string,
+    options?: { dpi?: number; displayUnit?: DocumentUnit }
+  ) => void;
   resizeActiveDocument: (width: number, height: number) => Promise<void>;
   resizeActiveCanvas: (width: number, height: number, anchor: CanvasAnchor9, fill: string | 'transparent') => Promise<void>;
   savePenPath: (points: BezierAnchor[], closed: boolean, name?: string) => void;
@@ -418,6 +460,8 @@ interface EditorContextValue {
   performObjectRemoval: () => Promise<void>;
   performSkyReplacement: (sky: 'golden-sunset' | 'azure-day' | 'dramatic-dusk') => Promise<void>;
   performUpscale2x: () => Promise<void>;
+  performResolutionEnhance: (options?: Partial<ResolutionEnhanceOptions>) => Promise<void>;
+  analyzeAiResolution: (useCloudAi?: boolean) => Promise<AiResolutionAnalysis | null>;
   performAiInstruction: (instruction: string) => Promise<{ title: string; explanation: string } | null>;
   performAiDescribe: () => Promise<{ description: string; lightingAssessment: string; dominantMood: string; suggestions: Array<{ title: string; instruction: string }> } | null>;
   askAiAssistant: (message: string) => Promise<{ reply: string; applied: boolean }>;
@@ -444,6 +488,10 @@ interface EditorContextValue {
   setShowHomeScreen: (v: boolean) => void;
   exportModalOpen: boolean;
   setExportModalOpen: (v: boolean) => void;
+  printModalOpen: boolean;
+  setPrintModalOpen: (v: boolean) => void;
+  printPreselectedDocIds: string[];
+  openPrintModal: (docIds?: string[]) => void;
   batchModalOpen: boolean;
   setBatchModalOpen: (v: boolean) => void;
   batchPreselectedIds: string[];
@@ -464,6 +512,8 @@ interface EditorContextValue {
   setNewDocModalOpen: (v: boolean) => void;
   imageSizeModalOpen: boolean;
   setImageSizeModalOpen: (v: boolean) => void;
+  resolutionModalOpen: boolean;
+  setResolutionModalOpen: (v: boolean) => void;
   canvasSizeModalOpen: boolean;
   setCanvasSizeModalOpen: (v: boolean) => void;
   liquifyModalOpen: boolean;
@@ -620,6 +670,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [bucketSampleAllLayers, setBucketSampleAllLayers] = useState<boolean>(true);
   const [gradientType, setGradientType] = useState<GradientType>('linear');
   const [gradientColorMode, setGradientColorMode] = useState<GradientColorMode>('fg-transparent');
+  const [patternPreset, setPatternPreset] = useState<PatternStampPreset>('crosshatch');
+  const [patternScale, setPatternScale] = useState<number>(18);
   const [clonePickMode, setClonePickMode] = useState<boolean>(false);
   const [selectionMode, setSelectionMode] = useState<SelectionCombineMode>('new');
   const [selectionFeather, setSelectionFeather] = useState<number>(0);
@@ -639,7 +691,43 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [freeTransformActive, setFreeTransformActive] = useState<boolean>(false);
   const [showRulers, setShowRulers] = useState<boolean>(true);
   const [showGrid, setShowGrid] = useState<boolean>(false);
-  const [snapToGuides, setSnapToGuides] = useState<boolean>(true);
+  const [snapModes, setSnapModes] = useState<SnapModeFlags>(() => ({
+    ...DEFAULT_SNAP_MODES,
+    ...loadLocalMeta<Partial<SnapModeFlags>>('snap_modes_v1', {}),
+  }));
+  const snapToGuides = snapModes.enabled;
+  const setSnapToGuides = useCallback((v: boolean) => {
+    setSnapModes((prev) => {
+      const next = { ...prev, enabled: v };
+      saveMetaValue('snap_modes_v1', next);
+      return next;
+    });
+  }, []);
+  const toggleSnapModeFlag = useCallback(
+    (
+      key: keyof Pick<
+        SnapModeFlags,
+        | 'enabled'
+        | 'endpoint'
+        | 'midpoint'
+        | 'intersection'
+        | 'perpendicular'
+        | 'center'
+        | 'grid'
+        | 'guides'
+        | 'showReferenceLines'
+        | 'showRuleOfThirds'
+        | 'showCenterAxes'
+      >
+    ) => {
+      setSnapModes((prev) => {
+        const next = { ...prev, [key]: !prev[key] };
+        saveMetaValue('snap_modes_v1', next);
+        return next;
+      });
+    },
+    []
+  );
   const [channelVisibility, setChannelVisibility] = useState<ChannelVisibility>({ r: true, g: true, b: true });
   const [screenMode, setScreenMode] = useState<ScreenDisplayMode>('standard');
   const [workspaceArrangement, setWorkspaceArrangement] = useState<WorkspaceArrangement>('single');
@@ -674,6 +762,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [printModalOpen, setPrintModalOpen] = useState<boolean>(false);
+  const [printPreselectedDocIds, setPrintPreselectedDocIds] = useState<string[]>([]);
   const [batchModalOpen, setBatchModalOpen] = useState<boolean>(false);
   const [batchPreselectedIds, setBatchPreselectedIds] = useState<string[]>([]);
   const [batchExtraItems, setBatchExtraItems] = useState<BatchSourceItem[]>([]);
@@ -684,6 +774,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [cameraModalOpen, setCameraModalOpen] = useState<boolean>(false);
   const [newDocModalOpen, setNewDocModalOpen] = useState<boolean>(false);
   const [imageSizeModalOpen, setImageSizeModalOpen] = useState<boolean>(false);
+  const [resolutionModalOpen, setResolutionModalOpen] = useState<boolean>(false);
   const [canvasSizeModalOpen, setCanvasSizeModalOpen] = useState<boolean>(false);
   const [liquifyModalOpen, setLiquifyModalOpen] = useState<boolean>(false);
   const [selectAndMaskModalOpen, setSelectAndMaskModalOpen] = useState<boolean>(false);
@@ -2581,12 +2672,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       width: number,
       height: number,
       fillMode: 'white' | 'dark' | 'transparent' | 'custom',
-      customColor = '#ffffff'
+      customColor = '#ffffff',
+      options?: { dpi?: number; displayUnit?: DocumentUnit }
     ) => {
-      const cleanW = Math.max(64, Math.min(4800, Math.round(width)));
-      const cleanH = Math.max(64, Math.min(4800, Math.round(height)));
+      const cleanW = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width)));
+      const cleanH = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height)));
       const dataUrl = createBlankDocumentDataUrl(cleanW, cleanH, fillMode, customColor);
       const doc = createDocumentFromData(name.trim() || 'Untitled.pmaster', dataUrl, cleanW, cleanH);
+      doc.dpi = options?.dpi ?? DEFAULT_DOCUMENT_DPI;
+      doc.displayUnit = options?.displayUnit ?? 'px';
       const nextDocs = [...documentsRef.current, doc];
       documentsRef.current = nextDocs;
       activeDocIdRef.current = doc.id;
@@ -2596,7 +2690,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       recordGlobalHistory({ label: `New Document (${cleanW}×${cleanH})`, kind: 'image', doc });
       setZoom(1);
       setPan({ x: 0, y: 0 });
-      showToast(`Created ${doc.name} (${cleanW}×${cleanH})`);
+      showToast(`Created ${doc.name} (${cleanW.toLocaleString()}×${cleanH.toLocaleString()} px)`);
     },
     [recordGlobalHistory, showToast]
   );
@@ -2604,8 +2698,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resizeActiveDocument = useCallback(
     async (width: number, height: number) => {
       if (!activeDoc) return;
-      const w = Math.max(16, Math.min(4800, Math.round(width)));
-      const h = Math.max(16, Math.min(4800, Math.round(height)));
+      const w = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width)));
+      const h = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height)));
       const resizedUrl = await resizeDataUrlImage(activeDoc.originalDataUrl, w, h);
       mutateActiveDoc(
         (doc) => ({
@@ -2616,7 +2710,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         `Image Size (${w}×${h})`
       );
-      showToast(`Resampled image to ${w}×${h}px`);
+      showToast(`Resampled image to ${w.toLocaleString()}×${h.toLocaleString()}px`);
     },
     [activeDoc, mutateActiveDoc, showToast]
   );
@@ -2629,8 +2723,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       fill: string | 'transparent'
     ) => {
       if (!activeDoc) return;
-      const w = Math.max(16, Math.min(4800, Math.round(width)));
-      const h = Math.max(16, Math.min(4800, Math.round(height)));
+      const w = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width)));
+      const h = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height)));
       const nextUrl = await resizeDataUrlCanvasBounds(
         activeDoc.originalDataUrl,
         activeDoc.width,
@@ -2649,9 +2743,19 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         `Canvas Size (${w}×${h})`
       );
-      showToast(`Resized canvas to ${w}×${h}px`);
+      showToast(`Resized canvas to ${w.toLocaleString()}×${h.toLocaleString()}px`);
     },
     [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const setActiveDocumentUnit = useCallback(
+    (unit: DocumentUnit) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        displayUnit: unit,
+      }));
+    },
+    [mutateActiveDoc]
   );
 
   // Guides, Selections, Channels, Paths & Liquify
@@ -4350,32 +4454,161 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc, mutateActiveDoc, showToast]
   );
 
+  const performResolutionEnhance = useCallback(
+    async (options?: Partial<ResolutionEnhanceOptions>) => {
+      if (!activeDoc) return;
+      const scaleLabel = (options?.scale ?? '2x').toUpperCase();
+      const presetMeta = RESOLUTION_ENHANCE_PRESETS.find((p) => p.id === (options?.presetId ?? 'hd-clarity'));
+      const presetLabel = presetMeta?.name ?? 'HD Super Clarity';
+
+      setIsProcessingAi(true);
+      setAiStatusMessage(`Enhancing resolution ${scaleLabel} (${presetLabel})...`);
+      setAiError(null);
+      try {
+        const baseLayer = activeDoc.layers.find((l) => l.type === 'image' && l.visible);
+        const srcUrl = baseLayer?.rasterDataUrl ?? activeDoc.originalDataUrl;
+        const up = await enhanceImageResolutionOffline(srcUrl, options);
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            originalDataUrl: up.dataUrl,
+            width: up.width,
+            height: up.height,
+            layers: doc.layers.map((l) =>
+              baseLayer && l.id === baseLayer.id && l.rasterDataUrl
+                ? { ...l, rasterDataUrl: up.dataUrl, width: up.width, height: up.height }
+                : l
+            ),
+          }),
+          `Resolution ${scaleLabel} (${presetLabel})`
+        );
+        showToast(`Enhanced to ${up.width} × ${up.height} (${presetLabel})`);
+      } catch (err) {
+        setAiError(err instanceof Error ? err.message : 'Resolution enhancement failed');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   const performUpscale2x = useCallback(async () => {
-    if (!activeDoc) return;
-    setIsProcessingAi(true);
-    setAiStatusMessage('Upscaling resolution 2× with detail synthesis...');
-    setAiError(null);
-    try {
-      const baseLayer = activeDoc.layers.find((l) => l.type === 'image' && l.visible);
-      const srcUrl = baseLayer?.rasterDataUrl ?? activeDoc.originalDataUrl;
-      const up = await upscaleImageOffline(srcUrl);
-      mutateActiveDoc(
-        (doc) => ({
-          ...doc,
-          originalDataUrl: up.dataUrl,
-          width: up.width,
-          height: up.height,
-        }),
-        `Upscale 2× (${up.width}×${up.height})`
-      );
-      showToast(`Upscaled to ${up.width} × ${up.height}`);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Upscaling failed');
-    } finally {
-      setIsProcessingAi(false);
-      setAiStatusMessage(null);
-    }
-  }, [activeDoc, mutateActiveDoc, showToast]);
+    await performResolutionEnhance({ scale: '2x', presetId: 'hd-clarity' });
+  }, [performResolutionEnhance]);
+
+  const analyzeAiResolution = useCallback(
+    async (useCloudAi = true): Promise<AiResolutionAnalysis | null> => {
+      if (!activeDoc) return null;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Analyzing sharpness, noise & target resolution...');
+      setAiError(null);
+      try {
+        let localAnalysis: AiResolutionAnalysis;
+        let sampleDataUrl = activeDoc.originalDataUrl;
+        try {
+          const img = await Promise.race([
+            loadImageElement(activeDoc.originalDataUrl),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Image sample decode timeout')), 800)
+            ),
+          ]);
+          const c = document.createElement('canvas');
+          c.width = 320;
+          c.height = Math.max(160, Math.round((img.height / Math.max(1, img.width)) * 320));
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+            const metrics = analyzeImageMetrics(pixels, c.width, c.height);
+            localAnalysis = analyzeResolutionLocally(metrics, activeDoc.width, activeDoc.height);
+            sampleDataUrl = c.toDataURL('image/jpeg', 0.86);
+          } else {
+            localAnalysis = analyzeResolutionLocally(
+              {
+                avgLuminance: 120,
+                contrastSpread: 44,
+                highlightClipRatio: 0.02,
+                shadowCrushRatio: 0.03,
+                warmthBalance: 0,
+                avgSaturation: 0.35,
+                skinToneRatio: 0.05,
+                greenRatio: 0.1,
+                blueSkyRatio: 0.1,
+                edgeDetail: 16,
+              },
+              activeDoc.width,
+              activeDoc.height
+            );
+          }
+        } catch {
+          localAnalysis = analyzeResolutionLocally(
+            {
+              avgLuminance: 120,
+              contrastSpread: 44,
+              highlightClipRatio: 0.02,
+              shadowCrushRatio: 0.03,
+              warmthBalance: 0,
+              avgSaturation: 0.35,
+              skinToneRatio: 0.05,
+              greenRatio: 0.1,
+              blueSkyRatio: 0.1,
+              edgeDetail: 16,
+            },
+            activeDoc.width,
+            activeDoc.height
+          );
+        }
+
+        if (useCloudAi) {
+          try {
+            const resp = await fetch('/api/ai/analyze-resolution', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                imageDataUrl: sampleDataUrl,
+                width: activeDoc.width,
+                height: activeDoc.height,
+                exif: activeDoc.exif,
+              }),
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              const clampPct = (v: unknown, fb: number) =>
+                Math.max(0, Math.min(100, Math.round(Number.isFinite(Number(v)) ? Number(v) : fb)));
+              const validScale = ['1x', '1.5x', '2x', '4x', '4k'].includes(data.recommendedScale)
+                ? (data.recommendedScale as AiResolutionAnalysis['recommendedScale'])
+                : localAnalysis.recommendedScale;
+              const validPreset = RESOLUTION_ENHANCE_PRESETS.some((p) => p.id === data.recommendedPresetId)
+                ? (data.recommendedPresetId as AiResolutionAnalysis['recommendedPresetId'])
+                : localAnalysis.recommendedPresetId;
+              return {
+                recommendedScale: validScale,
+                recommendedPresetId: validPreset,
+                detailBoost: clampPct(data.detailBoost, localAnalysis.detailBoost),
+                denoisePrepass: clampPct(data.denoisePrepass, localAnalysis.denoisePrepass),
+                haloSuppression: clampPct(data.haloSuppression, localAnalysis.haloSuppression),
+                microContrast: clampPct(data.microContrast, localAnalysis.microContrast),
+                sharpnessScore: clampPct(data.sharpnessScore, localAnalysis.sharpnessScore),
+                artifactSeverity: String(data.artifactSeverity || localAnalysis.artifactSeverity),
+                subjectFocus: String(data.subjectFocus || localAnalysis.subjectFocus),
+                explanation: String(data.explanation || localAnalysis.explanation),
+                source: 'gemini',
+              };
+            }
+          } catch {
+            // Fall through cleanly to local pixel-metrics analyzer when offline or cloud AI unconfigured
+          }
+        }
+
+        return localAnalysis;
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc]
+  );
 
   const performAiInstruction = useCallback(
     async (instruction: string) => {
@@ -4770,6 +5003,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
+  const openPrintModal = useCallback((docIds: string[] = []) => {
+    setPrintPreselectedDocIds(docIds);
+    setPrintModalOpen(true);
+  }, []);
+
   const openBatchProcessedDocuments = useCallback(
     async (docs: PhotoDocument[]) => {
       if (docs.length === 0) return;
@@ -4955,6 +5193,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setGradientType,
     gradientColorMode,
     setGradientColorMode,
+    patternPreset,
+    setPatternPreset,
+    patternScale,
+    setPatternScale,
     clonePickMode,
     setClonePickMode,
     selectionMode,
@@ -4997,6 +5239,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowGrid,
     snapToGuides,
     setSnapToGuides,
+    snapModes,
+    setSnapModes,
+    toggleSnapModeFlag,
+    setActiveDocumentUnit,
     addCanvasGuide,
     updateCanvasGuide,
     removeCanvasGuide,
@@ -5052,6 +5298,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     performObjectRemoval,
     performSkyReplacement,
     performUpscale2x,
+    performResolutionEnhance,
+    analyzeAiResolution,
     performAiInstruction,
     performAiDescribe,
     askAiAssistant,
@@ -5076,6 +5324,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowHomeScreen,
     exportModalOpen,
     setExportModalOpen,
+    printModalOpen,
+    setPrintModalOpen,
+    printPreselectedDocIds,
+    openPrintModal,
     batchModalOpen,
     setBatchModalOpen,
     batchPreselectedIds,
@@ -5096,6 +5348,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setNewDocModalOpen,
     imageSizeModalOpen,
     setImageSizeModalOpen,
+    resolutionModalOpen,
+    setResolutionModalOpen,
     canvasSizeModalOpen,
     setCanvasSizeModalOpen,
     liquifyModalOpen,

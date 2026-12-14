@@ -17,6 +17,9 @@ import { SettingsModal } from '../components/SettingsModal';
 import { ExportModal } from '../components/ExportModal';
 import { MultiPhotoMergeModal } from '../components/MultiPhotoMergeModal';
 import { BatchProcessModal } from '../components/BatchProcessModal';
+import { ResolutionEnhanceModal } from '../components/ResolutionEnhanceModal';
+import { PrintModal } from '../components/PrintModal';
+import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AndroidWorkspace } from '../components/AndroidWorkspace';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
 
@@ -97,6 +100,12 @@ const OpenDocHarness: React.FC = () => {
         Enable Full Screen Mode
       </button>
       <span data-testid="active-doc-name">{activeDoc?.name ?? 'none'}</span>
+      <span data-testid="active-doc-dims">
+        {activeDoc ? `${activeDoc.width}x${activeDoc.height}` : 'none'}
+      </span>
+      <span data-testid="active-doc-unit">
+        {activeDoc ? `${activeDoc.displayUnit ?? 'px'}@${activeDoc.dpi ?? 300}` : 'none'}
+      </span>
       <span data-testid="doc-rotation">{activeDoc?.transform?.rotation90 ?? 0}</span>
       <span data-testid="doc-flip-h">{String(Boolean(activeDoc?.transform?.flipH))}</span>
       <span data-testid="doc-preset">{activeDoc?.activePresetId ?? 'none'}</span>
@@ -796,6 +805,28 @@ describe('UI Components Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /Rotate View Tool/i }));
     expect(screen.getByTestId('active-tool').textContent).toBe('rotate-view');
     expect(screen.getByRole('button', { name: /Reset View/i })).toBeTruthy();
+
+    // 7. Clone Stamp flyout -> Pattern Stamp shows Pattern Preset & Scale controls
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/^Clone Stamp Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Pattern Stamp Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('pattern-stamp');
+    const patternSelect = screen.getByLabelText('Pattern Preset') as HTMLSelectElement;
+    fireEvent.change(patternSelect, { target: { value: 'carbon' } });
+    expect(patternSelect.value).toBe('carbon');
+
+    // 8. Brush flyout -> Color Replacement & Mixer Brush expose dedicated Tolerance & Wetness controls
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/^Brush Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Color Replacement Tool/i }));
+    expect(screen.getByLabelText('Color Replacement Tolerance')).toBeTruthy();
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/Color Replacement Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /Mixer Brush Tool/i }));
+    expect(screen.getByLabelText('Mixer Brush Wetness')).toBeTruthy();
+
+    // 9. Crop flyout -> Slice Tool shows Export Slices button
+    fireEvent.contextMenu(within(toolsBar).getByTitle(/^Crop Tool/i));
+    fireEvent.click(screen.getByRole('button', { name: /^Slice Tool/i }));
+    expect(screen.getByTestId('active-tool').textContent).toBe('slice');
+    expect(screen.getByRole('button', { name: /Export Slices/i })).toBeTruthy();
   });
 
   it('supports Language/GPU/Stylus/Sync in SettingsModal, PSD/SVG/Print Prep in ExportModal, Vector Booleans, Multi-Photo Merge, and Android Touch Tools', async () => {
@@ -988,5 +1019,295 @@ describe('UI Components Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Batch Studio' }));
     expect(await screen.findByText('Universal Batch Photo Studio')).toBeTruthy();
   });
+
+  it('opens AI Resolution & Clarity Studio from Desktop Image menu, AI Panel, and Android Super-Res strip and integrates into Batch Studio', async () => {
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <DesktopWorkspace />
+        <AiAssistantPanel />
+        <ResolutionEnhanceModal />
+        <BatchProcessModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // Open from Desktop Image -> AI Resolution Enhancer...
+    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /AI Resolution Enhancer/i }));
+    const resDialog = await screen.findByRole('dialog', { name: 'AI Resolution & Clarity Studio' });
+
+    // Switch scale factor to 4x and verify 3200 x 2400 target dimensions
+    fireEvent.click(within(resDialog).getByRole('button', { name: /4× Super/i }));
+    expect(within(resDialog).getAllByText(/3200 × 2400/).length).toBeGreaterThan(0);
+
+    // Switch preset to Portrait HD Recover and test sliders
+    fireEvent.click(within(resDialog).getByRole('button', { name: /Portrait HD Recover/i }));
+    const detailSlider = within(resDialog).getByLabelText('Detail Synthesis') as HTMLInputElement;
+    expect(detailSlider.value).toBe('48');
+
+    // Run AI Analyze & Auto-Tune (falls back cleanly to local engine without API key)
+    fireEvent.click(within(resDialog).getByRole('button', { name: /AI Analyze & Auto-Tune/i }));
+    expect(await within(resDialog).findByText(/Acuity Score:/i)).toBeTruthy();
+    expect(within(resDialog).getByText(/Local Acuity Engine/i)).toBeTruthy();
+
+    // Close modal and re-open via AiAssistantPanel button
+    fireEvent.click(within(resDialog).getByLabelText('Close resolution enhancer'));
+    fireEvent.click(screen.getByRole('button', { name: /AI Resolution Studio/i }));
+    expect(await screen.findByRole('dialog', { name: 'AI Resolution & Clarity Studio' })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close resolution enhancer'));
+
+    // Verify Batch Studio Size & Framing tab includes AI Resolution Boost
+    fireEvent.click(screen.getByRole('button', { name: 'Home Screen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Batch Studio' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Size & Framing' }));
+    const boostHeading = screen.getByText('AI Resolution Boost (Super-Res)');
+    const boostCard = boostHeading.parentElement!.parentElement!.parentElement!;
+    fireEvent.click(within(boostCard).getByRole('button', { name: '2× HD' }));
+    expect(within(boostCard).getByLabelText('Batch Resolution Preset')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close batch processor'));
+
+    cleanup();
+
+    // AndroidWorkspace Mobile Editor exposes Super-Res launcher
+    const MobileResHarness: React.FC = () => {
+      const { openCapturedPhoto, setPlatformMode, setAndroidEditorOpen } = useEditor();
+      return (
+        <button
+          type="button"
+          onClick={async () => {
+            await openCapturedPhoto('data:image/png;base64,iVBORw0KGgo=', 800, 600, 'mobile-res.jpg');
+            setPlatformMode('android');
+            setAndroidEditorOpen(true);
+          }}
+        >
+          Boot Mobile Editor
+        </button>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <MobileResHarness />
+        <AndroidWorkspace />
+        <ResolutionEnhanceModal />
+      </EditorProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Boot Mobile Editor' }));
+    const superResBtn = await screen.findByRole('button', { name: /Super-Res/i });
+    fireEvent.click(superResBtn);
+    expect(await screen.findByText('AI Resolution & Clarity Studio')).toBeTruthy();
+  });
+
+  it('opens Universal Print & Prepress Studio via Ctrl+P and File menu, switches ISO/Photo/units/contact grid, bridges to Super-Res, and exposes Mobile Print', async () => {
+    const printSpy = vi.fn();
+    const originalPrint = window.print;
+    window.print = printSpy;
+
+    try {
+      render(
+        <EditorProvider>
+          <OpenDocHarness />
+          <GlobalShortcuts />
+          <DesktopWorkspace />
+          <PrintModal />
+          <ResolutionEnhanceModal />
+        </EditorProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+      await screen.findAllByText('studio-test.jpg');
+
+      // Launch via Ctrl+P
+      fireEvent.keyDown(window, { key: 'p', ctrlKey: true });
+      const printDialog = await screen.findByRole('dialog', { name: 'Universal Print Studio' });
+
+      // Switch unit from mm to in and choose Photo 4x6 standard
+      fireEvent.click(within(printDialog).getByRole('button', { name: /^in$/i }));
+      fireEvent.click(within(printDialog).getByRole('button', { name: /^Photo$/i }));
+      expect(within(printDialog).getByText(/4\.00 in × 6\.00 in/i)).toBeTruthy();
+
+      // Switch to 12x18 large print so 800x600 doc triggers Low PPI & shows Enhance Resolution button
+      const paperSelect = within(printDialog).getByLabelText('Paper Size Preset') as HTMLSelectElement;
+      fireEvent.change(paperSelect, { target: { value: 'photo-12x18' } });
+      expect(within(printDialog).getByText(/Low Resolution/i)).toBeTruthy();
+
+      // Select 4-Up Grid contact sheet
+      fireEvent.click(within(printDialog).getByRole('button', { name: /4-Up Grid/i }));
+
+      // Color & Prepress controls
+      fireEvent.click(within(printDialog).getByRole('button', { name: /Color & Prepress/i }));
+      expect(within(printDialog).getByLabelText('ICC Color Profile')).toBeTruthy();
+      fireEvent.click(within(printDialog).getByLabelText('Increase Copies'));
+      expect(within(printDialog).getByRole('button', { name: /Print Now \(2 copies\)/i })).toBeTruthy();
+
+      // Trigger System Print Dialog without throwing or using window.open
+      fireEvent.click(within(printDialog).getByRole('button', { name: /Print Now/i }));
+      await waitFor(() => {
+        expect(printSpy).toHaveBeenCalledTimes(1);
+      });
+
+      // Bridge directly from Print Studio low-PPI warning to AI Resolution Enhancer
+      fireEvent.click(within(printDialog).getByRole('button', { name: /Enhance Resolution/i }));
+      expect(await screen.findByRole('dialog', { name: 'AI Resolution & Clarity Studio' })).toBeTruthy();
+      fireEvent.click(screen.getByLabelText('Close resolution enhancer'));
+
+      // Re-open via File -> Print & Prepress Studio...
+      fireEvent.click(screen.getByRole('button', { name: 'File' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /Print & Prepress Studio/i }));
+      expect(await screen.findByRole('dialog', { name: 'Universal Print Studio' })).toBeTruthy();
+
+      cleanup();
+
+      // Mobile Editor Print button
+      const MobilePrintHarness: React.FC = () => {
+        const { openCapturedPhoto, setPlatformMode, setAndroidEditorOpen } = useEditor();
+        return (
+          <button
+            type="button"
+            onClick={async () => {
+              await openCapturedPhoto('data:image/png;base64,iVBORw0KGgo=', 1200, 900, 'mobile-print.jpg');
+              setPlatformMode('android');
+              setAndroidEditorOpen(true);
+            }}
+          >
+            Boot Mobile Print
+          </button>
+        );
+      };
+
+      render(
+        <EditorProvider>
+          <MobilePrintHarness />
+          <AndroidWorkspace />
+          <PrintModal />
+        </EditorProvider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Boot Mobile Print' }));
+      const mobilePrintBtn = await screen.findByRole('button', { name: /^Print$/i });
+      fireEvent.click(mobilePrintBtn);
+      expect(await screen.findByRole('dialog', { name: 'Universal Print Studio' })).toBeTruthy();
+    } finally {
+      window.print = originalPrint;
+    }
+  });
+
+  it('displays Neon Lens brand logo in HomeScreen and wires Split Toning, High Pass, Watercolor, Duotone colors, and EXIF export toggle', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+        <ExportModal />
+      </EditorProvider>
+    );
+
+    // HomeScreen sidebar displays uploaded Neon Lens brand emblem
+    const brandImgs = screen.getAllByAltText('PHOTO MASTER') as HTMLImageElement[];
+    expect(brandImgs.length).toBeGreaterThanOrEqual(1);
+    expect(brandImgs[0].getAttribute('src')).toBe(
+      '/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png'
+    );
+
+    // Open document and switch right panel to Adjustments
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+    fireEvent.click(screen.getByRole('button', { name: /Adjustments/i }));
+
+    // Split Toning controls
+    expect(screen.getByText('Split Toning')).toBeTruthy();
+    const shadowHue = screen.getByLabelText('Split Toning Shadow Hue') as HTMLInputElement;
+    fireEvent.change(shadowHue, { target: { value: '195' } });
+    expect(shadowHue.value).toBe('195');
+
+    // High Pass & Watercolor sliders
+    const hpSlider = screen.getByLabelText('High Pass Detail') as HTMLInputElement;
+    fireEvent.change(hpSlider, { target: { value: '24' } });
+    expect(hpSlider.value).toBe('24');
+
+    const wcSlider = screen.getByLabelText('Watercolor Paint') as HTMLInputElement;
+    fireEvent.change(wcSlider, { target: { value: '55' } });
+    expect(wcSlider.value).toBe('55');
+
+    // Enabling Duotone reveals Shadow & Highlight color pickers
+    const duotoneCheckbox = screen.getByLabelText('Duotone Split Effect') as HTMLInputElement;
+    fireEvent.click(duotoneCheckbox);
+    expect(screen.getByLabelText('Duotone Shadow Color')).toBeTruthy();
+    expect(screen.getByLabelText('Duotone Highlight Color')).toBeTruthy();
+
+    // Open Export Modal -> JPEG format reveals Preserve Camera EXIF Metadata checkbox
+    fireEvent.keyDown(window, { key: 'e', ctrlKey: true });
+    const exifCheckbox = (await screen.findByLabelText('Preserve Camera EXIF Metadata')) as HTMLInputElement;
+    expect(exifCheckbox.checked).toBe(true);
+    fireEvent.click(exifCheckbox);
+    expect(exifCheckbox.checked).toBe(false);
+  });
+
+  it('creates universal ISO/ANSI paper and 20,000x20,000 px documents across px/pt/mm/in units and toggles CAD Snap Mode & Reference Lines', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <NewDocumentModal />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    // Open New Document Modal -> test ISO A0-A6 category, unit switching (mm -> pt -> px), and 20,000x20,000px creation
+    fireEvent.click(screen.getByRole('button', { name: 'Open New Doc Modal' }));
+    expect(screen.getByRole('button', { name: 'ISO A0–A6' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ISO A0–A6' }));
+    fireEvent.click(screen.getByRole('button', { name: /^A0/i }));
+
+    const unitSelect = screen.getByLabelText('Document Unit') as HTMLSelectElement;
+    expect(unitSelect.value).toBe('mm');
+    // A0 = 841 x 1189 mm @ 300 DPI = 9,933 x 14,043 px
+    expect(screen.getByTestId('new-doc-pixel-summary').textContent).toMatch(/9,933 × 14,043 px/);
+
+    // Switch unit to Points (pt) and verify numeric width updates cleanly
+    fireEvent.change(unitSelect, { target: { value: 'pt' } });
+    const widthInput = screen.getByLabelText('New Document Width') as HTMLInputElement;
+    expect(Number(widthInput.value)).toBeGreaterThan(2380);
+
+    // Switch to Pixels and enter max 20,000 x 20,000 capacity
+    fireEvent.change(unitSelect, { target: { value: 'px' } });
+    fireEvent.change(widthInput, { target: { value: '20000' } });
+    const heightInput = screen.getByLabelText('New Document Height') as HTMLInputElement;
+    fireEvent.change(heightInput, { target: { value: '20000' } });
+    expect(screen.getByTestId('new-doc-pixel-summary').textContent).toMatch(/20,000 × 20,000 px/);
+
+    fireEvent.click(screen.getByRole('button', { name: /Create Document/i }));
+    expect(screen.getByTestId('active-doc-dims').textContent).toBe('20000x20000');
+
+    // Reference lines overlay renders on canvas and Snap & Reference popover exposes Endpoint/Midpoint/Intersect/Perpendic toggles
+    expect(screen.getByTestId('reference-lines-overlay')).toBeTruthy();
+
+    const snapBtn = screen.getByRole('button', { name: 'Toggle Snap Mode' });
+    expect(snapBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Snap & Reference Settings' }));
+    const snapDialog = await screen.findByRole('dialog', { name: 'Snap Mode & Reference Lines Settings' });
+    expect(within(snapDialog).getByRole('button', { name: /Endpoint/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Midpoint/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Intersect/i })).toBeTruthy();
+    expect(within(snapDialog).getByRole('button', { name: /Perpendic/i })).toBeTruthy();
+
+    // Add Horizontal & Vertical reference lines via popover and toggle Rule of Thirds
+    fireEvent.click(within(snapDialog).getByRole('button', { name: '+ H Ref' }));
+    fireEvent.click(within(snapDialog).getByRole('button', { name: '+ V Ref' }));
+    fireEvent.click(within(snapDialog).getByRole('button', { name: /Thirds Grid/i }));
+
+    // Toggle ruler unit corner button (px -> pt -> mm)
+    const unitCycleBtn = screen.getByRole('button', { name: 'Cycle Document Measurement Unit' });
+    fireEvent.click(unitCycleBtn);
+    expect(screen.getByTestId('active-doc-unit').textContent).toBe('pt@300');
+    fireEvent.click(unitCycleBtn);
+    expect(screen.getByTestId('active-doc-unit').textContent).toBe('mm@300');
+  });
 });
+
+
+
 

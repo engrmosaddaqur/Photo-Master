@@ -18,12 +18,14 @@ import {
   Lasso,
   Layers,
   LayoutTemplate,
+  Magnet,
   Monitor,
   Moon,
   MousePointer,
   PaintBucket,
   Pipette,
   Plus,
+  Printer,
   Redo2,
   Save,
   Settings,
@@ -47,6 +49,7 @@ import {
 import { useEditor } from '../state/EditorContext';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { PRESET_CATEGORIES } from '../presets/library';
+import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { translate } from '../i18n/translations';
 import { CanvasStage } from './CanvasStage';
@@ -93,6 +96,7 @@ export const AndroidWorkspace: React.FC = () => {
     canRedo,
     saveCurrentProject,
     setExportModalOpen,
+    openPrintModal,
     openBatchModal,
     applyTemplateToDocument,
     setWorkflowModalType,
@@ -106,8 +110,11 @@ export const AndroidWorkspace: React.FC = () => {
     brushOpacity,
     setBrushOpacity,
     setLiquifyModalOpen,
+    setResolutionModalOpen,
     setSelectAndMaskModalOpen,
     setMultiMergeModalOpen,
+    snapModes,
+    setSnapToGuides,
     language,
     showToast,
   } = useEditor();
@@ -155,6 +162,19 @@ export const AndroidWorkspace: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSnapToGuides(!snapModes.enabled)}
+              aria-label="Toggle Mobile Snap Mode"
+              aria-pressed={snapModes.enabled}
+              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                snapModes.enabled
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : 'text-zinc-400'
+              }`}
+            >
+              <Magnet className="w-4 h-4" />
+            </button>
             <button
               onClick={undo}
               disabled={!canUndo}
@@ -278,6 +298,12 @@ export const AndroidWorkspace: React.FC = () => {
               <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Auto Enhance
             </button>
             <button
+              onClick={() => setResolutionModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Super-Res
+            </button>
+            <button
               onClick={() => setLiquifyModalOpen(true)}
               className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0"
             >
@@ -319,6 +345,12 @@ export const AndroidWorkspace: React.FC = () => {
               }`}
             >
               <SplitSquareHorizontal className="w-3.5 h-3.5" /> Compare
+            </button>
+            <button
+              onClick={() => openPrintModal(activeDoc ? [activeDoc.id] : [])}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 text-amber-500" /> Print
             </button>
             <button
               onClick={saveCurrentProject}
@@ -518,6 +550,7 @@ export const AndroidWorkspace: React.FC = () => {
         </button>
 
         <div className="flex items-center gap-1.5">
+          <PWAInstallButton compact />
           <button
             onClick={() => setPlatformMode('desktop')}
             title="Switch to Desktop Studio"

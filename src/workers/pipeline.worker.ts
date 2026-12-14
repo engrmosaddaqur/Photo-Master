@@ -1,9 +1,16 @@
 import { applyPixelPipeline } from '../preset-engine/engine';
-import { PresetParameters, SelectionRect } from '../types/editor';
+import { PresetParameters, ResolutionEnhanceOptions, SelectionRect } from '../types/editor';
 import {
   applyOutputSharpenBuffer,
   computeSelectAndMaskBuffer,
+  enhanceResolutionBuffer,
+  eraseBackgroundStrokeBuffer,
+  removeBackgroundBuffer,
+  removeObjectInpaintBuffer,
+  replaceSkyBuffer,
+  synthesizeColorReplacementBuffer,
   synthesizeHealingLayerBuffer,
+  synthesizeMixerBrushBuffer,
   synthesizeRetouchLayerBuffer,
   synthesizeSharpenLayerBuffer,
   synthesizeSmudgeLayerBuffer,
@@ -108,13 +115,89 @@ export type WorkerOpRequest =
       width: number;
       height: number;
       amount?: number;
+    }
+  | {
+      type: 'resolution-enhance';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      options?: Partial<ResolutionEnhanceOptions>;
+    }
+  | {
+      type: 'bg-remove';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      tolerance?: number;
+    }
+  | {
+      type: 'sky-replace';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      skyPreset: 'golden-sunset' | 'azure-day' | 'dramatic-dusk';
+    }
+  | {
+      type: 'object-inpaint';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      selection: { x: number; y: number; width: number; height: number } | SelectionRect;
+    }
+  | {
+      type: 'background-eraser';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      points: Array<{ x: number; y: number }>;
+      brushSizePx: number;
+      tolerance: number;
+      targetRgb?: [number, number, number] | null;
+    }
+  | {
+      type: 'color-replacement';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      points: Array<{ x: number; y: number }>;
+      brushSizePx: number;
+      opacity: number;
+      replacementRgb: [number, number, number];
+      tolerance: number;
+    }
+  | {
+      type: 'mixer-brush';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      points: Array<{ x: number; y: number }>;
+      brushSizePx: number;
+      opacity: number;
+      flow: number;
+      brushColorRgb: [number, number, number];
     };
 
 export interface PipelineWorkerResponse {
   jobId: number;
   buffer: ArrayBuffer;
   extraBuffer?: ArrayBuffer;
+  width?: number;
+  height?: number;
 }
+
+const postWorkerResponse = (msg: PipelineWorkerResponse, transfer: Transferable[]) => {
+  (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
+    msg,
+    transfer
+  );
+};
 
 self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
   const req = event.data;
@@ -131,10 +214,7 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.customSource
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
@@ -148,10 +228,7 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.opacity
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
@@ -165,10 +242,7 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.opacity
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
@@ -182,10 +256,7 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.opacity
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
@@ -200,20 +271,14 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.mode
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
   if (req.type === 'liquify') {
     const processed = applyLiquifyWarpBuffer(src, req.width, req.height, req.ops);
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
@@ -227,27 +292,93 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
     );
     const alphaBuf = new Uint8ClampedArray(alphaBuffer).buffer;
     const rgbaBuf = new Uint8ClampedArray(rgbaOverlay).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: rgbaBuf, extraBuffer: alphaBuf },
-      [rgbaBuf, alphaBuf]
-    );
+    postWorkerResponse({ jobId: req.jobId, buffer: rgbaBuf, extraBuffer: alphaBuf }, [rgbaBuf, alphaBuf]);
     return;
   }
 
   if (req.type === 'output-sharpen') {
     const processed = applyOutputSharpenBuffer(src, req.width, req.height, req.amount);
     const outBuf = new Uint8ClampedArray(processed).buffer;
-    (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-      { jobId: req.jobId, buffer: outBuf },
-      [outBuf]
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'resolution-enhance') {
+    const res = enhanceResolutionBuffer(src, req.width, req.height, req.options);
+    const outBuf = new Uint8ClampedArray(res.data).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf, width: res.width, height: res.height }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'bg-remove') {
+    const processed = removeBackgroundBuffer(src, req.width, req.height, req.tolerance);
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'sky-replace') {
+    const processed = replaceSkyBuffer(src, req.width, req.height, req.skyPreset);
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'object-inpaint') {
+    const processed = removeObjectInpaintBuffer(src, req.width, req.height, req.selection);
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'background-eraser') {
+    const processed = eraseBackgroundStrokeBuffer(
+      src,
+      req.width,
+      req.height,
+      req.points,
+      req.brushSizePx,
+      req.tolerance,
+      req.targetRgb
     );
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'color-replacement') {
+    const processed = synthesizeColorReplacementBuffer(
+      src,
+      req.width,
+      req.height,
+      req.points,
+      req.brushSizePx,
+      req.opacity,
+      req.replacementRgb,
+      req.tolerance
+    );
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'mixer-brush') {
+    const processed = synthesizeMixerBrushBuffer(
+      src,
+      req.width,
+      req.height,
+      req.points,
+      req.brushSizePx,
+      req.opacity,
+      req.flow,
+      req.brushColorRgb
+    );
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }
 
   const processed = applyPixelPipeline(src, req.width, req.height, req.params);
   const outBuf = new Uint8ClampedArray(processed).buffer;
-  (self as unknown as { postMessage: (msg: PipelineWorkerResponse, transfer: Transferable[]) => void }).postMessage(
-    { jobId: req.jobId, buffer: outBuf },
-    [outBuf]
-  );
+  postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
 };

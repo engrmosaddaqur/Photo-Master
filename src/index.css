@@ -111,3 +111,10 @@ html:not(.dark) .alpha-checkerboard {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  #photomaster-print-sheet {
+    display: block !important;
+  }
+}
+

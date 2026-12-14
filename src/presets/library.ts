@@ -153,6 +153,14 @@ const SEEDS: PresetSeed[] = [
   ['retouch-color-neutral', 'Neutral Color Balance', 'Professional Retouching', 'True white balance calibration and accurate midtone contrast.', { contrast: 8, highlights: -12, shadows: 12, whites: 6, blacks: -4, clarity: 8, sharpen: 12 }],
   ['retouch-recover', 'Highlight & Shadow Rescue', 'Professional Retouching', 'Recovers blown highlights and lifts crushed dark regions cleanly.', { highlights: -48, shadows: 44, contrast: 8, clarity: 10, denoise: 12 }],
   ['retouch-sharp-detail', 'Optical Sharpness', 'Professional Retouching', 'Edge-aware clarity and crisp lens micro-contrast boost.', { contrast: 8, clarity: 22, sharpen: 32 }],
+
+  // Q. RESOLUTION & CLARITY PRESETS (6)
+  ['res-hd-crisp', 'HD Super Clarity', 'Resolution & Clarity', 'Edge-directed micro-contrast & optical sharpening for crisp HD/2× output.', { contrast: 10, highlights: -8, shadows: 8, clarity: 24, sharpen: 36, denoise: 10 }],
+  ['res-4k-clarity', '4K Ultra Detail', 'Resolution & Clarity', 'Studio high-definition separation with deep dynamic recovery and fine texture.', { contrast: 14, highlights: -14, shadows: 14, vibrance: 10, clarity: 28, sharpen: 40, denoise: 12 }],
+  ['res-portrait-hd', 'Portrait HD Recover', 'Resolution & Clarity', 'Restores eye/hair acuity while smoothing compression & high-ISO skin noise.', { exposure: 4, contrast: 8, highlights: -12, shadows: 14, clarity: 10, denoise: 24, sharpen: 26, vibrance: 8 }],
+  ['res-text-edge', 'Scan & Text Crisp', 'Resolution & Clarity', 'Clean contrast & razor-sharp edge recovery for documents, logos, and screenshots.', { contrast: 22, whites: 10, blacks: -8, clarity: 30, sharpen: 45, denoise: 14 }],
+  ['res-artifact-clean', 'Artifact & Blur Rescue', 'Resolution & Clarity', 'Suppresses JPEG compression blocks and softly restores soft-focus photos.', { contrast: 10, highlights: -10, shadows: 12, denoise: 34, clarity: 18, sharpen: 30 }],
+  ['res-print-master', 'Print Master 300DPI', 'Resolution & Clarity', 'Balanced print-ready clarity, tonal latitude, and crisp output definition.', { contrast: 12, highlights: -14, shadows: 14, clarity: 22, sharpen: 34, denoise: 10, vibrance: 6 }],
 ];
 
 export const BUILTIN_PRESETS: PresetDefinition[] = SEEDS.map(
@@ -184,4 +192,5 @@ export const PRESET_CATEGORIES: PresetDefinition['category'][] = [
   'Fashion',
   'Warm & Cool',
   'Professional Retouching',
+  'Resolution & Clarity',
 ];

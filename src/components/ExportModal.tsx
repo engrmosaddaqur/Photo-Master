@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileArchive, X } from 'lucide-react';
+import { Download, FileArchive, Printer, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import {
   ExportFormat,
@@ -14,7 +14,7 @@ import { PrintIccProfile } from '../services/proFormats';
 const TEMPLATE_TOKENS = ['{name}', '{preset}', '{w}', '{h}', '{date}'];
 
 export const ExportModal: React.FC = () => {
-  const { activeDoc, activePreset, exportModalOpen, setExportModalOpen, exportPmasterFile, showToast } = useEditor();
+  const { activeDoc, activePreset, exportModalOpen, setExportModalOpen, setPrintModalOpen, exportPmasterFile, showToast } = useEditor();
   const [format, setFormat] = useState<ExportFormat>('jpeg');
   const [quality, setQuality] = useState<number>(92);
   const [dimPresetId, setDimPresetId] = useState<string>('original');
@@ -26,6 +26,7 @@ export const ExportModal: React.FC = () => {
   const [cropMarks, setCropMarks] = useState<boolean>(false);
   const [selectedArtboardId, setSelectedArtboardId] = useState<string>('');
   const [transparentBg, setTransparentBg] = useState<boolean>(false);
+  const [preserveExif, setPreserveExif] = useState<boolean>(true);
   const [filenameTemplate, setFilenameTemplate] = useState<string>('{name}-photomaster');
   const [outputSharpen, setOutputSharpen] = useState<boolean>(false);
   const [watermarkEnabled, setWatermarkEnabled] = useState<boolean>(false);
@@ -101,6 +102,7 @@ export const ExportModal: React.FC = () => {
         cropMarks,
         dpi,
         artboardId: selectedArtboardId || undefined,
+        preserveExif,
         watermark: watermarkEnabled
           ? {
               enabled: true,
@@ -264,8 +266,10 @@ export const ExportModal: React.FC = () => {
               <label className="block text-xs text-zinc-500 mb-1">Width (px)</label>
               <input
                 type="number"
+                min={16}
+                max={20000}
                 value={customWidth}
-                onChange={(e) => setCustomWidth(Math.max(16, Number(e.target.value)))}
+                onChange={(e) => setCustomWidth(Math.max(16, Math.min(20000, Number(e.target.value) || 16)))}
                 className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
               />
             </div>
@@ -273,8 +277,10 @@ export const ExportModal: React.FC = () => {
               <label className="block text-xs text-zinc-500 mb-1">Height (px)</label>
               <input
                 type="number"
+                min={16}
+                max={20000}
                 value={customHeight}
-                onChange={(e) => setCustomHeight(Math.max(16, Number(e.target.value)))}
+                onChange={(e) => setCustomHeight(Math.max(16, Math.min(20000, Number(e.target.value) || 16)))}
                 className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
               />
             </div>
@@ -329,6 +335,19 @@ export const ExportModal: React.FC = () => {
                   type="checkbox"
                   checked={transparentBg}
                   onChange={(e) => setTransparentBg(e.target.checked)}
+                  className="accent-amber-500 w-4 h-4"
+                />
+              </label>
+            )}
+
+            {format === 'jpeg' && (
+              <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                <span>Preserve Camera EXIF Metadata</span>
+                <input
+                  type="checkbox"
+                  aria-label="Preserve Camera EXIF Metadata"
+                  checked={preserveExif}
+                  onChange={(e) => setPreserveExif(e.target.checked)}
                   className="accent-amber-500 w-4 h-4"
                 />
               </label>
@@ -446,14 +465,26 @@ export const ExportModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 shrink-0">
-          <button
-            type="button"
-            onClick={handleSavePmaster}
-            className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FileArchive className="w-3.5 h-3.5" /> Save .pmaster Project
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSavePmaster}
+              className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileArchive className="w-3.5 h-3.5" /> Save .pmaster
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExportModalOpen(false);
+                setPrintModalOpen(true);
+              }}
+              className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5 text-amber-500" /> Print Studio...
+            </button>
+          </div>
           <button
             type="button"
             onClick={handleExport}

@@ -59,7 +59,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "src-tauri/icons/icon.ico")) {
-            npx tauri icon src-tauri/icons/icon.png
+            npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis

@@ -68,6 +68,14 @@ export type GradientColorMode = 'fg-transparent' | 'fg-bg' | 'bw';
 
 export type PenToolMode = 'path' | 'shape';
 
+export type PatternStampPreset =
+  | 'crosshatch'
+  | 'checker'
+  | 'stripes'
+  | 'dots'
+  | 'grid'
+  | 'carbon';
+
 export type AlignLayerMode =
   | 'left'
   | 'center-h'
@@ -167,7 +175,40 @@ export type PresetCategory =
   | 'Fashion'
   | 'Warm & Cool'
   | 'Professional Retouching'
+  | 'Resolution & Clarity'
   | 'My Presets';
+
+export type ResolutionScaleMode = '1x' | '1.5x' | '2x' | '4x' | '4k';
+
+export type ResolutionEnhancePresetId =
+  | 'hd-clarity'
+  | 'portrait-recover'
+  | 'text-crisp'
+  | 'photo-restore'
+  | 'ultra-4k-cinema';
+
+export interface ResolutionEnhanceOptions {
+  scale: ResolutionScaleMode;
+  presetId: ResolutionEnhancePresetId;
+  detailBoost: number; // 0..100
+  denoisePrepass: number; // 0..100
+  haloSuppression: number; // 0..100
+  microContrast: number; // 0..100
+}
+
+export interface AiResolutionAnalysis {
+  recommendedScale: ResolutionScaleMode;
+  recommendedPresetId: ResolutionEnhancePresetId;
+  detailBoost: number;
+  denoisePrepass: number;
+  haloSuppression: number;
+  microContrast: number;
+  sharpnessScore: number;
+  artifactSeverity: string;
+  subjectFocus: string;
+  explanation: string;
+  source: 'gemini' | 'local';
+}
 
 export interface SplitToningParams {
   shadowHue: number; // 0-360
@@ -389,10 +430,48 @@ export interface LayerItem {
   effects?: LayerEffects;
 }
 
+export type DocumentUnit = 'px' | 'pt' | 'mm' | 'cm' | 'in';
+
+export type SnapTargetKind =
+  | 'endpoint'
+  | 'midpoint'
+  | 'intersection'
+  | 'perpendicular'
+  | 'center'
+  | 'guide'
+  | 'grid'
+  | 'extension';
+
+export interface SnapModeFlags {
+  enabled: boolean;
+  endpoint: boolean;
+  midpoint: boolean;
+  intersection: boolean;
+  perpendicular: boolean;
+  center: boolean;
+  grid: boolean;
+  guides: boolean;
+  showReferenceLines: boolean;
+  showRuleOfThirds: boolean;
+  showCenterAxes: boolean;
+  gridDivisions: number;
+  tolerancePx: number;
+}
+
+export interface SnapReferenceLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  kind: 'guide' | 'alignment' | 'perpendicular' | 'extension' | 'intersection';
+}
+
 export interface CanvasGuide {
   id: string;
   axis: 'h' | 'v';
   position: number; // normalized 0..1
+  label?: string;
+  locked?: boolean;
 }
 
 export interface BezierAnchor {
@@ -503,6 +582,8 @@ export interface PhotoDocument {
   updatedAt: number;
   isFavorite?: boolean;
   isDraft?: boolean;
+  dpi?: number;
+  displayUnit?: DocumentUnit;
   exif?: ExifMetadata;
   guides?: CanvasGuide[];
   savedPaths?: VectorPathItem[];

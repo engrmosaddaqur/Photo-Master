@@ -25,6 +25,7 @@ import {
 import { LANGUAGE_OPTIONS } from '../i18n/translations';
 import { detectGpuCapabilities } from '../preset-engine/webglEngine';
 import { triggerBlobDownload } from '../export/exporter';
+import { PWAInstallButton } from './PWAPrompts';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -353,13 +354,16 @@ export const SettingsModal: React.FC = () => {
             >
               <Keyboard className="w-3.5 h-3.5" /> View Keyboard Shortcuts (?)
             </button>
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(false)}
-              className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
-            >
-              Done
-            </button>
+            <div className="flex items-center gap-2">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(false)}
+                className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       </div>

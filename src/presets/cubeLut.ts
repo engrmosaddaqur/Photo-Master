@@ -134,6 +134,8 @@ export function exportPresetToCubeLut(
       glow: 0,
       halftone: 0,
       sketch: 0,
+      watercolor: 0,
+      highPass: 0,
     },
   };
 

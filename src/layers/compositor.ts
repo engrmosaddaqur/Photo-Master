@@ -32,6 +32,34 @@ export interface RenderOptions {
   channelVisibility?: ChannelVisibility;
   proofProfile?: ProofProfile;
   showGamutWarning?: boolean;
+  cancelSignal?: { cancelled: boolean };
+}
+
+// Checkout/return scratch canvas pool so concurrent async renders stay isolated without GC thrash
+const scratchCanvasPool: HTMLCanvasElement[] = [];
+const MAX_SCRATCH_POOL = 12;
+
+function acquireScratchCanvas(w: number, h: number): HTMLCanvasElement {
+  const idx = scratchCanvasPool.findIndex((c) => c.width === w && c.height === h);
+  const canvas =
+    idx >= 0
+      ? scratchCanvasPool.splice(idx, 1)[0]
+      : scratchCanvasPool.length > 0
+        ? scratchCanvasPool.pop()!
+        : document.createElement('canvas');
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) ctx.clearRect(0, 0, w, h);
+  return canvas;
+}
+
+function releaseScratchCanvas(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  if (scratchCanvasPool.length >= MAX_SCRATCH_POOL) {
+    scratchCanvasPool.shift();
+  }
+  scratchCanvasPool.push(canvas);
 }
 
 // Lightweight offscreen LRU cache for graded base/image layers so text/brush/overlay edits stay snappy
@@ -105,32 +133,34 @@ export async function applyMaskToLayerCanvas(
     return;
   }
 
-  const mCanvas = document.createElement('canvas');
-  mCanvas.width = renderW;
-  mCanvas.height = renderH;
-  const mCtx = mCanvas.getContext('2d', { willReadFrequently: true });
-  if (!mCtx) return;
+  const mCanvas = acquireScratchCanvas(renderW, renderH);
+  try {
+    const mCtx = mCanvas.getContext('2d', { willReadFrequently: true });
+    if (!mCtx) return;
 
-  if (featherPx > 0.25) {
-    mCtx.filter = `blur(${featherPx.toFixed(1)}px)`;
-  }
-  mCtx.drawImage(maskImg, 0, 0, renderW, renderH);
-  mCtx.filter = 'none';
-
-  if (density < 99.5) {
-    const dFactor = density / 100;
-    const minAlpha = Math.round(255 * (1 - dFactor));
-    const mData = mCtx.getImageData(0, 0, renderW, renderH);
-    const md = mData.data;
-    for (let i = 3; i < md.length; i += 4) {
-      md[i] = Math.min(255, Math.round(minAlpha + md[i] * dFactor));
+    if (featherPx > 0.25) {
+      mCtx.filter = `blur(${featherPx.toFixed(1)}px)`;
     }
-    mCtx.putImageData(mData, 0, 0);
-  }
+    mCtx.drawImage(maskImg, 0, 0, renderW, renderH);
+    mCtx.filter = 'none';
 
-  lCtx.globalCompositeOperation = 'destination-in';
-  lCtx.drawImage(mCanvas, 0, 0);
-  lCtx.globalCompositeOperation = 'source-over';
+    if (density < 99.5) {
+      const dFactor = density / 100;
+      const minAlpha = Math.round(255 * (1 - dFactor));
+      const mData = mCtx.getImageData(0, 0, renderW, renderH);
+      const md = mData.data;
+      for (let i = 3; i < md.length; i += 4) {
+        md[i] = Math.min(255, Math.round(minAlpha + md[i] * dFactor));
+      }
+      mCtx.putImageData(mData, 0, 0);
+    }
+
+    lCtx.globalCompositeOperation = 'destination-in';
+    lCtx.drawImage(mCanvas, 0, 0);
+    lCtx.globalCompositeOperation = 'source-over';
+  } finally {
+    releaseScratchCanvas(mCanvas);
+  }
 }
 
 function renderShapeLayerToContext(
@@ -357,63 +387,172 @@ export async function renderDocumentToCanvas(
     channelVisibility,
     proofProfile = 'srgb',
     showGamutWarning = false,
+    cancelSignal,
   } = options;
+
+  if (cancelSignal?.cancelled) return;
 
   const scale =
     Math.max(width, height) > maxPreviewDim ? maxPreviewDim / Math.max(width, height) : 1;
   const renderW = Math.max(1, Math.round(width * scale));
   const renderH = Math.max(1, Math.round(height * scale));
 
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = renderW;
-  workCanvas.height = renderH;
-  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  if (!workCtx) return;
+  const workCanvas = acquireScratchCanvas(renderW, renderH);
+  const trackedCanvases: HTMLCanvasElement[] = [workCanvas];
+  try {
+    const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+    if (!workCtx) return;
 
-  const baseImg = await loadImageElement(originalDataUrl);
+    const baseImg = await loadImageElement(originalDataUrl);
+    if (cancelSignal?.cancelled) return;
 
-  if (!applyEdits) {
-    workCtx.clearRect(0, 0, renderW, renderH);
-    workCtx.drawImage(baseImg, 0, 0, renderW, renderH);
-    blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
-    return;
-  }
+    if (!applyEdits) {
+      workCtx.clearRect(0, 0, renderW, renderH);
+      workCtx.drawImage(baseImg, 0, 0, renderW, renderH);
+      blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
+      return;
+    }
 
-  // Document-level preset + manual adjustments applied to base/image layers
-  const baseEffectiveParams = combineParameters(
-    activePreset?.parameters,
-    presetIntensity,
-    manualAdjustments
-  );
-  const baseParamsSig = JSON.stringify(baseEffectiveParams);
+    // Document-level preset + manual adjustments applied to base/image layers
+    const baseEffectiveParams = combineParameters(
+      activePreset?.parameters,
+      presetIntensity,
+      manualAdjustments
+    );
+    const baseParamsSig = JSON.stringify(baseEffectiveParams);
 
-  // Render layers bottom-to-top (layers array is top-to-bottom in UI like Photoshop, so iterate reverse)
-  const ordered = [...layers].reverse();
-  let previousBaseCanvas: HTMLCanvasElement | null = null;
+    // Render layers bottom-to-top (layers array is top-to-bottom in UI like Photoshop, so iterate reverse)
+    const ordered = [...layers].reverse();
+    let previousBaseCanvas: HTMLCanvasElement | null = null;
 
-  for (const layer of ordered) {
-    if (layer.type === 'group') continue;
-    if (!isLayerEffectivelyVisible(layer, layers)) continue;
+    for (const layer of ordered) {
+      if (cancelSignal?.cancelled) return;
+      if (layer.type === 'group') continue;
+      if (!isLayerEffectivelyVisible(layer, layers)) continue;
 
-    // Non-destructive Adjustment Layer evaluated strictly at its Z-index over the stack below!
-    if (layer.type === 'adjustment') {
-      if (!layer.adjustmentParams || Object.keys(layer.adjustmentParams).length === 0) continue;
-      const adjParams = combineParameters(undefined, 100, layer.adjustmentParams);
-      const adjCanvas = document.createElement('canvas');
-      adjCanvas.width = renderW;
-      adjCanvas.height = renderH;
-      const aCtx = adjCanvas.getContext('2d', { willReadFrequently: true });
-      if (!aCtx) continue;
+      // Non-destructive Adjustment Layer evaluated strictly at its Z-index over the stack below!
+      if (layer.type === 'adjustment') {
+        if (!layer.adjustmentParams || Object.keys(layer.adjustmentParams).length === 0) continue;
+        const adjParams = combineParameters(undefined, 100, layer.adjustmentParams);
+        const adjCanvas = acquireScratchCanvas(renderW, renderH);
+        try {
+          const aCtx = adjCanvas.getContext('2d', { willReadFrequently: true });
+          if (!aCtx) continue;
 
-      const srcCanvas = layer.clippingMask && previousBaseCanvas ? previousBaseCanvas : workCanvas;
-      aCtx.drawImage(srcCanvas, 0, 0);
-      const srcData = aCtx.getImageData(0, 0, renderW, renderH);
-      const graded = await applyPixelPipelineAsync(srcData.data, renderW, renderH, adjParams);
-      aCtx.putImageData(new ImageData(new Uint8ClampedArray(graded), renderW, renderH), 0, 0);
+          const srcCanvas = layer.clippingMask && previousBaseCanvas ? previousBaseCanvas : workCanvas;
+          aCtx.drawImage(srcCanvas, 0, 0);
+          const srcData = aCtx.getImageData(0, 0, renderW, renderH);
+          const graded = await applyPixelPipelineAsync(srcData.data, renderW, renderH, adjParams);
+          if (cancelSignal?.cancelled) return;
+          aCtx.putImageData(new ImageData(new Uint8ClampedArray(graded), renderW, renderH), 0, 0);
 
+          if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
+            await applyMaskToLayerCanvas(
+              aCtx,
+              layer.maskDataUrl,
+              renderW,
+              renderH,
+              scale,
+              layer.maskDensity ?? 100,
+              layer.maskFeather ?? 0
+            );
+            if (cancelSignal?.cancelled) return;
+          }
+
+          if (layer.clippingMask && previousBaseCanvas) {
+            aCtx.globalCompositeOperation = 'destination-in';
+            aCtx.drawImage(previousBaseCanvas, 0, 0);
+            aCtx.globalCompositeOperation = 'source-over';
+          }
+
+          const layerAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
+          if (
+            !layer.clippingMask &&
+            !(layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) &&
+            layerAlpha >= 0.995 &&
+            layer.blendMode === 'source-over'
+          ) {
+            workCtx.clearRect(0, 0, renderW, renderH);
+            workCtx.drawImage(adjCanvas, 0, 0);
+          } else {
+            workCtx.save();
+            workCtx.globalAlpha = layerAlpha;
+            workCtx.globalCompositeOperation = layer.blendMode;
+            workCtx.drawImage(adjCanvas, 0, 0);
+            workCtx.restore();
+          }
+        } finally {
+          releaseScratchCanvas(adjCanvas);
+        }
+        continue;
+      }
+
+      const layerCanvas = acquireScratchCanvas(renderW, renderH);
+      trackedCanvases.push(layerCanvas);
+      const lCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
+      if (!lCtx) continue;
+
+      const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
+      const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
+      const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
+      const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
+      const drawRotated = (cx: number, cy: number, fn: () => void) => {
+        if (Math.abs(rotRad) > 0.001 || hasSkew) {
+          lCtx.save();
+          lCtx.translate(cx, cy);
+          if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
+          if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
+          lCtx.translate(-cx, -cy);
+          fn();
+          lCtx.restore();
+        } else {
+          fn();
+        }
+      };
+
+      if (layer.type === 'image') {
+        const srcAsset = layer.rasterDataUrl || originalDataUrl;
+        const cacheKey = `${srcAsset.slice(0, 48)}:${srcAsset.length}:${renderW}x${renderH}:${layer.x ?? 0}:${layer.y ?? 0}:${layer.width ?? 1}:${layer.height ?? 1}:${layer.rotation ?? 0}:${layer.skewX ?? 0}:${layer.skewY ?? 0}:${baseParamsSig}`;
+        const cached = gradedLayerCache.get(cacheKey);
+        if (cached && cached.width === renderW && cached.height === renderH) {
+          lCtx.putImageData(cached, 0, 0);
+        } else {
+          const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
+          if (cancelSignal?.cancelled) return;
+          const lx = (layer.x ?? 0) * renderW;
+          const ly = (layer.y ?? 0) * renderH;
+          const lw = (layer.width ?? 1) * renderW;
+          const lh = (layer.height ?? 1) * renderH;
+          drawRotated(lx + lw / 2, ly + lh / 2, () => {
+            lCtx.drawImage(img, lx, ly, lw, lh);
+          });
+          const imgData = lCtx.getImageData(0, 0, renderW, renderH);
+          const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, baseEffectiveParams);
+          if (cancelSignal?.cancelled) return;
+          const gradedImageData = new ImageData(new Uint8ClampedArray(processed), renderW, renderH);
+          setGradedCache(cacheKey, gradedImageData);
+          lCtx.putImageData(gradedImageData, 0, 0);
+        }
+      } else if (layer.type === 'paint' && layer.rasterDataUrl) {
+        const paintImg = await loadImageElement(layer.rasterDataUrl);
+        if (cancelSignal?.cancelled) return;
+        const px = (layer.x ?? 0) * renderW;
+        const py = (layer.y ?? 0) * renderH;
+        const pw = (layer.width ?? 1) * renderW;
+        const ph = (layer.height ?? 1) * renderH;
+        drawRotated(px + pw / 2, py + ph / 2, () => {
+          lCtx.drawImage(paintImg, px, py, pw, ph);
+        });
+      } else if (layer.type === 'shape') {
+        renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+      } else if (layer.type === 'text' && layer.textContent) {
+        renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+      }
+
+      // Apply layer mask if enabled (honoring Density & Feather)
       if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
         await applyMaskToLayerCanvas(
-          aCtx,
+          lCtx,
           layer.maskDataUrl,
           renderW,
           renderH,
@@ -421,177 +560,90 @@ export async function renderDocumentToCanvas(
           layer.maskDensity ?? 100,
           layer.maskFeather ?? 0
         );
+        if (cancelSignal?.cancelled) return;
       }
 
+      // Apply clipping mask against underlying non-clipped layer if enabled
       if (layer.clippingMask && previousBaseCanvas) {
-        aCtx.globalCompositeOperation = 'destination-in';
-        aCtx.drawImage(previousBaseCanvas, 0, 0);
-        aCtx.globalCompositeOperation = 'source-over';
-      }
-
-      const layerAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
-      if (
-        !layer.clippingMask &&
-        !(layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) &&
-        layerAlpha >= 0.995 &&
-        layer.blendMode === 'source-over'
-      ) {
-        workCtx.clearRect(0, 0, renderW, renderH);
-        workCtx.drawImage(adjCanvas, 0, 0);
+        lCtx.globalCompositeOperation = 'destination-in';
+        lCtx.drawImage(previousBaseCanvas, 0, 0);
+        lCtx.globalCompositeOperation = 'source-over';
       } else {
-        workCtx.save();
-        workCtx.globalAlpha = layerAlpha;
-        workCtx.globalCompositeOperation = layer.blendMode;
-        workCtx.drawImage(adjCanvas, 0, 0);
-        workCtx.restore();
+        previousBaseCanvas = layerCanvas;
       }
-      continue;
-    }
 
-    const layerCanvas = document.createElement('canvas');
-    layerCanvas.width = renderW;
-    layerCanvas.height = renderH;
-    const lCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
-    if (!lCtx) continue;
+      // Apply Layer Effects (fx) + Fill Opacity
+      const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
 
-    const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
-    const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
-    const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
-    const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
-    const drawRotated = (cx: number, cy: number, fn: () => void) => {
-      if (Math.abs(rotRad) > 0.001 || hasSkew) {
-        lCtx.save();
-        lCtx.translate(cx, cy);
-        if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
-        if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
-        lCtx.translate(-cx, -cy);
-        fn();
-        lCtx.restore();
-      } else {
-        fn();
+      workCtx.save();
+      workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
+      workCtx.globalCompositeOperation = layer.blendMode;
+      workCtx.drawImage(styledCanvas, 0, 0);
+      workCtx.restore();
+      if (styledCanvas !== layerCanvas) {
+        releaseScratchCanvas(styledCanvas);
       }
-    };
-
-    if (layer.type === 'image') {
-      const srcAsset = layer.rasterDataUrl || originalDataUrl;
-      const cacheKey = `${srcAsset.slice(0, 48)}:${srcAsset.length}:${renderW}x${renderH}:${layer.x ?? 0}:${layer.y ?? 0}:${layer.width ?? 1}:${layer.height ?? 1}:${layer.rotation ?? 0}:${layer.skewX ?? 0}:${layer.skewY ?? 0}:${baseParamsSig}`;
-      const cached = gradedLayerCache.get(cacheKey);
-      if (cached && cached.width === renderW && cached.height === renderH) {
-        lCtx.putImageData(cached, 0, 0);
-      } else {
-        const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
-        const lx = (layer.x ?? 0) * renderW;
-        const ly = (layer.y ?? 0) * renderH;
-        const lw = (layer.width ?? 1) * renderW;
-        const lh = (layer.height ?? 1) * renderH;
-        drawRotated(lx + lw / 2, ly + lh / 2, () => {
-          lCtx.drawImage(img, lx, ly, lw, lh);
-        });
-        const imgData = lCtx.getImageData(0, 0, renderW, renderH);
-        const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, baseEffectiveParams);
-        const gradedImageData = new ImageData(new Uint8ClampedArray(processed), renderW, renderH);
-        setGradedCache(cacheKey, gradedImageData);
-        lCtx.putImageData(gradedImageData, 0, 0);
-      }
-    } else if (layer.type === 'paint' && layer.rasterDataUrl) {
-      const paintImg = await loadImageElement(layer.rasterDataUrl);
-      const px = (layer.x ?? 0) * renderW;
-      const py = (layer.y ?? 0) * renderH;
-      const pw = (layer.width ?? 1) * renderW;
-      const ph = (layer.height ?? 1) * renderH;
-      drawRotated(px + pw / 2, py + ph / 2, () => {
-        lCtx.drawImage(paintImg, px, py, pw, ph);
-      });
-    } else if (layer.type === 'shape') {
-      renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
-    } else if (layer.type === 'text' && layer.textContent) {
-      renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
     }
 
-    // Apply layer mask if enabled (honoring Density & Feather)
-    if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
-      await applyMaskToLayerCanvas(
-        lCtx,
-        layer.maskDataUrl,
-        renderW,
-        renderH,
-        scale,
-        layer.maskDensity ?? 100,
-        layer.maskFeather ?? 0
-      );
-    }
+    if (cancelSignal?.cancelled) return;
 
-    // Apply clipping mask against underlying non-clipped layer if enabled
-    if (layer.clippingMask && previousBaseCanvas) {
-      lCtx.globalCompositeOperation = 'destination-in';
-      lCtx.drawImage(previousBaseCanvas, 0, 0);
-      lCtx.globalCompositeOperation = 'source-over';
-    } else {
-      previousBaseCanvas = layerCanvas;
-    }
+    // Apply Photoshop RGB Channel Visibility Toggle OR Soft Proof Profile Simulation OR CMYK Gamut Warning
+    const needsChannelMask =
+      channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
+    const needsProof = proofProfile && proofProfile !== 'srgb';
 
-    // Apply Layer Effects (fx) + Fill Opacity
-    const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
+    if (needsChannelMask || needsProof || showGamutWarning) {
+      const imgData = workCtx.getImageData(0, 0, renderW, renderH);
+      const d = imgData.data;
 
-    workCtx.save();
-    workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
-    workCtx.globalCompositeOperation = layer.blendMode;
-    workCtx.drawImage(styledCanvas, 0, 0);
-    workCtx.restore();
-  }
-
-  // Apply Photoshop RGB Channel Visibility Toggle OR Soft Proof Profile Simulation OR CMYK Gamut Warning
-  const needsChannelMask =
-    channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
-  const needsProof = proofProfile && proofProfile !== 'srgb';
-
-  if (needsChannelMask || needsProof || showGamutWarning) {
-    const imgData = workCtx.getImageData(0, 0, renderW, renderH);
-    const d = imgData.data;
-
-    if (showGamutWarning) {
-      const { buffer: gamutOverlay } = computeGamutWarningOverlayBuffer(d, renderW, renderH);
-      for (let i = 0; i < d.length; i += 4) {
-        const ga = gamutOverlay[i + 3];
-        if (ga > 0) {
-          const alpha = (ga / 255) * 0.78;
-          d[i] = Math.round(d[i] * (1 - alpha) + gamutOverlay[i] * alpha);
-          d[i + 1] = Math.round(d[i + 1] * (1 - alpha) + gamutOverlay[i + 1] * alpha);
-          d[i + 2] = Math.round(d[i + 2] * (1 - alpha) + gamutOverlay[i + 2] * alpha);
+      if (showGamutWarning) {
+        const { buffer: gamutOverlay } = computeGamutWarningOverlayBuffer(d, renderW, renderH);
+        for (let i = 0; i < d.length; i += 4) {
+          const ga = gamutOverlay[i + 3];
+          if (ga > 0) {
+            const alpha = (ga / 255) * 0.78;
+            d[i] = Math.round(d[i] * (1 - alpha) + gamutOverlay[i] * alpha);
+            d[i + 1] = Math.round(d[i + 1] * (1 - alpha) + gamutOverlay[i + 1] * alpha);
+            d[i + 2] = Math.round(d[i + 2] * (1 - alpha) + gamutOverlay[i + 2] * alpha);
+          }
         }
       }
-    }
 
-    if (needsProof) {
-      applyProofProfileToPixels(d, proofProfile);
-    }
+      if (needsProof) {
+        applyProofProfileToPixels(d, proofProfile);
+      }
 
-    if (needsChannelMask && channelVisibility) {
-      const onlyR = channelVisibility.r && !channelVisibility.g && !channelVisibility.b;
-      const onlyG = !channelVisibility.r && channelVisibility.g && !channelVisibility.b;
-      const onlyB = !channelVisibility.r && !channelVisibility.g && channelVisibility.b;
+      if (needsChannelMask && channelVisibility) {
+        const onlyR = channelVisibility.r && !channelVisibility.g && !channelVisibility.b;
+        const onlyG = !channelVisibility.r && channelVisibility.g && !channelVisibility.b;
+        const onlyB = !channelVisibility.r && !channelVisibility.g && channelVisibility.b;
 
-      for (let i = 0; i < d.length; i += 4) {
-        if (onlyR) {
-          d[i + 1] = d[i];
-          d[i + 2] = d[i];
-        } else if (onlyG) {
-          d[i] = d[i + 1];
-          d[i + 2] = d[i + 1];
-        } else if (onlyB) {
-          d[i] = d[i + 2];
-          d[i + 1] = d[i + 2];
-        } else {
-          if (!channelVisibility.r) d[i] = 0;
-          if (!channelVisibility.g) d[i + 1] = 0;
-          if (!channelVisibility.b) d[i + 2] = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (onlyR) {
+            d[i + 1] = d[i];
+            d[i + 2] = d[i];
+          } else if (onlyG) {
+            d[i] = d[i + 1];
+            d[i + 2] = d[i + 1];
+          } else if (onlyB) {
+            d[i] = d[i + 2];
+            d[i + 1] = d[i + 2];
+          } else {
+            if (!channelVisibility.r) d[i] = 0;
+            if (!channelVisibility.g) d[i + 1] = 0;
+            if (!channelVisibility.b) d[i + 2] = 0;
+          }
         }
       }
+      workCtx.putImageData(imgData, 0, 0);
     }
-    workCtx.putImageData(imgData, 0, 0);
-  }
 
-  blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
+    blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH, transform);
+  } finally {
+    for (const c of trackedCanvases) {
+      releaseScratchCanvas(c);
+    }
+  }
 }
 
 export function applyLayerEffectsToCanvas(
@@ -612,11 +664,12 @@ export function applyLayerEffectsToCanvas(
 
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
+  const out = acquireScratchCanvas(w, h);
   const ctx = out.getContext('2d');
-  if (!ctx) return sourceCanvas;
+  if (!ctx) {
+    releaseScratchCanvas(out);
+    return sourceCanvas;
+  }
 
   // 1. Drop Shadow
   if (effects?.dropShadow?.enabled) {
@@ -648,20 +701,22 @@ export function applyLayerEffectsToCanvas(
   if (effects?.stroke?.enabled && effects.stroke.width > 0) {
     const st = effects.stroke;
     const sw = Math.max(1, Math.round(st.width * scale));
-    const tint = document.createElement('canvas');
-    tint.width = w;
-    tint.height = h;
-    const tCtx = tint.getContext('2d');
-    if (tCtx) {
-      tCtx.drawImage(sourceCanvas, 0, 0);
-      tCtx.globalCompositeOperation = 'source-in';
-      tCtx.fillStyle = st.color || '#ffffff';
-      tCtx.fillRect(0, 0, w, h);
-      const dirs = 8;
-      for (let i = 0; i < dirs; i++) {
-        const ang = (i * Math.PI * 2) / dirs;
-        ctx.drawImage(tint, Math.cos(ang) * sw, Math.sin(ang) * sw);
+    const tint = acquireScratchCanvas(w, h);
+    try {
+      const tCtx = tint.getContext('2d');
+      if (tCtx) {
+        tCtx.drawImage(sourceCanvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-in';
+        tCtx.fillStyle = st.color || '#ffffff';
+        tCtx.fillRect(0, 0, w, h);
+        const dirs = 8;
+        for (let i = 0; i < dirs; i++) {
+          const ang = (i * Math.PI * 2) / dirs;
+          ctx.drawImage(tint, Math.cos(ang) * sw, Math.sin(ang) * sw);
+        }
       }
+    } finally {
+      releaseScratchCanvas(tint);
     }
   }
 
@@ -673,17 +728,19 @@ export function applyLayerEffectsToCanvas(
   // 5. Color Overlay clipped to interior alpha
   if (effects?.colorOverlay?.enabled) {
     const co = effects.colorOverlay;
-    const ov = document.createElement('canvas');
-    ov.width = w;
-    ov.height = h;
-    const oCtx = ov.getContext('2d');
-    if (oCtx) {
-      oCtx.drawImage(sourceCanvas, 0, 0);
-      oCtx.globalCompositeOperation = 'source-in';
-      oCtx.fillStyle = co.color || '#f59e0b';
-      oCtx.fillRect(0, 0, w, h);
-      ctx.globalAlpha = Math.max(0, Math.min(1, (co.opacity / 100) * (fillOpacity / 100)));
-      ctx.drawImage(ov, 0, 0);
+    const ov = acquireScratchCanvas(w, h);
+    try {
+      const oCtx = ov.getContext('2d');
+      if (oCtx) {
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        oCtx.globalCompositeOperation = 'source-in';
+        oCtx.fillStyle = co.color || '#f59e0b';
+        oCtx.fillRect(0, 0, w, h);
+        ctx.globalAlpha = Math.max(0, Math.min(1, (co.opacity / 100) * (fillOpacity / 100)));
+        ctx.drawImage(ov, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(ov);
     }
   }
   ctx.restore();
@@ -723,129 +780,138 @@ export async function renderLayerOrGroupToCanvas(
   const renderW = Math.max(1, Math.round(width * scale));
   const renderH = Math.max(1, Math.round(height * scale));
 
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = renderW;
-  workCanvas.height = renderH;
-  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  if (!workCtx) return { renderedLayerCount: 0 };
-  workCtx.clearRect(0, 0, renderW, renderH);
+  const workCanvas = acquireScratchCanvas(renderW, renderH);
+  try {
+    const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+    if (!workCtx) return { renderedLayerCount: 0 };
+    workCtx.clearRect(0, 0, renderW, renderH);
 
-  const baseImg = await loadImageElement(originalDataUrl);
+    const baseImg = await loadImageElement(originalDataUrl);
 
-  const effectiveParams = combineParameters(
-    activePreset?.parameters,
-    presetIntensity,
-    manualAdjustments
-  );
+    const effectiveParams = combineParameters(
+      activePreset?.parameters,
+      presetIntensity,
+      manualAdjustments
+    );
 
-  const orderedSubtree = [...layers]
-    .reverse()
-    .filter((l) => subtreeIds.has(l.id) && l.type !== 'group');
+    const orderedSubtree = [...layers]
+      .reverse()
+      .filter((l) => subtreeIds.has(l.id) && l.type !== 'group');
 
-  let renderedLayerCount = 0;
+    let renderedLayerCount = 0;
 
-  for (const layer of orderedSubtree) {
-    if (target.type === 'group' && !layer.visible) continue;
+    for (const layer of orderedSubtree) {
+      if (target.type === 'group' && !layer.visible) continue;
 
-    if (layer.type === 'adjustment') {
-      if (!layer.adjustmentParams || renderedLayerCount === 0) continue;
-      const adjParams = combineParameters(undefined, 100, layer.adjustmentParams);
-      const adjCanvas = document.createElement('canvas');
-      adjCanvas.width = renderW;
-      adjCanvas.height = renderH;
-      const aCtx = adjCanvas.getContext('2d', { willReadFrequently: true });
-      if (!aCtx) continue;
-      aCtx.drawImage(workCanvas, 0, 0);
-      const d = aCtx.getImageData(0, 0, renderW, renderH);
-      const proc = await applyPixelPipelineAsync(d.data, renderW, renderH, adjParams);
-      aCtx.putImageData(new ImageData(new Uint8ClampedArray(proc), renderW, renderH), 0, 0);
-      workCtx.save();
-      workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
-      workCtx.globalCompositeOperation = layer.blendMode;
-      workCtx.drawImage(adjCanvas, 0, 0);
-      workCtx.restore();
-      continue;
-    }
-
-    const layerCanvas = document.createElement('canvas');
-    layerCanvas.width = renderW;
-    layerCanvas.height = renderH;
-    const lCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
-    if (!lCtx) continue;
-
-    const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
-    const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
-    const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
-    const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
-    const drawRotated = (cx: number, cy: number, fn: () => void) => {
-      if (Math.abs(rotRad) > 0.001 || hasSkew) {
-        lCtx.save();
-        lCtx.translate(cx, cy);
-        if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
-        if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
-        lCtx.translate(-cx, -cy);
-        fn();
-        lCtx.restore();
-      } else {
-        fn();
+      if (layer.type === 'adjustment') {
+        if (!layer.adjustmentParams || renderedLayerCount === 0) continue;
+        const adjParams = combineParameters(undefined, 100, layer.adjustmentParams);
+        const adjCanvas = acquireScratchCanvas(renderW, renderH);
+        try {
+          const aCtx = adjCanvas.getContext('2d', { willReadFrequently: true });
+          if (!aCtx) continue;
+          aCtx.drawImage(workCanvas, 0, 0);
+          const d = aCtx.getImageData(0, 0, renderW, renderH);
+          const proc = await applyPixelPipelineAsync(d.data, renderW, renderH, adjParams);
+          aCtx.putImageData(new ImageData(new Uint8ClampedArray(proc), renderW, renderH), 0, 0);
+          workCtx.save();
+          workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
+          workCtx.globalCompositeOperation = layer.blendMode;
+          workCtx.drawImage(adjCanvas, 0, 0);
+          workCtx.restore();
+        } finally {
+          releaseScratchCanvas(adjCanvas);
+        }
+        continue;
       }
-    };
 
-    if (layer.type === 'image') {
-      const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
-      if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
-        lCtx.drawImage(
-          img,
-          layer.x * renderW,
-          layer.y * renderH,
-          layer.width * renderW,
-          layer.height * renderH
-        );
-      } else {
-        lCtx.drawImage(img, 0, 0, renderW, renderH);
+      const layerCanvas = acquireScratchCanvas(renderW, renderH);
+      try {
+        const lCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
+        if (!lCtx) continue;
+
+        const rotRad = ((layer.rotation ?? 0) * Math.PI) / 180;
+        const skewXRad = ((layer.skewX ?? 0) * Math.PI) / 180;
+        const skewYRad = ((layer.skewY ?? 0) * Math.PI) / 180;
+        const hasSkew = Math.abs(skewXRad) > 0.001 || Math.abs(skewYRad) > 0.001;
+        const drawRotated = (cx: number, cy: number, fn: () => void) => {
+          if (Math.abs(rotRad) > 0.001 || hasSkew) {
+            lCtx.save();
+            lCtx.translate(cx, cy);
+            if (Math.abs(rotRad) > 0.001) lCtx.rotate(rotRad);
+            if (hasSkew) lCtx.transform(1, Math.tan(skewYRad), Math.tan(skewXRad), 1, 0, 0);
+            lCtx.translate(-cx, -cy);
+            fn();
+            lCtx.restore();
+          } else {
+            fn();
+          }
+        };
+
+        if (layer.type === 'image') {
+          const img = layer.rasterDataUrl ? await loadImageElement(layer.rasterDataUrl) : baseImg;
+          if (layer.rasterDataUrl && layer.x !== undefined && layer.y !== undefined && layer.width && layer.height) {
+            lCtx.drawImage(
+              img,
+              layer.x * renderW,
+              layer.y * renderH,
+              layer.width * renderW,
+              layer.height * renderH
+            );
+          } else {
+            lCtx.drawImage(img, 0, 0, renderW, renderH);
+          }
+          const imgData = lCtx.getImageData(0, 0, renderW, renderH);
+          const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, effectiveParams);
+          lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
+        } else if (layer.type === 'paint' && layer.rasterDataUrl) {
+          const paintImg = await loadImageElement(layer.rasterDataUrl);
+          lCtx.drawImage(
+            paintImg,
+            (layer.x ?? 0) * renderW,
+            (layer.y ?? 0) * renderH,
+            (layer.width ?? 1) * renderW,
+            (layer.height ?? 1) * renderH
+          );
+        } else if (layer.type === 'shape') {
+          renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+        } else if (layer.type === 'text' && layer.textContent) {
+          renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+        }
+
+        if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
+          await applyMaskToLayerCanvas(
+            lCtx,
+            layer.maskDataUrl,
+            renderW,
+            renderH,
+            scale,
+            layer.maskDensity ?? 100,
+            layer.maskFeather ?? 0
+          );
+        }
+
+        const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
+        workCtx.save();
+        const groupScale = target.type === 'group' ? Math.max(0, Math.min(1, target.opacity / 100)) : 1;
+        workCtx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * groupScale));
+        workCtx.globalCompositeOperation = renderedLayerCount === 0 ? 'source-over' : layer.blendMode;
+        workCtx.drawImage(styledCanvas, 0, 0);
+        workCtx.restore();
+        if (styledCanvas !== layerCanvas) {
+          releaseScratchCanvas(styledCanvas);
+        }
+        renderedLayerCount++;
+      } finally {
+        releaseScratchCanvas(layerCanvas);
       }
-      const imgData = lCtx.getImageData(0, 0, renderW, renderH);
-      const processed = await applyPixelPipelineAsync(imgData.data, renderW, renderH, effectiveParams);
-      lCtx.putImageData(new ImageData(new Uint8ClampedArray(processed), renderW, renderH), 0, 0);
-    } else if (layer.type === 'paint' && layer.rasterDataUrl) {
-      const paintImg = await loadImageElement(layer.rasterDataUrl);
-      lCtx.drawImage(
-        paintImg,
-        (layer.x ?? 0) * renderW,
-        (layer.y ?? 0) * renderH,
-        (layer.width ?? 1) * renderW,
-        (layer.height ?? 1) * renderH
-      );
-    } else if (layer.type === 'shape') {
-      renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
-    } else if (layer.type === 'text' && layer.textContent) {
-      renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
     }
 
-    if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
-      await applyMaskToLayerCanvas(
-        lCtx,
-        layer.maskDataUrl,
-        renderW,
-        renderH,
-        scale,
-        layer.maskDensity ?? 100,
-        layer.maskFeather ?? 0
-      );
-    }
-
-    const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
-    workCtx.save();
-    const groupScale = target.type === 'group' ? Math.max(0, Math.min(1, target.opacity / 100)) : 1;
-    workCtx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * groupScale));
-    workCtx.globalCompositeOperation = renderedLayerCount === 0 ? 'source-over' : layer.blendMode;
-    workCtx.drawImage(styledCanvas, 0, 0);
-    workCtx.restore();
-    renderedLayerCount++;
+    blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH);
+    return { renderedLayerCount };
+  } finally {
+    releaseScratchCanvas(workCanvas);
   }
-
-  blitWithCrop(workCanvas, targetCanvas, crop, renderW, renderH);
-  return { renderedLayerCount };
 }
 
 function applyTransformToCanvas(

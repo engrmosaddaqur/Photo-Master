@@ -7,6 +7,8 @@ import {
   PhotoDocument,
   PresetDefinition,
   PresetParameters,
+  ResolutionEnhancePresetId,
+  ResolutionScaleMode,
   TransformParams,
 } from '../types/editor';
 import { analyzeImageMetrics, computeAutoEnhance } from '../preset-engine/analyzer';
@@ -19,7 +21,8 @@ import {
   parsePmasterProject,
 } from '../export/exporter';
 import { renderDocumentToCanvas } from '../layers/compositor';
-import { fileToDataUrl, loadImageElement, urlToDataUrl } from './samplePhotos';
+import { canvasToDataUrlAsync, fileToDataUrl, loadImageElement, urlToDataUrl } from './samplePhotos';
+import { enhanceImageResolutionOffline, RESOLUTION_ENHANCE_PRESETS } from './pixelTools';
 import { embedExifInJpegBlob, formatExifSummary } from './exif';
 import {
   PrintIccProfile,
@@ -72,6 +75,8 @@ export interface BatchProcessConfig {
   maxLongEdge?: number;
   targetWidth?: number;
   targetHeight?: number;
+  resolutionScale?: 'none' | ResolutionScaleMode;
+  resolutionPresetId?: ResolutionEnhancePresetId;
   rotation90?: 0 | 90 | 180 | 270;
   flipH?: boolean;
   flipV?: boolean;
@@ -196,6 +201,23 @@ export const BUILTIN_BATCH_RECIPES: BatchRecipe[] = [
       resizePresetId: 'uhd-4k',
       exportFormat: 'webp',
       exportQuality: 92,
+      outputSharpen: true,
+    },
+  },
+  {
+    id: 'recipe-hd-upscale',
+    name: 'AI 2× HD Super-Res',
+    description: '2× Catmull-Rom Super-Res · HD Clarity · Sharp PNG/JPG output',
+    isBuiltin: true,
+    config: {
+      mode: 'auto-enhance',
+      autoEnhanceMode: 'balanced',
+      aspectCrop: 'original',
+      resizeMode: 'original',
+      resolutionScale: '2x',
+      resolutionPresetId: 'hd-clarity',
+      exportFormat: 'jpeg',
+      exportQuality: 95,
       outputSharpen: true,
     },
   },
@@ -770,6 +792,21 @@ export async function runBatchQueue(params: {
         })
       : null;
 
+    let resPresetName: string | null = null;
+    if (config.resolutionScale && config.resolutionScale !== 'none') {
+      const enhanced = await enhanceImageResolutionOffline(dataUrl, {
+        scale: config.resolutionScale,
+        presetId: config.resolutionPresetId ?? 'hd-clarity',
+      });
+      dataUrl = enhanced.dataUrl;
+      width = enhanced.width;
+      height = enhanced.height;
+      const foundResPreset = RESOLUTION_ENHANCE_PRESETS.find(
+        (p) => p.id === (config.resolutionPresetId ?? 'hd-clarity')
+      );
+      resPresetName = `${config.resolutionScale.toUpperCase()} ${foundResPreset?.name ?? 'HD Super Clarity'}`;
+    }
+
     const outputDisplayName = renamed ? renamed.filename : item.name;
     const finalRotation = macroRotation ?? config.rotation90 ?? 0;
     const cropRect = computeBatchCropRect(
@@ -777,6 +814,14 @@ export async function runBatchQueue(params: {
       finalRotation === 90 || finalRotation === 270 ? width : height,
       config.aspectCrop
     );
+
+    const adjustedBaseLayers = item.existingDoc?.layers
+      ? item.existingDoc.layers.map((l) =>
+          resPresetName && l.type === 'image' && l.visible && l.rasterDataUrl
+            ? { ...l, rasterDataUrl: dataUrl, width, height }
+            : l
+        )
+      : undefined;
 
     const doc = buildBatchDocument({
       name: outputDisplayName,
@@ -789,7 +834,7 @@ export async function runBatchQueue(params: {
       autoEnhanceMode: enhanceMode,
       manualOverrides,
       macroName: selectedMacro?.name,
-      baseLayers: item.existingDoc?.layers,
+      baseLayers: adjustedBaseLayers,
       crop: cropRect ?? item.existingDoc?.crop ?? null,
       transform: {
         rotation90: finalRotation,
@@ -815,7 +860,7 @@ export async function runBatchQueue(params: {
       maxPreviewDim: 480,
       applyEdits: true,
     });
-    const previewDataUrl = previewCanvas.toDataURL('image/jpeg', 0.88);
+    const previewDataUrl = await canvasToDataUrlAsync(previewCanvas, 'image/jpeg', 0.88);
 
     const sizeResolved = resolveBatchTargetSize(width, height, {
       resizeMode: config.resizeMode,
@@ -848,6 +893,7 @@ export async function runBatchQueue(params: {
 
     const summaryParts: string[] = [];
     if (selectedMacro) summaryParts.push(`Macro: ${selectedMacro.name}`);
+    if (resPresetName) summaryParts.push(resPresetName);
     if (enhanceParams && enhanceMode) summaryParts.push(`AI ${enhanceMode}`);
     if (itemPreset) summaryParts.push(`${itemPreset.name} (${itemPresetIntensity}%)`);
     if (manualOverrides && Object.values(manualOverrides).some((v) => typeof v === 'number' && v !== 0)) {

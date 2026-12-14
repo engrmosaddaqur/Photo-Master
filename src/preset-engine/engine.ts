@@ -1218,7 +1218,7 @@ export function applyPixelPipeline(
     }
   }
 
-  // Clarity, Sharpen, Glow, Sketch, Halftone spatial passes
+  // Clarity, Sharpen, High Pass, Watercolor, Glow, Sketch, Halftone spatial passes
   if (Math.abs(params.clarity) > 3 || params.sharpen > 3) {
     const blurred = boxBlur(data, width, height, 1);
     const amount = params.clarity * 0.012 + params.sharpen * 0.015;
@@ -1226,6 +1226,57 @@ export function applyPixelPipeline(
       data[i] = clamp(Math.round(data[i] + (data[i] - blurred[i]) * amount), 0, 255);
       data[i + 1] = clamp(Math.round(data[i + 1] + (data[i + 1] - blurred[i + 1]) * amount), 0, 255);
       data[i + 2] = clamp(Math.round(data[i + 2] + (data[i + 2] - blurred[i + 2]) * amount), 0, 255);
+    }
+  }
+
+  if (params.creative.highPass > 0.5) {
+    const hpRadius = Math.max(1, Math.min(6, Math.round(params.creative.highPass / 14)));
+    const lowFreq = boxBlur(data, width, height, hpRadius);
+    const hpGain = (params.creative.highPass / 100) * 1.85;
+    for (let i = 0; i < len; i += 4) {
+      data[i] = clamp(Math.round(data[i] + (data[i] - lowFreq[i]) * hpGain), 0, 255);
+      data[i + 1] = clamp(Math.round(data[i + 1] + (data[i + 1] - lowFreq[i + 1]) * hpGain), 0, 255);
+      data[i + 2] = clamp(Math.round(data[i + 2] + (data[i + 2] - lowFreq[i + 2]) * hpGain), 0, 255);
+    }
+  }
+
+  if (params.creative.watercolor > 0.5) {
+    const wcBlend = clamp(params.creative.watercolor / 100, 0, 1);
+    const bleedRadius = Math.max(2, Math.min(5, Math.round(params.creative.watercolor / 22)));
+    const pigment = boxBlur(data, width, height, bleedRadius);
+    const levels = Math.max(5, 14 - Math.round(wcBlend * 8));
+    const step = 255 / (levels - 1);
+    const satBoost = 1 + 0.16 * wcBlend;
+
+    for (let i = 0; i < len; i += 4) {
+      const origR = data[i];
+      const origG = data[i + 1];
+      const origB = data[i + 2];
+      const pigR = pigment[i];
+      const pigG = pigment[i + 1];
+      const pigB = pigment[i + 2];
+
+      // Pooled pigment wash via soft stepped quantization + gentle vibrance lift
+      const qR = Math.round(pigR / step) * step;
+      const qG = Math.round(pigG / step) * step;
+      const qB = Math.round(pigB / step) * step;
+      let wR = lerp(pigR, qR, 0.52);
+      let wG = lerp(pigG, qG, 0.52);
+      let wB = lerp(pigB, qB, 0.52);
+
+      const washLum = 0.299 * wR + 0.587 * wG + 0.114 * wB;
+      wR = washLum + (wR - washLum) * satBoost;
+      wG = washLum + (wG - washLum) * satBoost;
+      wB = washLum + (wB - washLum) * satBoost;
+
+      // Wet-edge contour pooling where original detail contrasts against blurred bleed
+      const lOrig = 0.299 * origR + 0.587 * origG + 0.114 * origB;
+      const lBleed = 0.299 * pigR + 0.587 * pigG + 0.114 * pigB;
+      const edgePool = 1 - clamp(Math.abs(lOrig - lBleed) / 48, 0, 0.55) * wcBlend;
+
+      data[i] = clamp(Math.round(lerp(origR, wR * edgePool, wcBlend)), 0, 255);
+      data[i + 1] = clamp(Math.round(lerp(origG, wG * edgePool, wcBlend)), 0, 255);
+      data[i + 2] = clamp(Math.round(lerp(origB, wB * edgePool, wcBlend)), 0, 255);
     }
   }
 

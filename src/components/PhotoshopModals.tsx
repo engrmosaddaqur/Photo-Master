@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   Expand,
   FilePlus2,
@@ -19,29 +20,93 @@ import {
 } from '../services/photoshopOps';
 import { applyLiquifyWarpAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
+import {
+  clampDpi,
+  convertLengthUnit,
+  DEFAULT_DOCUMENT_DPI,
+  MAX_DOCUMENT_DIM,
+  maxValueForUnit,
+  MIN_DOCUMENT_DIM,
+  minValueForUnit,
+  pixelsToUnit,
+  UNIVERSAL_DOCUMENT_PRESETS,
+  UniversalPaperCategory,
+  unitToPixels,
+} from '../services/documentUnits';
+import { DocumentUnit } from '../types/editor';
 
-const DOC_PRESETS = [
-  { id: 'square', label: 'Instagram Square', width: 1080, height: 1080 },
-  { id: 'hd', label: '1080p Widescreen', width: 1920, height: 1080 },
-  { id: 'story', label: 'Story / Reel', width: 1080, height: 1920 },
-  { id: 'print', label: 'Editorial Print 3:2', width: 2400, height: 1600 },
+const UNIT_OPTIONS: Array<{ id: DocumentUnit; label: string }> = [
+  { id: 'px', label: 'Pixels (px)' },
+  { id: 'pt', label: 'Points (pt)' },
+  { id: 'mm', label: 'Millimeters (mm)' },
+  { id: 'cm', label: 'Centimeters (cm)' },
+  { id: 'in', label: 'Inches (in)' },
+];
+
+const PAPER_CATEGORIES: Array<{ id: 'all' | UniversalPaperCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'iso-a', label: 'ISO A0–A6' },
+  { id: 'iso-b', label: 'ISO B0–B5' },
+  { id: 'ansi', label: 'US / ANSI' },
+  { id: 'photo', label: 'Photo Print' },
+  { id: 'digital', label: 'Digital / 20K' },
 ];
 
 export const NewDocumentModal: React.FC = () => {
   const { newDocModalOpen, setNewDocModalOpen, createNewDocument } = useEditor();
   const [name, setName] = useState('Untitled Artwork');
-  const [width, setWidth] = useState(1920);
-  const [height, setHeight] = useState(1080);
+  const [unit, setUnit] = useState<DocumentUnit>('px');
+  const [dpi, setDpi] = useState<number>(DEFAULT_DOCUMENT_DPI);
+  const [widthVal, setWidthVal] = useState<number>(1920);
+  const [heightVal, setHeightVal] = useState<number>(1080);
+  const [category, setCategory] = useState<'all' | UniversalPaperCategory>('all');
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('dig-1080p');
   const [fillMode, setFillMode] = useState<'white' | 'dark' | 'transparent' | 'custom'>('white');
   const [customColor, setCustomColor] = useState('#1e293b');
 
+  const filteredPresets = useMemo(
+    () =>
+      category === 'all'
+        ? UNIVERSAL_DOCUMENT_PRESETS
+        : UNIVERSAL_DOCUMENT_PRESETS.filter((p) => p.category === category),
+    [category]
+  );
+
+  const safeDpi = clampDpi(dpi);
+  const pixelWidth = unitToPixels(widthVal, unit, safeDpi);
+  const pixelHeight = unitToPixels(heightVal, unit, safeDpi);
+  const megapixels = ((pixelWidth * pixelHeight) / 1_000_000).toFixed(1);
+
   if (!newDocModalOpen) return null;
+
+  const handleUnitChange = (nextUnit: DocumentUnit) => {
+    if (nextUnit === unit) return;
+    setWidthVal(convertLengthUnit(widthVal, unit, nextUnit, safeDpi));
+    setHeightVal(convertLengthUnit(heightVal, unit, nextUnit, safeDpi));
+    setUnit(nextUnit);
+  };
+
+  const applyPreset = (presetId: string) => {
+    const preset = UNIVERSAL_DOCUMENT_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setSelectedPresetId(preset.id);
+    setDpi(preset.defaultDpi);
+    setUnit(preset.unit);
+    setWidthVal(preset.width);
+    setHeightVal(preset.height);
+  };
+
+  const handleSwapOrientation = () => {
+    setWidthVal(heightVal);
+    setHeightVal(widthVal);
+  };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const w = Math.max(16, Math.min(6000, Math.round(Number(width) || 1080)));
-    const h = Math.max(16, Math.min(6000, Math.round(Number(height) || 1080)));
-    createNewDocument(name.trim() || 'Untitled Artwork', w, h, fillMode, customColor);
+    createNewDocument(name.trim() || 'Untitled Artwork', pixelWidth, pixelHeight, fillMode, customColor, {
+      dpi: safeDpi,
+      displayUnit: unit,
+    });
     setNewDocModalOpen(false);
   };
 
@@ -53,20 +118,23 @@ export const NewDocumentModal: React.FC = () => {
       <form
         onSubmit={handleCreate}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden text-zinc-900 dark:text-zinc-100"
+        className="w-full max-w-2xl rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden text-zinc-900 dark:text-zinc-100 flex flex-col max-h-[92vh]"
       >
-        <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
               <FilePlus2 className="w-4 h-4" />
             </div>
             <div>
               <h2 className="text-sm font-display font-semibold">New Blank Document</h2>
-              <p className="text-[11px] text-zinc-500">Create a layered canvas from scratch</p>
+              <p className="text-[11px] text-zinc-500">
+                Universal paper sizes (A0–A6, B0–B5, ANSI), px/pt/mm/in units up to 20,000 × 20,000 px
+              </p>
             </div>
           </div>
           <button
             type="button"
+            aria-label="Close New Document"
             onClick={() => setNewDocModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >
@@ -74,71 +142,176 @@ export const NewDocumentModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
-          {/* Quick Presets */}
-          <div>
-            <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-2">
-              Canvas Presets
+        <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+          {/* Paper & Canvas Presets */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                Universal Paper &amp; Canvas Presets
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {PAPER_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCategory(cat.id)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      category === cat.id
+                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {DOC_PRESETS.map((p) => {
-                const active = width === p.width && height === p.height;
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
+              {filteredPresets.map((p) => {
+                const active = selectedPresetId === p.id;
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => {
-                      setWidth(p.width);
-                      setHeight(p.height);
-                    }}
-                    className={`p-2.5 rounded-xl border text-left transition-colors ${
+                    onClick={() => applyPreset(p.id)}
+                    className={`p-2 rounded-xl border text-left transition-colors ${
                       active
                         ? 'border-amber-500 bg-amber-500/10'
                         : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                     }`}
                   >
-                    <div className="font-semibold">{p.label}</div>
-                    <div className="text-[11px] text-zinc-500 font-mono-nums">
-                      {p.width} × {p.height} px
-                    </div>
+                    <div className="font-semibold text-zinc-900 dark:text-zinc-100">{p.label}</div>
+                    <div className="text-[10px] text-zinc-500 font-mono-nums truncate">{p.subtitle}</div>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-zinc-500">Document Name</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-amber-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-zinc-500">Width (px)</label>
+              <label className="block text-[11px] font-medium text-zinc-500">Document Name</label>
               <input
-                type="number"
-                min={16}
-                max={6000}
-                value={width}
-                onChange={(e) => setWidth(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                type="text"
+                aria-label="Document Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-amber-500"
               />
             </div>
             <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-zinc-500">Height (px)</label>
+              <label className="block text-[11px] font-medium text-zinc-500">Measurement Unit</label>
+              <select
+                aria-label="Document Unit"
+                value={unit}
+                onChange={(e) => handleUnitChange(e.target.value as DocumentUnit)}
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-amber-500"
+              >
+                {UNIT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-12 gap-2.5 items-end">
+            <div className="col-span-5 space-y-1">
+              <label className="block text-[11px] font-medium text-zinc-500">
+                Width ({unit})
+              </label>
               <input
                 type="number"
-                min={16}
-                max={6000}
-                value={height}
-                onChange={(e) => setHeight(Number(e.target.value))}
+                aria-label="New Document Width"
+                step={unit === 'px' ? 1 : 0.1}
+                min={minValueForUnit(unit, safeDpi)}
+                max={maxValueForUnit(unit, safeDpi)}
+                value={widthVal}
+                onChange={(e) => {
+                  setSelectedPresetId('');
+                  setWidthVal(Number(e.target.value));
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
               />
+            </div>
+
+            <div className="col-span-2 flex justify-center">
+              <button
+                type="button"
+                aria-label="Swap Orientation"
+                title="Swap Portrait / Landscape"
+                onClick={handleSwapOrientation}
+                className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 hover:border-amber-500 text-zinc-600 dark:text-zinc-300"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="col-span-5 space-y-1">
+              <label className="block text-[11px] font-medium text-zinc-500">
+                Height ({unit})
+              </label>
+              <input
+                type="number"
+                aria-label="New Document Height"
+                step={unit === 'px' ? 1 : 0.1}
+                min={minValueForUnit(unit, safeDpi)}
+                max={maxValueForUnit(unit, safeDpi)}
+                value={heightVal}
+                onChange={(e) => {
+                  setSelectedPresetId('');
+                  setHeightVal(Number(e.target.value));
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+              />
+            </div>
+          </div>
+
+          {/* DPI + Live Pixel Summary */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-zinc-500">Resolution (PPI / DPI)</label>
+                <input
+                  type="number"
+                  aria-label="Document Resolution DPI"
+                  min={36}
+                  max={2400}
+                  value={dpi}
+                  onChange={(e) => setDpi(Number(e.target.value))}
+                  className="w-16 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 font-mono-nums text-[11px] text-right"
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                {[72, 96, 150, 300, 600].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDpi(d)}
+                    className={`flex-1 py-1 rounded text-[10px] font-mono-nums ${
+                      safeDpi === d
+                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-0.5 text-right font-mono-nums">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-sans">
+                Canvas Pixel Output (Max 20,000 × 20,000)
+              </div>
+              <div className="text-sm font-semibold text-amber-500" data-testid="new-doc-pixel-summary">
+                {pixelWidth.toLocaleString()} × {pixelHeight.toLocaleString()} px
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                {megapixels} MP · {pixelsToUnit(pixelWidth, 'mm', safeDpi)} × {pixelsToUnit(pixelHeight, 'mm', safeDpi)} mm
+              </div>
             </div>
           </div>
 
@@ -174,7 +347,7 @@ export const NewDocumentModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50">
+        <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50 shrink-0">
           <button
             type="button"
             onClick={() => setNewDocModalOpen(false)}
@@ -195,7 +368,7 @@ export const NewDocumentModal: React.FC = () => {
 };
 
 export const ImageSizeModal: React.FC = () => {
-  const { activeDoc, imageSizeModalOpen, setImageSizeModalOpen, resizeActiveDocument } =
+  const { activeDoc, imageSizeModalOpen, setImageSizeModalOpen, setResolutionModalOpen, resizeActiveDocument } =
     useEditor();
   const [width, setWidth] = useState(1200);
   const [height, setHeight] = useState(800);
@@ -233,8 +406,8 @@ export const ImageSizeModal: React.FC = () => {
     setIsResizing(true);
     try {
       await resizeActiveDocument(
-        Math.max(16, Math.min(6000, Math.round(width))),
-        Math.max(16, Math.min(6000, Math.round(height)))
+        Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width))),
+        Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height)))
       );
       setImageSizeModalOpen(false);
     } finally {
@@ -260,7 +433,7 @@ export const ImageSizeModal: React.FC = () => {
             <div>
               <h2 className="text-sm font-display font-semibold">Image Size (Resample)</h2>
               <p className="text-[11px] text-zinc-500">
-                Current: {activeDoc.width} × {activeDoc.height} px
+                Current: {activeDoc.width.toLocaleString()} × {activeDoc.height.toLocaleString()} px (Max 20,000 px)
               </p>
             </div>
           </div>
@@ -280,8 +453,8 @@ export const ImageSizeModal: React.FC = () => {
               <input
                 aria-label="Image Width"
                 type="number"
-                min={16}
-                max={6000}
+                min={MIN_DOCUMENT_DIM}
+                max={MAX_DOCUMENT_DIM}
                 value={width}
                 onChange={(e) => handleWidthChange(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
@@ -304,8 +477,8 @@ export const ImageSizeModal: React.FC = () => {
               <input
                 aria-label="Image Height"
                 type="number"
-                min={16}
-                max={6000}
+                min={MIN_DOCUMENT_DIM}
+                max={MAX_DOCUMENT_DIM}
                 value={height}
                 onChange={(e) => handleHeightChange(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
@@ -329,6 +502,18 @@ export const ImageSizeModal: React.FC = () => {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImageSizeModalOpen(false);
+              setResolutionModalOpen(true);
+            }}
+            className="w-full py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-500 text-[11px] font-semibold flex items-center justify-between"
+          >
+            <span>Need sharper upscaling &amp; detail recovery?</span>
+            <span className="underline">Open AI Resolution Studio →</span>
+          </button>
         </div>
 
         <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50">
@@ -392,8 +577,8 @@ export const CanvasSizeModal: React.FC = () => {
     try {
       const fill = fillMode === 'custom' ? customFill : fillMode;
       await resizeActiveCanvas(
-        Math.max(16, Math.min(6000, Math.round(width))),
-        Math.max(16, Math.min(6000, Math.round(height))),
+        Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width))),
+        Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height))),
         anchor,
         fill
       );
@@ -421,7 +606,7 @@ export const CanvasSizeModal: React.FC = () => {
             <div>
               <h2 className="text-sm font-display font-semibold">Canvas Size</h2>
               <p className="text-[11px] text-zinc-500">
-                Extend or crop canvas bounds around an anchor point
+                Extend or crop canvas bounds around an anchor point (Max 20,000 px)
               </p>
             </div>
           </div>
@@ -441,8 +626,8 @@ export const CanvasSizeModal: React.FC = () => {
               <input
                 aria-label="Canvas Width"
                 type="number"
-                min={16}
-                max={6000}
+                min={MIN_DOCUMENT_DIM}
+                max={MAX_DOCUMENT_DIM}
                 value={width}
                 onChange={(e) => setWidth(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
@@ -453,8 +638,8 @@ export const CanvasSizeModal: React.FC = () => {
               <input
                 aria-label="Canvas Height"
                 type="number"
-                min={16}
-                max={6000}
+                min={MIN_DOCUMENT_DIM}
+                max={MAX_DOCUMENT_DIM}
                 value={height}
                 onChange={(e) => setHeight(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"

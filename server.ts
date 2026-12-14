@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'http';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -84,6 +85,7 @@ const ADJUSTMENT_PROPERTIES = {
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '20mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -507,10 +509,132 @@ async function startServer() {
     }
   });
 
+  // AI Resolution, Acuity & Super-Resolution Tuning Analysis
+  app.post('/api/ai/analyze-resolution', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        message: 'Gemini API key is not configured in Settings > Secrets.',
+      });
+    }
+
+    try {
+      const { imageDataUrl, width, height, exif } = req.body as {
+        imageDataUrl?: string;
+        width?: number;
+        height?: number;
+        exif?: { cameraMakeModel?: string; lens?: string; iso?: string; aperture?: string; shutterSpeed?: string };
+      };
+      if (!imageDataUrl) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Missing imageDataUrl.' });
+      }
+      const parsed = parseDataUrl(imageDataUrl);
+      if (!parsed) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Invalid base64 imageDataUrl.' });
+      }
+
+      const dimText = width && height ? `Current image dimensions: ${width}x${height} pixels.` : '';
+      const exifSummary = exif
+        ? `Camera metadata: Camera=${exif.cameraMakeModel || 'Unknown'}, Lens=${exif.lens || 'Unknown'}, ISO=${exif.iso || 'Unknown'}.`
+        : '';
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            { inlineData: parsed },
+            {
+              text:
+                `Analyze this photograph's perceived sharpness, soft focus, JPEG compression artifacts, fine textures (eyes, hair, foliage, text, architecture), and target print/display needs. ${dimText} ${exifSummary} ` +
+                `Recommend the optimal super-resolution scale ('1x', '1.5x', '2x', '4x', or '4k'), preset ('hd-clarity', 'portrait-recover', 'text-crisp', 'photo-restore', or 'ultra-4k-cinema'), and exact enhancement parameters (0-100 integers).`,
+            },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              recommendedScale: {
+                type: Type.STRING,
+                enum: ['1x', '1.5x', '2x', '4x', '4k'],
+                description: 'Best target resolution scaling factor',
+              },
+              recommendedPresetId: {
+                type: Type.STRING,
+                enum: ['hd-clarity', 'portrait-recover', 'text-crisp', 'photo-restore', 'ultra-4k-cinema'],
+                description: 'Best matching super-resolution enhancement preset profile',
+              },
+              detailBoost: {
+                type: Type.INTEGER,
+                description: 'Recommended edge detail synthesis strength (0 to 100)',
+              },
+              denoisePrepass: {
+                type: Type.INTEGER,
+                description: 'Recommended pre-upscale compression/sensor artifact cleanup (0 to 100)',
+              },
+              haloSuppression: {
+                type: Type.INTEGER,
+                description: 'Recommended anti-ringing guard strength (0 to 100)',
+              },
+              microContrast: {
+                type: Type.INTEGER,
+                description: 'Recommended local tonal micro-contrast (0 to 100)',
+              },
+              sharpnessScore: {
+                type: Type.INTEGER,
+                description: 'Estimated current image sharpness score from 0 (very blurry) to 100 (razor sharp)',
+              },
+              artifactSeverity: {
+                type: Type.STRING,
+                description: 'Short diagnostic tag such as Clean Source Detail, Moderate Softness, or JPEG Compression Halos',
+              },
+              subjectFocus: {
+                type: Type.STRING,
+                description: 'Primary subject detail priority, e.g., Portrait / Eyes & Hair, Typography / Graphics, or Landscape Foliage',
+              },
+              explanation: {
+                type: Type.STRING,
+                description: '1-2 concise sentences explaining why this scale and parameter balance improves resolution without halos.',
+              },
+            },
+            required: [
+              'recommendedScale',
+              'recommendedPresetId',
+              'detailBoost',
+              'denoisePrepass',
+              'haloSuppression',
+              'microContrast',
+              'sharpnessScore',
+              'artifactSeverity',
+              'subjectFocus',
+              'explanation',
+            ],
+          },
+        },
+      });
+
+      const json = JSON.parse((response.text ?? '{}').trim());
+      return res.json(json);
+    } catch (error) {
+      const err = formatGeminiError(error);
+      return res.status(err.status).json(err);
+    }
+  });
+
   if (!isProduction) {
+    if (process.env.DISABLE_HMR === undefined) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer },
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -522,7 +646,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PHOTO MASTER server listening on http://0.0.0.0:${PORT}`);
   });
 }
