@@ -21,6 +21,7 @@ export interface RawBinaryMetadata {
   stripOffset?: number;
   stripByteCount?: number;
   compression?: number;
+  asShotNeutral?: [number, number, number];
 }
 
 const CFA_DEFAULT_RGGB: [number, number, number, number] = [0, 1, 1, 2];
@@ -229,6 +230,14 @@ function scanIfd(
         if (v && v > 0) meta.iso = Math.round(v);
         break;
       }
+      case 0xc628: {
+        // DNG AsShotNeutral RGB multipliers
+        const vals = readTagNumbers(view, bytes.length, littleEndian, type, valCount, valOff);
+        if (vals.length >= 3 && vals[0] > 0 && vals[1] > 0 && vals[2] > 0) {
+          meta.asShotNeutral = [1 / vals[0], 1 / vals[1], 1 / vals[2]];
+        }
+        break;
+      }
       default:
         break;
     }
@@ -316,7 +325,8 @@ export function demosaicBayerRawPreview(
   height: number,
   bitsPerSample = 8,
   littleEndian = true,
-  cfaPattern: [number, number, number, number] = CFA_DEFAULT_RGGB
+  cfaPattern: [number, number, number, number] = CFA_DEFAULT_RGGB,
+  whiteBalanceGains: [number, number, number] = [1.15, 1.0, 1.12]
 ): Uint8ClampedArray {
   const w = Math.max(4, Math.min(2048, Math.round(width)));
   const h = Math.max(4, Math.min(2048, Math.round(height)));
@@ -338,10 +348,15 @@ export function demosaicBayerRawPreview(
   };
 
   const cfaAt = (x: number, y: number) => cfaPattern[((y & 1) << 1) | (x & 1)];
+  // Soft highlight recovery knee + sRGB 2.2 encoding so clipped sensor photos preserve natural sky gradients
   const toSrgbByte = (lin: number) => {
-    const c = Math.max(0, Math.min(1, lin));
-    return Math.round(Math.pow(c, 1 / 2.2) * 255);
+    const knee = lin > 0.88 ? 0.88 + (lin - 0.88) / (1 + (lin - 0.88) * 2.2) : lin;
+    const c = Math.max(0, Math.min(1, knee));
+    const srgb = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    return Math.round(Math.max(0, Math.min(1, srgb)) * 255);
   };
+
+  const [wbR, wbG, wbB] = whiteBalanceGains;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -352,15 +367,12 @@ export function demosaicBayerRawPreview(
       let b = cVal;
 
       if (ch === 0) {
-        // Red pixel site
         g = (sampleAt(x - 1, y) + sampleAt(x + 1, y) + sampleAt(x, y - 1) + sampleAt(x, y + 1)) * 0.25;
         b = (sampleAt(x - 1, y - 1) + sampleAt(x + 1, y - 1) + sampleAt(x - 1, y + 1) + sampleAt(x + 1, y + 1)) * 0.25;
       } else if (ch === 2) {
-        // Blue pixel site
         g = (sampleAt(x - 1, y) + sampleAt(x + 1, y) + sampleAt(x, y - 1) + sampleAt(x, y + 1)) * 0.25;
         r = (sampleAt(x - 1, y - 1) + sampleAt(x + 1, y - 1) + sampleAt(x - 1, y + 1) + sampleAt(x + 1, y + 1)) * 0.25;
       } else {
-        // Green pixel site: inspect horizontal neighbor color
         const leftCh = cfaAt(x > 0 ? x - 1 : x + 1, y);
         const hAvg = (sampleAt(x - 1, y) + sampleAt(x + 1, y)) * 0.5;
         const vAvg = (sampleAt(x, y - 1) + sampleAt(x, y + 1)) * 0.5;
@@ -373,10 +385,18 @@ export function demosaicBayerRawPreview(
         }
       }
 
+      // Linear Camera RGB -> sRGB 3x3 calibration matrix + WB gain
+      const wr = r * wbR;
+      const wg = g * wbG;
+      const wb = b * wbB;
+      const sr = 1.06 * wr - 0.04 * wg - 0.02 * wb;
+      const sg = -0.02 * wr + 1.04 * wg - 0.02 * wb;
+      const sb = -0.01 * wr - 0.05 * wg + 1.06 * wb;
+
       const p4 = (y * w + x) * 4;
-      out[p4] = toSrgbByte(r * 1.15);
-      out[p4 + 1] = toSrgbByte(g);
-      out[p4 + 2] = toSrgbByte(b * 1.12);
+      out[p4] = toSrgbByte(sr);
+      out[p4 + 1] = toSrgbByte(sg);
+      out[p4 + 2] = toSrgbByte(sb);
       out[p4 + 3] = 255;
     }
   }

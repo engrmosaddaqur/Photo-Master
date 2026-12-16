@@ -13,6 +13,7 @@ import { HistoryPanel } from '../panels/HistoryPanel';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { NewDocumentModal } from '../components/PhotoshopModals';
 import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
+import { ColorRangeModal, MeshWarpModal } from '../components/ColorRangeWarpModals';
 import { SettingsModal } from '../components/SettingsModal';
 import { ExportModal } from '../components/ExportModal';
 import { MultiPhotoMergeModal } from '../components/MultiPhotoMergeModal';
@@ -1346,6 +1347,71 @@ describe('UI Components Integration', () => {
     // AI Assistant Panel exposes AI Vision Subject Mask button
     fireEvent.click(screen.getByRole('button', { name: 'AI' }));
     expect(await screen.findByTestId('ai-vision-subject-mask-btn')).toBeTruthy();
+  });
+
+  it('wires 27 blend modes, Blend If & Smart Filters in LayersPanel, Brush Symmetry/Dual Tip, Image Bit Depth, Color Range Studio & Mesh/Puppet Warp Studio', async () => {
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <DesktopWorkspace />
+        <LayersPanel />
+        <ColorRangeModal />
+        <MeshWarpModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // 1. Brush Symmetry + Dual Tip + 27-mode Brush Blend select
+    fireEvent.keyDown(window, { key: 'b' });
+    const brushBlendSelect = screen.getByLabelText('Brush Blend Mode') as HTMLSelectElement;
+    expect(brushBlendSelect.querySelectorAll('option').length).toBe(27);
+    fireEvent.change(brushBlendSelect, { target: { value: 'vivid-light' } });
+    expect(brushBlendSelect.value).toBe('vivid-light');
+
+    const symSelect = screen.getByLabelText('Brush Symmetry') as HTMLSelectElement;
+    fireEvent.change(symSelect, { target: { value: '6' } });
+    expect(symSelect.value).toBe('6');
+    const dualTipBtn = screen.getByRole('button', { name: 'Dual Tip' });
+    fireEvent.click(dualTipBtn);
+    expect(dualTipBtn.className).toContain('bg-sky-500');
+
+    // 2. LayersPanel: 27 blend modes, Blend If & Smart Filters inside fx drawer
+    const layerBlendSelect = screen.getByLabelText('Layer Blend Mode') as HTMLSelectElement;
+    expect(layerBlendSelect.querySelectorAll('option').length).toBe(27);
+    fireEvent.change(layerBlendSelect, { target: { value: 'linear-burn' } });
+    expect(layerBlendSelect.value).toBe('linear-burn');
+
+    const fxBtn = screen.getByTitle(/Layer Styles, Blend If & Smart Filters/i);
+    fireEvent.click(fxBtn);
+    expect(screen.getByLabelText('Blend If This Layer Min')).toBeTruthy();
+
+    const addSfSelect = screen.getByLabelText('Add Smart Filter') as HTMLSelectElement;
+    fireEvent.change(addSfSelect, { target: { value: 'unsharp-mask' } });
+    expect(screen.getByLabelText('Unsharp Mask Amount')).toBeTruthy();
+
+    // 3. Image -> Mode: 16-bit / Channel
+    fireEvent.click(screen.getByRole('button', { name: 'Image' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Mode: 16-bit \/ Channel/i }));
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/16-bit\/Channel/i);
+
+    // 4. Select -> Color Range (CIELAB)...
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Color Range \(CIELAB\)/i }));
+    const colorRangeDialog = await screen.findByRole('dialog', { name: 'Color Range Studio' });
+    expect(within(colorRangeDialog).getByLabelText('Color Range Fuzziness')).toBeTruthy();
+    fireEvent.click(within(colorRangeDialog).getByRole('button', { name: /Create Selection/i }));
+    expect(screen.queryByRole('dialog', { name: 'Color Range Studio' })).toBeNull();
+
+    // 5. Edit -> Mesh & Puppet Warp Studio...
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Mesh & Puppet Warp Studio/i }));
+    const warpDialog = await screen.findByRole('dialog', { name: 'Mesh and Puppet Warp Studio' });
+    fireEvent.click(within(warpDialog).getByRole('button', { name: /Puppet Pins/i }));
+    expect(within(warpDialog).getByLabelText('Puppet Mesh Rigidity')).toBeTruthy();
+    fireEvent.click(within(warpDialog).getByLabelText('Close Warp Studio'));
   });
 });
 

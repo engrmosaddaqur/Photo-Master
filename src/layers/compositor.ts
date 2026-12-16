@@ -1,7 +1,10 @@
 import { combineParameters, DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
 import {
+  BlendIfConfig,
+  BlendMode,
   ChannelVisibility,
+  ColorBitDepth,
   CropRect,
   LayerEffects,
   LayerItem,
@@ -9,6 +12,7 @@ import {
   PresetParameters,
   ProofProfile,
   TransformParams,
+  VectorPathItem,
 } from '../types/editor';
 import { loadImageElement } from '../services/samplePhotos';
 import { warpPerspectiveCanvas } from '../services/pixelTools';
@@ -16,6 +20,14 @@ import {
   applyIccColorProfileToPixels,
   computeGamutWarningOverlayBuffer,
 } from '../services/proFormats';
+import {
+  applySmartFiltersBuffer,
+  blendRgbaBuffersWithBlendIf,
+  isBlendIfActive,
+  isNativeCanvas2dBlendMode,
+  toCanvas2dBlendMode,
+} from '../services/blendEngine';
+import { applyMeshWarpBuffer, isMeshWarpIdentity } from '../services/warpEngine';
 
 export interface RenderOptions {
   originalDataUrl: string;
@@ -32,6 +44,8 @@ export interface RenderOptions {
   channelVisibility?: ChannelVisibility;
   proofProfile?: ProofProfile;
   showGamutWarning?: boolean;
+  savedPaths?: VectorPathItem[];
+  bitDepth?: ColorBitDepth;
   cancelSignal?: { cancelled: boolean };
 }
 
@@ -114,9 +128,14 @@ function buildLayerRenderSig(layer: LayerItem): string {
     text: layer.textContent,
     fontSize: layer.fontSize,
     textColor: layer.textColor,
+    textPathId: layer.textPathId,
     shapeKind: layer.shapeKind,
     fillColor: layer.fillColor,
     strokeColor: layer.strokeColor,
+    strokeAlign: layer.strokeAlign,
+    blendIf: layer.blendIf,
+    smartFilters: layer.smartFilters,
+    meshWarp: layer.meshWarp,
     effects: layer.effects,
     adj: layer.adjustmentParams,
   });
@@ -222,10 +241,12 @@ function renderShapeLayerToContext(
   const sy = (layer.y ?? 0.2) * renderH;
   const sw = (layer.width ?? 0.3) * renderW;
   const sh = (layer.height ?? 0.2) * renderH;
+  const strokeAlign = layer.strokeAlign ?? 'center';
+  const baseStrokeW = Math.max(0, layer.strokeWidth ?? 2) * scale;
+
   drawRotated(sx + sw / 2, sy + sh / 2, () => {
     lCtx.fillStyle = layer.fillColor ?? 'rgba(245, 158, 11, 0.85)';
     lCtx.strokeStyle = layer.strokeColor ?? '#ffffff';
-    lCtx.lineWidth = (layer.strokeWidth ?? 2) * scale;
     lCtx.setLineDash(layer.shapeDashed ? [Math.max(4, 8 * scale), Math.max(3, 5 * scale)] : []);
 
     const radiusRaw =
@@ -233,44 +254,119 @@ function renderShapeLayerToContext(
       (layer.shapeKind === 'rounded' || layer.shapeKind === 'badge' ? 18 : 0);
     const radius = Math.min(Math.max(0, radiusRaw * scale), Math.abs(sw) / 2, Math.abs(sh) / 2);
 
-    if (layer.shapeKind === 'circle') {
+    const tracePath = () => {
       lCtx.beginPath();
-      lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
-      lCtx.fill();
-      if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
-    } else if (layer.shapeKind === 'polygon') {
-      const cx = sx + sw / 2;
-      const cy = sy + sh / 2;
-      const rx = Math.abs(sw) / 2;
-      const ry = Math.abs(sh) / 2;
-      const sides = 6;
-      lCtx.beginPath();
-      for (let s = 0; s < sides; s++) {
-        const ang = (s * Math.PI * 2) / sides - Math.PI / 2;
-        const px = cx + Math.cos(ang) * rx;
-        const py = cy + Math.sin(ang) * ry;
-        if (s === 0) lCtx.moveTo(px, py);
-        else lCtx.lineTo(px, py);
+      if (layer.shapeKind === 'circle') {
+        lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
+      } else if (layer.shapeKind === 'polygon') {
+        const cx = sx + sw / 2;
+        const cy = sy + sh / 2;
+        const rx = Math.abs(sw) / 2;
+        const ry = Math.abs(sh) / 2;
+        const sides = 6;
+        for (let s = 0; s < sides; s++) {
+          const ang = (s * Math.PI * 2) / sides - Math.PI / 2;
+          const px = cx + Math.cos(ang) * rx;
+          const py = cy + Math.sin(ang) * ry;
+          if (s === 0) lCtx.moveTo(px, py);
+          else lCtx.lineTo(px, py);
+        }
+        lCtx.closePath();
+      } else if (radius > 0.5) {
+        lCtx.roundRect(sx, sy, sw, sh, radius);
+      } else {
+        lCtx.rect(sx, sy, sw, sh);
       }
-      lCtx.closePath();
-      lCtx.fill();
-      if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
-    } else if (layer.shapeKind === 'line') {
+    };
+
+    if (layer.shapeKind === 'line') {
+      lCtx.lineWidth = baseStrokeW;
       lCtx.beginPath();
       lCtx.moveTo(sx, sy);
       lCtx.lineTo(sx + sw, sy + sh);
       lCtx.stroke();
-    } else if (radius > 0.5) {
-      lCtx.beginPath();
-      lCtx.roundRect(sx, sy, sw, sh, radius);
+    } else if ((layer.strokeWidth ?? 0) > 0 && strokeAlign === 'outside') {
+      // Stroke rendered outside shape perimeter by doubling stroke width under fill
+      lCtx.lineWidth = baseStrokeW * 2;
+      tracePath();
+      lCtx.stroke();
+      tracePath();
+      lCtx.fill();
+    } else if ((layer.strokeWidth ?? 0) > 0 && strokeAlign === 'inside') {
+      // Stroke clipped strictly inside shape perimeter
+      lCtx.save();
+      tracePath();
+      lCtx.fill();
+      lCtx.clip();
+      lCtx.lineWidth = baseStrokeW * 2;
+      tracePath();
+      lCtx.stroke();
+      lCtx.restore();
+    } else {
+      lCtx.lineWidth = baseStrokeW;
+      tracePath();
       lCtx.fill();
       if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
-    } else {
-      lCtx.fillRect(sx, sy, sw, sh);
-      if ((layer.strokeWidth ?? 0) > 0) lCtx.strokeRect(sx, sy, sw, sh);
     }
     lCtx.setLineDash([]);
   });
+}
+
+function sampleVectorPathPolyline(
+  path: VectorPathItem,
+  renderW: number,
+  renderH: number
+): Array<{ x: number; y: number; dist: number; angle: number }> {
+  const pts = path.points;
+  if (pts.length < 2) return [];
+  const raw: Array<{ x: number; y: number }> = [];
+  const segCount = path.closed ? pts.length : pts.length - 1;
+  const stepsPerSeg = 20;
+
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const p0x = a.x * renderW;
+    const p0y = a.y * renderH;
+    const p3x = b.x * renderW;
+    const p3y = b.y * renderH;
+    const hasCubic = a.outX !== undefined || a.outY !== undefined || b.inX !== undefined || b.inY !== undefined;
+    const p1x = (a.outX ?? a.x) * renderW;
+    const p1y = (a.outY ?? a.y) * renderH;
+    const p2x = (b.inX ?? b.x) * renderW;
+    const p2y = (b.inY ?? b.y) * renderH;
+
+    for (let s = 0; s < stepsPerSeg; s++) {
+      const t = s / stepsPerSeg;
+      if (hasCubic) {
+        const mt = 1 - t;
+        const x = mt ** 3 * p0x + 3 * mt ** 2 * t * p1x + 3 * mt * t ** 2 * p2x + t ** 3 * p3x;
+        const y = mt ** 3 * p0y + 3 * mt ** 2 * t * p1y + 3 * mt * t ** 2 * p2y + t ** 3 * p3y;
+        raw.push({ x, y });
+      } else {
+        raw.push({ x: p0x + (p3x - p0x) * t, y: p0y + (p3y - p0y) * t });
+      }
+    }
+  }
+  const last = pts[path.closed ? 0 : pts.length - 1];
+  raw.push({ x: last.x * renderW, y: last.y * renderH });
+
+  const out: Array<{ x: number; y: number; dist: number; angle: number }> = [];
+  let acc = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (i > 0) {
+      acc += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y);
+    }
+    const prev = raw[Math.max(0, i - 1)];
+    const next = raw[Math.min(raw.length - 1, i + 1)];
+    out.push({
+      x: raw[i].x,
+      y: raw[i].y,
+      dist: acc,
+      angle: Math.atan2(next.y - prev.y, next.x - prev.x),
+    });
+  }
+  return out;
 }
 
 function renderTextLayerToContext(
@@ -279,7 +375,8 @@ function renderTextLayerToContext(
   renderW: number,
   renderH: number,
   scale: number,
-  drawRotated: (cx: number, cy: number, fn: () => void) => void
+  drawRotated: (cx: number, cy: number, fn: () => void) => void,
+  savedPaths?: VectorPathItem[]
 ) {
   if (!layer.textContent) return;
   const tx = (layer.x ?? 0.5) * renderW;
@@ -298,6 +395,7 @@ function renderTextLayerToContext(
   const strokeW = Math.max(0, layer.textStrokeWidth ?? 0) * scale;
   const strokeCol = layer.textStrokeColor ?? '#000000';
   const warpMode = layer.textWarp ?? 'none';
+  const boundPath = layer.textPathId ? savedPaths?.find((p) => p.id === layer.textPathId) : undefined;
 
   drawRotated(tx, ty, () => {
     lCtx.font = `${stylePrefix}${weight} ${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
@@ -321,6 +419,49 @@ function renderTextLayerToContext(
       }
       lCtx.fillText(glyph, gx, gy);
     };
+
+    // Text-on-Path rendering along a Bezier/Polyline VectorPath
+    if (boundPath && boundPath.points.length >= 2) {
+      const poly = sampleVectorPathPolyline(boundPath, renderW, renderH);
+      const totalPathLen = poly[poly.length - 1]?.dist ?? 0;
+      if (poly.length >= 2 && totalPathLen > 1) {
+        const glyphs = Array.from(rawContent.replace(/\n/g, ' '));
+        const widths = glyphs.map((g) => lCtx.measureText(g).width);
+        const totalTextW =
+          widths.reduce((a, b) => a + b, 0) + Math.max(0, glyphs.length - 1) * trackingPx;
+        let distCursor =
+          align === 'center'
+            ? Math.max(0, (totalPathLen - totalTextW) * 0.5)
+            : align === 'right'
+              ? Math.max(0, totalPathLen - totalTextW)
+              : 0;
+
+        for (let gi = 0; gi < glyphs.length; gi++) {
+          const gw = widths[gi];
+          const targetD = Math.min(totalPathLen, Math.max(0, distCursor + gw * 0.5));
+          let segIdx = 0;
+          while (segIdx < poly.length - 2 && poly[segIdx + 1].dist < targetD) {
+            segIdx++;
+          }
+          const pA = poly[segIdx];
+          const pB = poly[Math.min(poly.length - 1, segIdx + 1)];
+          const segLen = Math.max(0.001, pB.dist - pA.dist);
+          const frac = Math.max(0, Math.min(1, (targetD - pA.dist) / segLen));
+          const px = pA.x + (pB.x - pA.x) * frac;
+          const py = pA.y + (pB.y - pA.y) * frac;
+
+          lCtx.save();
+          lCtx.textAlign = 'center';
+          lCtx.translate(px, py);
+          lCtx.rotate(pA.angle);
+          drawGlyphWithOptionalStroke(glyphs[gi], 0, 0);
+          lCtx.restore();
+          distCursor += gw + trackingPx;
+        }
+        lCtx.shadowBlur = 0;
+        return;
+      }
+    }
 
     const totalH = (lines.length - 1) * lHeight;
     lines.forEach((line, idx) => {
@@ -408,6 +549,74 @@ function renderTextLayerToContext(
   });
 }
 
+function applyLayerSmartFiltersAndWarp(
+  layerCanvas: HTMLCanvasElement,
+  layer: LayerItem,
+  renderW: number,
+  renderH: number
+): void {
+  const hasFilters = Boolean(layer.smartFilters?.some((f) => f.enabled && f.amount > 0));
+  const hasMesh = Boolean(layer.meshWarp && !isMeshWarpIdentity(layer.meshWarp));
+  if (!hasFilters && !hasMesh) return;
+
+  const ctx = layerCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const imgData = ctx.getImageData(0, 0, renderW, renderH);
+  let buf: Uint8ClampedArray = new Uint8ClampedArray(imgData.data);
+  if (hasFilters && layer.smartFilters) {
+    buf = applySmartFiltersBuffer(buf, renderW, renderH, layer.smartFilters);
+  }
+  if (hasMesh && layer.meshWarp) {
+    buf = applyMeshWarpBuffer(buf, renderW, renderH, layer.meshWarp);
+  }
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(buf), renderW, renderH), 0, 0);
+}
+
+function blendLayerCanvasOntoWorkCanvas(
+  workCtx: CanvasRenderingContext2D,
+  topCanvas: HTMLCanvasElement,
+  renderW: number,
+  renderH: number,
+  blendMode: BlendMode,
+  opacity01: number,
+  blendIf?: BlendIfConfig
+): void {
+  const alpha = Math.max(0, Math.min(1, opacity01));
+  if (alpha <= 0.0005) return;
+
+  if (isNativeCanvas2dBlendMode(blendMode) && !isBlendIfActive(blendIf)) {
+    workCtx.save();
+    workCtx.globalAlpha = alpha;
+    workCtx.globalCompositeOperation = toCanvas2dBlendMode(blendMode);
+    workCtx.drawImage(topCanvas, 0, 0);
+    workCtx.restore();
+    return;
+  }
+
+  const topCtx = topCanvas.getContext('2d', { willReadFrequently: true });
+  if (!topCtx) {
+    workCtx.save();
+    workCtx.globalAlpha = alpha;
+    workCtx.globalCompositeOperation = toCanvas2dBlendMode(blendMode);
+    workCtx.drawImage(topCanvas, 0, 0);
+    workCtx.restore();
+    return;
+  }
+
+  const bottomData = workCtx.getImageData(0, 0, renderW, renderH);
+  const topData = topCtx.getImageData(0, 0, renderW, renderH);
+  const blended = blendRgbaBuffersWithBlendIf(
+    bottomData.data,
+    topData.data,
+    renderW,
+    renderH,
+    blendMode,
+    alpha,
+    blendIf
+  );
+  workCtx.putImageData(new ImageData(new Uint8ClampedArray(blended), renderW, renderH), 0, 0);
+}
+
 function applyProofProfileToPixels(d: Uint8ClampedArray, profile: ProofProfile) {
   applyIccColorProfileToPixels(d, profile);
 }
@@ -434,6 +643,7 @@ export async function renderDocumentToCanvas(
     channelVisibility,
     proofProfile = 'srgb',
     showGamutWarning = false,
+    savedPaths,
     cancelSignal,
   } = options;
 
@@ -536,17 +746,22 @@ export async function renderDocumentToCanvas(
           if (
             !layer.clippingMask &&
             !(layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) &&
+            !isBlendIfActive(layer.blendIf) &&
             layerAlpha >= 0.995 &&
             layer.blendMode === 'source-over'
           ) {
             workCtx.clearRect(0, 0, renderW, renderH);
             workCtx.drawImage(adjCanvas, 0, 0);
           } else {
-            workCtx.save();
-            workCtx.globalAlpha = layerAlpha;
-            workCtx.globalCompositeOperation = layer.blendMode;
-            workCtx.drawImage(adjCanvas, 0, 0);
-            workCtx.restore();
+            blendLayerCanvasOntoWorkCanvas(
+              workCtx,
+              adjCanvas,
+              renderW,
+              renderH,
+              layer.blendMode,
+              layerAlpha,
+              layer.blendIf
+            );
           }
         } finally {
           releaseScratchCanvas(adjCanvas);
@@ -613,8 +828,11 @@ export async function renderDocumentToCanvas(
       } else if (layer.type === 'shape') {
         renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
       } else if (layer.type === 'text' && layer.textContent) {
-        renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+        renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated, savedPaths);
       }
+
+      // Apply non-destructive Smart Filters & Envelope Mesh Warp
+      applyLayerSmartFiltersAndWarp(layerCanvas, layer, renderW, renderH);
 
       // Apply layer mask if enabled (honoring Density & Feather)
       if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
@@ -642,11 +860,15 @@ export async function renderDocumentToCanvas(
       // Apply Layer Effects (fx) + Fill Opacity
       const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
 
-      workCtx.save();
-      workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
-      workCtx.globalCompositeOperation = layer.blendMode;
-      workCtx.drawImage(styledCanvas, 0, 0);
-      workCtx.restore();
+      blendLayerCanvasOntoWorkCanvas(
+        workCtx,
+        styledCanvas,
+        renderW,
+        renderH,
+        layer.blendMode,
+        layer.opacity / 100,
+        layer.blendIf
+      );
       if (styledCanvas !== layerCanvas) {
         releaseScratchCanvas(styledCanvas);
       }
@@ -892,7 +1114,7 @@ export async function renderLayerOrGroupToCanvas(
           aCtx.putImageData(new ImageData(new Uint8ClampedArray(proc), renderW, renderH), 0, 0);
           workCtx.save();
           workCtx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100));
-          workCtx.globalCompositeOperation = layer.blendMode;
+          workCtx.globalCompositeOperation = toCanvas2dBlendMode(layer.blendMode);
           workCtx.drawImage(adjCanvas, 0, 0);
           workCtx.restore();
         } finally {
@@ -952,8 +1174,10 @@ export async function renderLayerOrGroupToCanvas(
         } else if (layer.type === 'shape') {
           renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
         } else if (layer.type === 'text' && layer.textContent) {
-          renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+          renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated, options.savedPaths);
         }
+
+        applyLayerSmartFiltersAndWarp(layerCanvas, layer, renderW, renderH);
 
         if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
           await applyMaskToLayerCanvas(
@@ -968,12 +1192,16 @@ export async function renderLayerOrGroupToCanvas(
         }
 
         const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
-        workCtx.save();
         const groupScale = target.type === 'group' ? Math.max(0, Math.min(1, target.opacity / 100)) : 1;
-        workCtx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * groupScale));
-        workCtx.globalCompositeOperation = renderedLayerCount === 0 ? 'source-over' : layer.blendMode;
-        workCtx.drawImage(styledCanvas, 0, 0);
-        workCtx.restore();
+        blendLayerCanvasOntoWorkCanvas(
+          workCtx,
+          styledCanvas,
+          renderW,
+          renderH,
+          renderedLayerCount === 0 ? 'source-over' : layer.blendMode,
+          (layer.opacity / 100) * groupScale,
+          layer.blendIf
+        );
         if (styledCanvas !== layerCanvas) {
           releaseScratchCanvas(styledCanvas);
         }

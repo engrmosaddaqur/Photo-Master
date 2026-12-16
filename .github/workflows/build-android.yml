@@ -121,8 +121,17 @@ jobs:
           fi
           LOGO_SRC="public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png"
           if [ -f "$LOGO_SRC" ]; then
-            mkdir -p android/app/src/main/res/values
-            node -e 'require("fs").writeFileSync("android/app/src/main/res/values/ic_launcher_background.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n");'
+            mkdir -p android/app/src/main/res/values android/app/src/main/res/mipmap-anydpi-v26
+            node -e '
+              const fs = require("fs");
+              fs.writeFileSync(
+                "android/app/src/main/res/values/ic_launcher_background.xml",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n"
+              );
+              const adaptiveXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <background android:drawable=\"@color/ic_launcher_background\"/>\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\"/>\n</adaptive-icon>\n";
+              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", adaptiveXml);
+              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", adaptiveXml);
+            '
             for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
               DENSITY="${entry%%:*}"
               REST="${entry#*:}"
@@ -131,9 +140,10 @@ jobs:
               INNER_SIZE=$((FG_SIZE * 72 / 108))
               RES_DIR="android/app/src/main/res/mipmap-${DENSITY}"
               mkdir -p "$RES_DIR"
-              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher.png"
-              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher_round.png"
-              convert "$LOGO_SRC" -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "$RES_DIR/ic_launcher_foreground.png"
+              rm -f "$RES_DIR/ic_launcher_background.png"
+              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher.png"
+              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_round.png"
+              convert "$LOGO_SRC" -alpha on -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_foreground.png"
             done
           fi
           npx --yes cap sync android

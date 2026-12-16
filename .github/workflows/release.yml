@@ -122,8 +122,17 @@ jobs:
           fi
           LOGO_SRC="public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png"
           if [ -f "$LOGO_SRC" ]; then
-            mkdir -p android/app/src/main/res/values
-            node -e 'require("fs").writeFileSync("android/app/src/main/res/values/ic_launcher_background.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n");'
+            mkdir -p android/app/src/main/res/values android/app/src/main/res/mipmap-anydpi-v26
+            node -e '
+              const fs = require("fs");
+              fs.writeFileSync(
+                "android/app/src/main/res/values/ic_launcher_background.xml",
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n"
+              );
+              const adaptiveXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <background android:drawable=\"@color/ic_launcher_background\"/>\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\"/>\n</adaptive-icon>\n";
+              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", adaptiveXml);
+              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", adaptiveXml);
+            '
             for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
               DENSITY="${entry%%:*}"
               REST="${entry#*:}"
@@ -132,9 +141,10 @@ jobs:
               INNER_SIZE=$((FG_SIZE * 72 / 108))
               RES_DIR="android/app/src/main/res/mipmap-${DENSITY}"
               mkdir -p "$RES_DIR"
-              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher.png"
-              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher_round.png"
-              convert "$LOGO_SRC" -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "$RES_DIR/ic_launcher_foreground.png"
+              rm -f "$RES_DIR/ic_launcher_background.png"
+              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher.png"
+              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_round.png"
+              convert "$LOGO_SRC" -alpha on -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_foreground.png"
             done
           fi
           npx --yes cap sync android
@@ -183,9 +193,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Rust & Cargo build artifacts
+        uses: actions/cache@v4
         with:
-          workspaces: src-tauri
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -195,11 +214,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "src-tauri/icons/icon.ico")) {
-            npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+          npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - shell: pwsh
         run: |
@@ -214,9 +231,9 @@ jobs:
           }
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
           $releaseDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
-          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe" } | Select-Object -First 1
+          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
           if (-not $portable) {
-            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" -and $_.FullName -notmatch "\\build\\" -and $_.FullName -notmatch "\\deps\\" -and ($_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe") } | Select-Object -First 1
+            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\(bundle|build|deps|examples|incremental)\\" -and $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
           }
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
@@ -239,6 +256,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -258,8 +276,12 @@ jobs:
             REL_TITLE="PHOTO MASTER ${TAG}"
           else
             TAG="latest"
-            PRERELEASE="true"
+            PRERELEASE="false"
             REL_TITLE="PHOTO MASTER Latest Build (APK + Windows EXE)"
+          fi
+          if [ "${TAG}" = "latest" ]; then
+            git tag -f latest "${{ github.sha }}"
+            git push -f origin refs/tags/latest || true
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
@@ -287,6 +309,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           make_latest: true
+          fail_on_unmatched_files: true
           body: |
             ## PHOTO MASTER v1.0 — By Mosaddaq
             One Photo. One Preset. Professional Results.

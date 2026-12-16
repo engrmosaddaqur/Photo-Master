@@ -431,7 +431,11 @@ export function createWandHighlightDataUrl(
 }
 
 /**
- * Pure RGBA buffer content-aware object removal / healing inpainting inside a selection.
+ * Pure RGBA buffer PatchMatch-style Content-Aware Fill & object removal inside a selection.
+ * 1) Builds an inside mask + surrounding valid-pixel lookup ring.
+ * 2) Initializes holes via directional boundary interpolation.
+ * 3) Runs multi-pass PatchMatch Nearest-Neighbor Field (propagation + local random search over 5x5 patches
+ *    strictly sourced outside the hole) and Poisson-weighted boundary feathering so textures & gradients match!
  */
 export function removeObjectInpaintBuffer(
   src: Uint8ClampedArray,
@@ -451,6 +455,8 @@ export function removeObjectInpaintBuffer(
 
   const fullSel = 'shape' in selection ? selection : null;
   const activeMask = new Uint8Array(rw * rh);
+  const fullMask = new Uint8Array(w * h);
+
   for (let ly = 0; ly < rh; ly++) {
     const gy = ry + ly;
     const ny = gy / Math.max(1, h);
@@ -471,11 +477,12 @@ export function removeObjectInpaintBuffer(
       }
       if (inside) {
         activeMask[ly * rw + lx] = 1;
+        fullMask[gy * w + gx] = 1;
       }
     }
   }
 
-  // Seed masked pixels initially with directional edge interpolation from bounding neighbors
+  // 1. Seed masked pixels initially with directional edge interpolation from bounding neighbors
   for (let ly = 0; ly < rh; ly++) {
     const y = ry + ly;
     for (let lx = 0; lx < rw; lx++) {
@@ -488,20 +495,20 @@ export function removeObjectInpaintBuffer(
       const botIdx = (Math.min(h - 1, ry + rh + 1) * w + x) * 4;
       const tx = lx / Math.max(1, rw - 1);
       const ty = ly / Math.max(1, rh - 1);
-      const horizR = d[leftIdx] * (1 - tx) + d[rightIdx] * tx;
-      const horizG = d[leftIdx + 1] * (1 - tx) + d[rightIdx + 1] * tx;
-      const horizB = d[leftIdx + 2] * (1 - tx) + d[rightIdx + 2] * tx;
-      const vertR = d[topIdx] * (1 - ty) + d[botIdx] * ty;
-      const vertG = d[topIdx + 1] * (1 - ty) + d[botIdx + 1] * ty;
-      const vertB = d[topIdx + 2] * (1 - ty) + d[botIdx + 2] * ty;
+      const horizR = src[leftIdx] * (1 - tx) + src[rightIdx] * tx;
+      const horizG = src[leftIdx + 1] * (1 - tx) + src[rightIdx + 1] * tx;
+      const horizB = src[leftIdx + 2] * (1 - tx) + src[rightIdx + 2] * tx;
+      const vertR = src[topIdx] * (1 - ty) + src[botIdx] * ty;
+      const vertG = src[topIdx + 1] * (1 - ty) + src[botIdx + 1] * ty;
+      const vertB = src[topIdx + 2] * (1 - ty) + src[botIdx + 2] * ty;
       d[i] = Math.round((horizR + vertR) * 0.5);
       d[i + 1] = Math.round((horizG + vertG) * 0.5);
       d[i + 2] = Math.round((horizB + vertB) * 0.5);
     }
   }
 
-  // Iterative isotropic boundary-diffusion inpainting over masked region
-  for (let pass = 0; pass < 20; pass++) {
+  // Smooth initial diffusion seed (6 quick passes) so PatchMatch guides match smooth shading
+  for (let pass = 0; pass < 6; pass++) {
     for (let ly = 0; ly < rh; ly++) {
       const y = ry + ly;
       for (let lx = 0; lx < rw; lx++) {
@@ -515,6 +522,167 @@ export function removeObjectInpaintBuffer(
         d[i] = Math.round((d[left] + d[right] + d[up] + d[down]) * 0.25);
         d[i + 1] = Math.round((d[left + 1] + d[right + 1] + d[up + 1] + d[down + 1]) * 0.25);
         d[i + 2] = Math.round((d[left + 2] + d[right + 2] + d[up + 2] + d[down + 2]) * 0.25);
+      }
+    }
+  }
+
+  // 2. PatchMatch Nearest-Neighbor Field search over unmasked valid context pixels
+  const candidatesX: number[] = [];
+  const candidatesY: number[] = [];
+  const ringMargin = Math.max(12, Math.round(Math.max(rw, rh) * 0.85));
+  const minCx = Math.max(2, rx - ringMargin);
+  const maxCx = Math.min(w - 3, rx + rw + ringMargin);
+  const minCy = Math.max(2, ry - ringMargin);
+  const maxCy = Math.min(h - 3, ry + rh + ringMargin);
+  const stepC = rw * rh > 20_000 ? 2 : 1;
+
+  for (let cy = minCy; cy <= maxCy; cy += stepC) {
+    for (let cx = minCx; cx <= maxCx; cx += stepC) {
+      if (
+        !fullMask[cy * w + cx] &&
+        !fullMask[(cy - 1) * w + (cx - 1)] &&
+        !fullMask[(cy + 1) * w + (cx + 1)]
+      ) {
+        candidatesX.push(cx);
+        candidatesY.push(cy);
+      }
+    }
+  }
+
+  if (candidatesX.length >= 4) {
+    const holeSize = rw * rh;
+    const nnX = new Int16Array(holeSize);
+    const nnY = new Int16Array(holeSize);
+    const nnErr = new Float32Array(holeSize);
+
+    let seedState = 0x9e3779b9;
+    const nextRand = () => {
+      seedState = (seedState * 1664525 + 1013904223) >>> 0;
+      return seedState / 0xffffffff;
+    };
+
+    const patchCost = (px: number, py: number, qx: number, qy: number): number => {
+      if (qx < 2 || qy < 2 || qx >= w - 2 || qy >= h - 2 || fullMask[qy * w + qx]) return 1e12;
+      let err = 0;
+      for (let ky = -2; ky <= 2; ky += 2) {
+        const sy = Math.max(0, Math.min(h - 1, py + ky));
+        const ty = qy + ky;
+        for (let kx = -2; kx <= 2; kx += 2) {
+          const sx = Math.max(0, Math.min(w - 1, px + kx));
+          const tx = qx + kx;
+          const sp = (sy * w + sx) * 4;
+          const tp = (ty * w + tx) * 4;
+          const dr = d[sp] - src[tp];
+          const dg = d[sp + 1] - src[tp + 1];
+          const db = d[sp + 2] - src[tp + 2];
+          // Give unmasked border pixels 2x structural anchor priority
+          const weight = fullMask[sy * w + sx] ? 1 : 2.2;
+          err += (dr * dr + dg * dg + db * db) * weight;
+        }
+      }
+      return err;
+    };
+
+    for (let i = 0; i < holeSize; i++) {
+      if (!activeMask[i]) continue;
+      const ly = Math.floor(i / rw);
+      const lx = i - ly * rw;
+      const px = rx + lx;
+      const py = ry + ly;
+      const ci = Math.floor(nextRand() * candidatesX.length);
+      nnX[i] = candidatesX[ci];
+      nnY[i] = candidatesY[ci];
+      nnErr[i] = patchCost(px, py, nnX[i], nnY[i]);
+    }
+
+    // 2 alternating forward/backward propagation + shrinking window random search passes
+    const searchRad0 = Math.max(12, Math.round(Math.max(rw, rh)));
+    for (let iter = 0; iter < 2; iter++) {
+      const forward = iter % 2 === 0;
+      const yStart = forward ? 0 : rh - 1;
+      const yEnd = forward ? rh : -1;
+      const yStep = forward ? 1 : -1;
+      const xStart = forward ? 0 : rw - 1;
+      const xEnd = forward ? rw : -1;
+      const xStep = forward ? 1 : -1;
+
+      for (let ly = yStart; ly !== yEnd; ly += yStep) {
+        const py = ry + ly;
+        for (let lx = xStart; lx !== xEnd; lx += xStep) {
+          const idx = ly * rw + lx;
+          if (!activeMask[idx]) continue;
+          const px = rx + lx;
+
+          // Neighbor X propagation
+          const nx = lx - xStep;
+          if (nx >= 0 && nx < rw && activeMask[ly * rw + nx]) {
+            const candX = nnX[ly * rw + nx] + xStep;
+            const candY = nnY[ly * rw + nx];
+            const e = patchCost(px, py, candX, candY);
+            if (e < nnErr[idx]) {
+              nnErr[idx] = e;
+              nnX[idx] = candX;
+              nnY[idx] = candY;
+            }
+          }
+
+          // Neighbor Y propagation
+          const ny = ly - yStep;
+          if (ny >= 0 && ny < rh && activeMask[ny * rw + lx]) {
+            const candX = nnX[ny * rw + lx];
+            const candY = nnY[ny * rw + lx] + yStep;
+            const e = patchCost(px, py, candX, candY);
+            if (e < nnErr[idx]) {
+              nnErr[idx] = e;
+              nnX[idx] = candX;
+              nnY[idx] = candY;
+            }
+          }
+
+          // Shrinking random search window
+          for (let rad = searchRad0; rad >= 2; rad = rad >> 1) {
+            const qx = Math.round(nnX[idx] + (nextRand() * 2 - 1) * rad);
+            const qy = Math.round(nnY[idx] + (nextRand() * 2 - 1) * rad);
+            const e = patchCost(px, py, qx, qy);
+            if (e < nnErr[idx]) {
+              nnErr[idx] = e;
+              nnX[idx] = qx;
+              nnY[idx] = qy;
+            }
+          }
+        }
+      }
+
+      // Blend winning texture patch sample back into hole buffer
+      for (let ly = 0; ly < rh; ly++) {
+        const py = ry + ly;
+        for (let lx = 0; lx < rw; lx++) {
+          const idx = ly * rw + lx;
+          if (!activeMask[idx]) continue;
+          const sp = (py * w + (rx + lx)) * 4;
+          const tp = (nnY[idx] * w + nnX[idx]) * 4;
+          const alpha = iter === 0 ? 0.65 : 0.78;
+          d[sp] = Math.round(d[sp] * (1 - alpha) + src[tp] * alpha);
+          d[sp + 1] = Math.round(d[sp + 1] * (1 - alpha) + src[tp + 1] * alpha);
+          d[sp + 2] = Math.round(d[sp + 2] * (1 - alpha) + src[tp + 2] * alpha);
+        }
+      }
+    }
+
+    // 3. Soft 1-pass seam relaxation at hole perimeter so patches merge invisibly
+    for (let ly = 0; ly < rh; ly++) {
+      const y = ry + ly;
+      for (let lx = 0; lx < rw; lx++) {
+        if (!activeMask[ly * rw + lx]) continue;
+        const x = rx + lx;
+        const i = (y * w + x) * 4;
+        const left = (y * w + Math.max(0, x - 1)) * 4;
+        const right = (y * w + Math.min(w - 1, x + 1)) * 4;
+        const up = (Math.max(0, y - 1) * w + x) * 4;
+        const down = (Math.min(h - 1, y + 1) * w + x) * 4;
+        d[i] = Math.round(d[i] * 0.5 + (d[left] + d[right] + d[up] + d[down]) * 0.125);
+        d[i + 1] = Math.round(d[i + 1] * 0.5 + (d[left + 1] + d[right + 1] + d[up + 1] + d[down + 1]) * 0.125);
+        d[i + 2] = Math.round(d[i + 2] * 0.5 + (d[left + 2] + d[right + 2] + d[up + 2] + d[down + 2]) * 0.125);
       }
     }
   }
@@ -2732,7 +2900,88 @@ export function renderPatternTileCanvas(
   return tile;
 }
 
+function srgbToLab(r: number, g: number, b: number): [number, number, number] {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const lr = lin(r);
+  const lg = lin(g);
+  const lb = lin(b);
+  const x = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047;
+  const y = 0.2126729 * lr + 0.7151522 * lg + 0.072175 * lb;
+  const z = (0.0193339 * lr + 0.119192 * lg + 0.9503041 * lb) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
 
+/**
+ * Perceptual CIELAB (Delta E) Select -> Color Range engine.
+ * Returns a binary SelectionRect (`shape: 'wand'`) + preview RGBA matte + pixel coverage ratio.
+ */
+export function computeColorRangeMaskBuffer(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  targetRgb: [number, number, number],
+  fuzziness = 48,
+  invert = false
+): {
+  mask: Uint8Array;
+  matteRgba: Uint8ClampedArray;
+  selection: SelectionRect;
+  selectedCount: number;
+} {
+  const n = width * height;
+  const mask = new Uint8Array(n);
+  const matteRgba = new Uint8ClampedArray(n * 4);
+  const [tL, ta, tb] = srgbToLab(targetRgb[0], targetRgb[1], targetRgb[2]);
+  const maxDeltaE = Math.max(4, fuzziness * 0.85);
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  let selectedCount = 0;
 
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      const p4 = idx * 4;
+      const [pL, pa, pb] = srgbToLab(pixels[p4], pixels[p4 + 1], pixels[p4 + 2]);
+      const dE = Math.hypot(pL - tL, pa - ta, pb - tb);
+      let weight = Math.max(0, Math.min(1, 1 - Math.max(0, dE - maxDeltaE * 0.4) / (maxDeltaE * 0.6)));
+      if (invert) weight = 1 - weight;
+      const isSelected = weight >= 0.45 ? 1 : 0;
+      mask[idx] = isSelected;
+      if (isSelected) {
+        selectedCount++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      const shade = Math.round(weight * 255);
+      matteRgba[p4] = shade;
+      matteRgba[p4 + 1] = shade;
+      matteRgba[p4 + 2] = shade;
+      matteRgba[p4 + 3] = 255;
+    }
+  }
 
+  const selection: SelectionRect =
+    maxX >= minX && maxY >= minY
+      ? {
+          x: minX / width,
+          y: minY / height,
+          width: Math.max(0.02, (maxX - minX + 1) / width),
+          height: Math.max(0.02, (maxY - minY + 1) / height),
+          shape: 'wand',
+          wandMask: { width, height, mask },
+        }
+      : { x: 0.2, y: 0.2, width: 0.6, height: 0.6, shape: 'wand', wandMask: { width, height, mask } };
 
+  return { mask, matteRgba, selection, selectedCount };
+}

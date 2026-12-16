@@ -147,15 +147,76 @@ export type ToolId =
 
 export type BlendMode =
   | 'source-over'
-  | 'multiply'
-  | 'screen'
-  | 'overlay'
+  | 'dissolve'
   | 'darken'
-  | 'lighten'
-  | 'color-dodge'
+  | 'multiply'
   | 'color-burn'
+  | 'linear-burn'
+  | 'darker-color'
+  | 'lighten'
+  | 'screen'
+  | 'color-dodge'
+  | 'linear-dodge'
+  | 'lighter-color'
+  | 'overlay'
+  | 'soft-light'
   | 'hard-light'
-  | 'soft-light';
+  | 'vivid-light'
+  | 'linear-light'
+  | 'pin-light'
+  | 'hard-mix'
+  | 'difference'
+  | 'exclusion'
+  | 'subtract'
+  | 'divide'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+export type ColorBitDepth = 8 | 16 | 32;
+
+export interface BlendIfConfig {
+  enabled: boolean;
+  grayMin: number; // 0..255 (this layer black clip)
+  grayMax: number; // 0..255 (this layer white clip)
+  underMin: number; // 0..255 (underlying layer black clip)
+  underMax: number; // 0..255 (underlying layer white clip)
+  feather: number; // 0..64 soft split range
+}
+
+export type SmartFilterKind =
+  | 'gaussian-blur'
+  | 'unsharp-mask'
+  | 'high-pass'
+  | 'denoise'
+  | 'radial-blur'
+  | 'oil-paint';
+
+export interface SmartFilterItem {
+  id: string;
+  kind: SmartFilterKind;
+  name: string;
+  enabled: boolean;
+  amount: number; // 0..100
+  radius?: number; // px (1..60)
+}
+
+export interface MeshWarpGrid {
+  rows: number; // e.g., 3
+  cols: number; // e.g., 3
+  /** Normalized offsets in [0..1] document/layer space for each (row+1)*(col+1) control point */
+  points: Array<{ x: number; y: number }>;
+}
+
+export interface PuppetWarpPin {
+  id: string;
+  x: number; // normalized 0..1
+  y: number;
+  dx: number; // normalized delta
+  dy: number;
+  rotationDeg?: number;
+}
 
 export type PresetCategory =
   | 'All'
@@ -410,6 +471,7 @@ export interface LayerItem {
   textStrokeColor?: string;
   textStrokeWidth?: number;
   textWarp?: TextWarpMode;
+  textPathId?: string;
   x?: number;
   y?: number;
   width?: number;
@@ -419,11 +481,16 @@ export interface LayerItem {
   fillColor?: string;
   strokeColor?: string;
   strokeWidth?: number;
+  strokeAlign?: 'center' | 'inside' | 'outside';
   shapeCornerRadius?: number;
   shapeDashed?: boolean;
-  // Smart Object non-destructive preservation
+  // Smart Object non-destructive preservation & Smart Filters stack
   isSmartObject?: boolean;
   smartOriginalDataUrl?: string;
+  smartFilters?: SmartFilterItem[];
+  meshWarp?: MeshWarpGrid | null;
+  // Photoshop Blend If range clipping
+  blendIf?: BlendIfConfig;
   // Adjustment layer overrides
   adjustmentParams?: Partial<PresetParameters>;
   // Photoshop Layer Effects (fx)
@@ -594,6 +661,9 @@ export interface PhotoDocument {
   isDraft?: boolean;
   dpi?: number;
   displayUnit?: DocumentUnit;
+  bitDepth?: ColorBitDepth;
+  iccProfile?: ProofProfile;
+  symmetryCount?: number;
   exif?: ExifMetadata;
   guides?: CanvasGuide[];
   savedPaths?: VectorPathItem[];

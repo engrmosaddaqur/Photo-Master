@@ -604,6 +604,8 @@ export async function exportDocumentBlob(
     layers: doc.layers,
     crop: doc.crop,
     transform: doc.transform,
+    savedPaths: doc.savedPaths,
+    bitDepth: doc.bitDepth,
     maxPreviewDim: 4096,
     applyEdits: true,
   });
@@ -733,6 +735,7 @@ export async function exportDocumentBlob(
           manualAdjustments: doc.manualAdjustments,
           layers: doc.layers,
           crop: doc.crop,
+          savedPaths: doc.savedPaths,
           maxPreviewDim: Math.max(outW, outH),
           applyEdits: true,
           targetLayerId: lyr.id,
@@ -752,6 +755,7 @@ export async function exportDocumentBlob(
               opacity: lyr.opacity,
               visible: lyr.visible,
               blendMode: lyr.blendMode,
+              blendIf: lyr.blendIf,
             });
           }
         }

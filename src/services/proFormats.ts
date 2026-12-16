@@ -123,28 +123,62 @@ export function rgbaPixelsToDataUrl(rgba: Uint8ClampedArray, w: number, h: numbe
 
 const BLEND_TO_PSD_KEY: Record<BlendMode, string> = {
   'source-over': 'norm',
-  multiply: 'mul ',
-  screen: 'scrn',
-  overlay: 'over',
+  dissolve: 'diss',
   darken: 'dark',
-  lighten: 'lite',
-  'color-dodge': 'div ',
+  multiply: 'mul ',
   'color-burn': 'idiv',
-  'hard-light': 'hLit',
+  'linear-burn': 'lbrn',
+  'darker-color': 'dkCl',
+  lighten: 'lite',
+  screen: 'scrn',
+  'color-dodge': 'div ',
+  'linear-dodge': 'lddg',
+  'lighter-color': 'lgCl',
+  overlay: 'over',
   'soft-light': 'sLit',
+  'hard-light': 'hLit',
+  'vivid-light': 'vLit',
+  'linear-light': 'lLit',
+  'pin-light': 'pLit',
+  'hard-mix': 'hMix',
+  difference: 'diff',
+  exclusion: 'smud',
+  subtract: 'fsub',
+  divide: 'fdiv',
+  hue: 'hue ',
+  saturation: 'sat ',
+  color: 'colr',
+  luminosity: 'lum ',
 };
 
 const PSD_KEY_TO_BLEND: Record<string, BlendMode> = {
   norm: 'source-over',
-  'mul ': 'multiply',
-  scrn: 'screen',
-  over: 'overlay',
+  diss: 'dissolve',
   dark: 'darken',
-  lite: 'lighten',
-  'div ': 'color-dodge',
+  'mul ': 'multiply',
   idiv: 'color-burn',
-  hLit: 'hard-light',
+  lbrn: 'linear-burn',
+  dkCl: 'darker-color',
+  lite: 'lighten',
+  scrn: 'screen',
+  'div ': 'color-dodge',
+  lddg: 'linear-dodge',
+  lgCl: 'lighter-color',
+  over: 'overlay',
   sLit: 'soft-light',
+  hLit: 'hard-light',
+  vLit: 'vivid-light',
+  lLit: 'linear-light',
+  pLit: 'pin-light',
+  hMix: 'hard-mix',
+  diff: 'difference',
+  smud: 'exclusion',
+  fsub: 'subtract',
+  fdiv: 'divide',
+  'hue ': 'hue',
+  'sat ': 'saturation',
+  colr: 'color',
+  'lum ': 'luminosity',
 };
 
 export interface PsdLayerInput {
@@ -155,6 +189,14 @@ export interface PsdLayerInput {
   opacity: number; // 0..100
   visible: boolean;
   blendMode: BlendMode;
+  blendIf?: {
+    enabled: boolean;
+    grayMin: number;
+    grayMax: number;
+    underMin: number;
+    underMax: number;
+    feather?: number;
+  };
 }
 
 class ByteWriter {
@@ -308,7 +350,20 @@ export function encodeDocumentToPsd(
 
     const extraWriter = new ByteWriter();
     extraWriter.pushUint32BE(0); // layer mask data length
-    extraWriter.pushUint32BE(0); // layer blending ranges length
+    if (lyr.blendIf?.enabled) {
+      // Composite gray Blend If range record: 8 bytes (src black low/high, src white low/high, dst black low/high, dst white low/high)
+      extraWriter.pushUint32BE(8);
+      extraWriter.pushUint8(lyr.blendIf.grayMin & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.grayMin & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.grayMax & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.grayMax & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.underMin & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.underMin & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.underMax & 0xff);
+      extraWriter.pushUint8(lyr.blendIf.underMax & 0xff);
+    } else {
+      extraWriter.pushUint32BE(0); // layer blending ranges length
+    }
     extraWriter.pushPascalName4(lyr.name);
     const extraBytes = extraWriter.toUint8Array();
 
@@ -477,11 +532,29 @@ export async function parsePsdToDocument(
         const extraStart = cursor;
 
         let layerName = `PSD Layer ${li + 1}`;
+        let parsedBlendIf: LayerItem['blendIf'] | undefined;
         if (extraLen >= 8 && extraStart + extraLen <= layerSectionEnd) {
           const maskLen = view.getUint32(cursor, false);
           cursor += 4 + maskLen;
           const blendRangeLen = view.getUint32(cursor, false);
-          cursor += 4 + blendRangeLen;
+          cursor += 4;
+          if (blendRangeLen >= 8 && cursor + 8 <= extraStart + extraLen) {
+            const grayMin = bytes[cursor];
+            const grayMax = bytes[cursor + 3];
+            const underMin = bytes[cursor + 4];
+            const underMax = bytes[cursor + 7];
+            if (grayMin > 0 || grayMax < 255 || underMin > 0 || underMax < 255) {
+              parsedBlendIf = {
+                enabled: true,
+                grayMin,
+                grayMax,
+                underMin,
+                underMax,
+                feather: 12,
+              };
+            }
+          }
+          cursor += blendRangeLen;
           if (cursor < extraStart + extraLen) {
             const nameLen = bytes[cursor];
             if (nameLen > 0 && cursor + 1 + nameLen <= extraStart + extraLen) {
@@ -502,7 +575,8 @@ export async function parsePsdToDocument(
           opacity: Math.round((opacityByte / 255) * 100),
           visible: (flags & 2) === 0,
           name: layerName,
-        });
+          blendIf: parsedBlendIf,
+        } as ParsedLayerMeta & { blendIf?: LayerItem['blendIf'] });
       }
 
       // Extract planar channel pixel data per layer
@@ -563,6 +637,7 @@ export async function parsePsdToDocument(
             locked: false,
             opacity: meta.opacity,
             blendMode: meta.blendMode,
+            blendIf: (meta as { blendIf?: LayerItem['blendIf'] }).blendIf,
             rasterDataUrl: rgbaPixelsToDataUrl(rgba, lw, lh),
             x: meta.left / width,
             y: meta.top / height,
@@ -935,7 +1010,8 @@ export async function extractRawFilePreviewAndMetadata(
       parsedRaw.height,
       parsedRaw.bitsPerSample || 8,
       parsedRaw.littleEndian,
-      parsedRaw.cfaPattern
+      parsedRaw.cfaPattern,
+      parsedRaw.asShotNeutral ?? [1.15, 1.0, 1.12]
     );
     return {
       fileName,

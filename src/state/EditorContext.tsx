@@ -19,6 +19,7 @@ import {
   CanvasClipboardData,
   CanvasGuide,
   ChannelVisibility,
+  ColorBitDepth,
   ComparisonMode,
   CropRect,
   DocumentUnit,
@@ -291,6 +292,10 @@ interface EditorContextValue {
   setBrushSmoothing: (s: number) => void;
   brushBlendMode: BlendMode;
   setBrushBlendMode: (m: BlendMode) => void;
+  brushSymmetryCount: number;
+  setBrushSymmetryCount: (n: number) => void;
+  brushDualTip: boolean;
+  setBrushDualTip: (v: boolean) => void;
   pressureSensitivity: boolean;
   setPressureSensitivity: (v: boolean) => void;
   pressureCurve: PressureCurveMode;
@@ -435,6 +440,8 @@ interface EditorContextValue {
   deleteArtboard: (id: string) => void;
   runFrequencySeparation: () => Promise<void>;
   applyLiquifyResult: (dataUrl: string) => void;
+  applyWarpResult: (dataUrl: string, label?: string) => void;
+  setDocumentBitDepth: (depth: ColorBitDepth) => void;
   actionMacros: ActionMacro[];
   isRecordingAction: boolean;
   recordedSteps: ActionMacroStep[];
@@ -541,6 +548,10 @@ interface EditorContextValue {
   }) => void;
   multiMergeModalOpen: boolean;
   setMultiMergeModalOpen: (v: boolean) => void;
+  colorRangeModalOpen: boolean;
+  setColorRangeModalOpen: (v: boolean) => void;
+  meshWarpModalOpen: boolean;
+  setMeshWarpModalOpen: (v: boolean) => void;
   exportWorkspaceSync: () => string;
   importWorkspaceSync: (rawJson: string) => void;
   toastMessage: string | null;
@@ -644,6 +655,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [brushSpacing, setBrushSpacing] = useState<number>(15);
   const [brushSmoothing, setBrushSmoothing] = useState<number>(50);
   const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>('source-over');
+  const [brushSymmetryCount, setBrushSymmetryCount] = useState<number>(1);
+  const [brushDualTip, setBrushDualTip] = useState<boolean>(false);
   const [pressureSensitivity, setPressureSensitivity] = useState<boolean>(true);
   const [pressureCurve, setPressureCurve] = useState<PressureCurveMode>(() =>
     loadLocalMeta<PressureCurveMode>('pressure_curve', 'linear')
@@ -800,6 +813,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [rawDevelopModalOpen, setRawDevelopModalOpen] = useState<boolean>(false);
   const [pendingRawImport, setPendingRawImport] = useState<ExtractedRawPayload | null>(null);
   const [multiMergeModalOpen, setMultiMergeModalOpen] = useState<boolean>(false);
+  const [colorRangeModalOpen, setColorRangeModalOpen] = useState<boolean>(false);
+  const [meshWarpModalOpen, setMeshWarpModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -2612,6 +2627,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         layers: tempDoc.layers,
         crop: null,
         transform: { ...DEFAULT_TRANSFORM },
+        savedPaths: activeDoc.savedPaths,
         maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
         applyEdits: true,
       });
@@ -2659,6 +2675,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       layers: activeDoc.layers,
       crop: activeDoc.crop,
       transform: activeDoc.transform,
+      savedPaths: activeDoc.savedPaths,
       maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
       applyEdits: true,
     });
@@ -3013,6 +3030,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         layers: layersToRender,
         crop: activeDoc.crop,
         transform: activeDoc.transform,
+        savedPaths: activeDoc.savedPaths,
         maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
         applyEdits: true,
       });
@@ -4019,6 +4037,47 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         'Filter: Liquify Warp'
       );
       showToast('Applied Liquify mesh warp');
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const applyWarpResult = useCallback(
+    (dataUrl: string, label = 'Mesh & Puppet Warp') => {
+      mutateActiveDoc(
+        (doc) => {
+          const target = doc.layers.find((l) => l.id === doc.selectedLayerId);
+          if (target && (target.type === 'paint' || (target.type === 'image' && target.rasterDataUrl))) {
+            return {
+              ...doc,
+              layers: doc.layers.map((l) =>
+                l.id === target.id
+                  ? { ...l, rasterDataUrl: dataUrl, x: 0, y: 0, width: 1, height: 1 }
+                  : l
+              ),
+            };
+          }
+          return {
+            ...doc,
+            originalDataUrl: dataUrl,
+          };
+        },
+        label
+      );
+      showToast(`Applied ${label}`);
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const setDocumentBitDepth = useCallback(
+    (bitDepth: ColorBitDepth) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          bitDepth,
+        }),
+        `Mode: ${bitDepth}-bit/Channel`
+      );
+      showToast(`Color mode set to ${bitDepth}-bit/Channel`);
     },
     [mutateActiveDoc, showToast]
   );
@@ -5295,6 +5354,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushSmoothing,
     brushBlendMode,
     setBrushBlendMode,
+    brushSymmetryCount,
+    setBrushSymmetryCount,
+    brushDualTip,
+    setBrushDualTip,
     language,
     setLanguage,
     gpuAccelerationEnabled,
@@ -5417,6 +5480,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteArtboard,
     runFrequencySeparation,
     applyLiquifyResult,
+    applyWarpResult,
+    setDocumentBitDepth,
     actionMacros,
     isRecordingAction,
     recordedSteps,
@@ -5512,6 +5577,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     openDevelopedRawDocument,
     multiMergeModalOpen,
     setMultiMergeModalOpen,
+    colorRangeModalOpen,
+    setColorRangeModalOpen,
+    meshWarpModalOpen,
+    setMeshWarpModalOpen,
     exportWorkspaceSync,
     importWorkspaceSync,
     toastMessage,

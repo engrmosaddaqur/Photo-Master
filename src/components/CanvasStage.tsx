@@ -66,6 +66,7 @@ import {
   TiledImagePyramid,
 } from '../layers/tiledPyramid';
 import { DocumentUnit } from '../types/editor';
+import { toCanvas2dBlendMode } from '../services/blendEngine';
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -192,6 +193,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     brushSpacing,
     brushSmoothing,
     brushBlendMode,
+    brushSymmetryCount,
+    brushDualTip,
     pressureSensitivity,
     eyedropperSampleSize,
     cloneSampleAllLayers,
@@ -387,7 +390,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     targetId?: string;
     moved?: boolean;
   } | null>(null);
-  const drawPoints = useRef<Array<{ x: number; y: number; pressure?: number }>>([]);
+  const drawPoints = useRef<Array<{ x: number; y: number; pressure?: number; tiltX?: number; tiltY?: number }>>([]);
   const [renderSize, setRenderSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const [zoomHudVisible, setZoomHudVisible] = useState(false);
 
@@ -988,6 +991,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           layers: activeDoc.layers,
           crop: activeDoc.crop,
           transform: activeDoc.transform,
+          savedPaths: activeDoc.savedPaths,
+          bitDepth: activeDoc.bitDepth,
           channelVisibility,
           proofProfile,
           showGamutWarning,
@@ -1082,6 +1087,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             layers: activeDoc.layers,
             crop: activeDoc.crop,
             transform: activeDoc.transform,
+            savedPaths: activeDoc.savedPaths,
+            bitDepth: activeDoc.bitDepth,
             maxPreviewDim: maxDim,
             applyEdits: false,
             cancelSignal,
@@ -1108,6 +1115,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               layers: secondDoc.layers,
               crop: secondDoc.crop,
               transform: secondDoc.transform,
+              savedPaths: secondDoc.savedPaths,
+              bitDepth: secondDoc.bitDepth,
               maxPreviewDim: 680,
               applyEdits: true,
               cancelSignal,
@@ -1226,7 +1235,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   };
 
   const commitPaintStroke = async (
-    displayPoints: Array<{ x: number; y: number; pressure?: number }>,
+    displayPoints: Array<{ x: number; y: number; pressure?: number; tiltX?: number; tiltY?: number }>,
     mode:
       | 'brush'
       | 'pencil'
@@ -1273,6 +1282,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       (pt, i) => ({
         ...pt,
         pressure: displayPoints[i]?.pressure ?? 1,
+        tiltX: displayPoints[i]?.tiltX ?? 0,
+        tiltY: displayPoints[i]?.tiltY ?? 0,
       })
     );
 
@@ -1411,7 +1422,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     // Apply Brush Smoothing when painting/retouching freehand
     const smoothRawPoints = (
-      rawPts: Array<{ x: number; y: number; pressure?: number }>,
+      rawPts: Array<{ x: number; y: number; pressure?: number; tiltX?: number; tiltY?: number }>,
       smoothingPct: number
     ) => {
       if (smoothingPct < 10 || rawPts.length < 3 || mode === 'gradient' || mode === 'pencil') {
@@ -1420,7 +1431,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       const passes = smoothingPct >= 65 ? 2 : 1;
       let curr = rawPts;
       for (let pass = 0; pass < passes; pass++) {
-        const next: Array<{ x: number; y: number; pressure?: number }> = [curr[0]];
+        const next: Array<{ x: number; y: number; pressure?: number; tiltX?: number; tiltY?: number }> = [curr[0]];
         for (let i = 1; i < curr.length - 1; i++) {
           const blend = Math.min(0.45, (smoothingPct / 100) * 0.45);
           const avgX = (curr[i - 1].x + curr[i + 1].x) * 0.5;
@@ -1429,6 +1440,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             x: curr[i].x * (1 - blend) + avgX * blend,
             y: curr[i].y * (1 - blend) + avgY * blend,
             pressure: curr[i].pressure,
+            tiltX: curr[i].tiltX,
+            tiltY: curr[i].tiltY,
           });
         }
         next.push(curr[curr.length - 1]);
@@ -1439,6 +1452,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     const rawPts = useCropAlignedBox ? displayPoints : docPoints;
     const pts = smoothRawPoints(rawPts, brushSmoothing);
+    const symAxes =
+      mode === 'brush' || mode === 'pencil' || mode === 'eraser' || mode === 'background-eraser'
+        ? Math.max(1, Math.min(12, Math.round(brushSymmetryCount || 1)))
+        : 1;
 
     // Prepare sample source canvas for Clone Stamp / Healing (All Layers vs Current Layer)
     let sampleSourceCanvas: HTMLCanvasElement | null = afterCanvasRef.current;
@@ -1469,56 +1486,121 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
 
     const drawDotOrPath = (targetCtx: CanvasRenderingContext2D, strokeW: number, smoothBezier = false) => {
       targetCtx.lineWidth = strokeW;
-      if (pts.length === 1) {
-        targetCtx.beginPath();
-        targetCtx.arc(pts[0].x * w, pts[0].y * h, Math.max(0.75, strokeW / 2), 0, Math.PI * 2);
-        targetCtx.fillStyle = targetCtx.strokeStyle;
-        targetCtx.fill();
-        return;
-      }
-      targetCtx.beginPath();
-      targetCtx.moveTo(pts[0].x * w, pts[0].y * h);
-      if (smoothBezier && pts.length > 2) {
-        for (let i = 1; i < pts.length - 1; i++) {
-          const midX = ((pts[i].x + pts[i + 1].x) * 0.5) * w;
-          const midY = ((pts[i].y + pts[i + 1].y) * 0.5) * h;
-          targetCtx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, midX, midY);
+      const cx = w / 2;
+      const cy = h / 2;
+      for (let symIdx = 0; symIdx < symAxes; symIdx++) {
+        const theta = (Math.PI * 2 * symIdx) / symAxes;
+        targetCtx.save();
+        if (theta !== 0) {
+          targetCtx.translate(cx, cy);
+          targetCtx.rotate(theta);
+          targetCtx.translate(-cx, -cy);
         }
-        const last = pts[pts.length - 1];
-        targetCtx.lineTo(last.x * w, last.y * h);
-      } else {
-        for (let i = 1; i < pts.length; i++) {
-          targetCtx.lineTo(pts[i].x * w, pts[i].y * h);
+        if (pts.length === 1) {
+          targetCtx.beginPath();
+          targetCtx.arc(pts[0].x * w, pts[0].y * h, Math.max(0.75, strokeW / 2), 0, Math.PI * 2);
+          targetCtx.fillStyle = targetCtx.strokeStyle;
+          targetCtx.fill();
+        } else {
+          targetCtx.beginPath();
+          targetCtx.moveTo(pts[0].x * w, pts[0].y * h);
+          if (smoothBezier && pts.length > 2) {
+            for (let i = 1; i < pts.length - 1; i++) {
+              const midX = ((pts[i].x + pts[i + 1].x) * 0.5) * w;
+              const midY = ((pts[i].y + pts[i + 1].y) * 0.5) * h;
+              targetCtx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, midX, midY);
+            }
+            const last = pts[pts.length - 1];
+            targetCtx.lineTo(last.x * w, last.y * h);
+          } else {
+            for (let i = 1; i < pts.length; i++) {
+              targetCtx.lineTo(pts[i].x * w, pts[i].y * h);
+            }
+          }
+          targetCtx.stroke();
         }
+        targetCtx.restore();
       }
-      targetCtx.stroke();
     };
 
     const drawSpacedBrushDabs = (targetCtx: CanvasRenderingContext2D, diameter: number) => {
       const stepPx = Math.max(2.5, (Math.max(5, brushSpacing) / 100) * diameter);
-      const stampAt = (px: number, py: number, pressure = 1) => {
-        const curvedP = applyPressureResponseCurve(pressure, pressureCurve);
-        const pScale = pressureSensitivity ? Math.max(0.28, Math.min(1.2, curvedP)) : 1;
-        const radius = Math.max(1.5, (diameter * pScale) / 2);
+      const cx = w / 2;
+      const cy = h / 2;
+      let dabCounter = 0;
+      const stampSingleDab = (
+        px: number,
+        py: number,
+        radius: number,
+        curvedP: number,
+        tiltAngle: number,
+        tiltSquash: number,
+        alphaMul: number
+      ) => {
         targetCtx.save();
         if (pressureSensitivity && curvedP < 0.99) {
           targetCtx.globalAlpha *= Math.max(0.3, Math.min(1, 0.35 + 0.65 * curvedP));
         }
+        targetCtx.globalAlpha *= alphaMul;
+        targetCtx.translate(px, py);
+        if (tiltSquash < 0.99) {
+          targetCtx.rotate(tiltAngle);
+          targetCtx.scale(1, tiltSquash);
+        }
         targetCtx.beginPath();
         if (brushHardness < 92) {
           const innerR = Math.max(0.1, radius * (brushHardness / 108));
-          const g = targetCtx.createRadialGradient(px, py, innerR, px, py, radius);
+          const g = targetCtx.createRadialGradient(0, 0, innerR, 0, 0, radius);
           g.addColorStop(0, brushColor);
           g.addColorStop(1, 'transparent');
           targetCtx.fillStyle = g;
         } else {
           targetCtx.fillStyle = brushColor;
         }
-        targetCtx.arc(px, py, radius, 0, Math.PI * 2);
+        targetCtx.arc(0, 0, radius, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.restore();
       };
-      stampAt(pts[0].x * w, pts[0].y * h, pts[0].pressure ?? 1);
+      const stampAt = (px: number, py: number, pressure = 1, tiltX = 0, tiltY = 0) => {
+        const curvedP = applyPressureResponseCurve(pressure, pressureCurve);
+        const pScale = pressureSensitivity ? Math.max(0.28, Math.min(1.2, curvedP)) : 1;
+        const radius = Math.max(1.5, (diameter * pScale) / 2);
+        const tiltMag = Math.hypot(tiltX, tiltY);
+        const tiltSquash = tiltMag > 6 ? Math.max(0.42, 1 - Math.min(55, tiltMag) / 95) : 1;
+        const baseTiltAngle = tiltMag > 6 ? Math.atan2(tiltY, tiltX) : 0;
+        const dx = px - cx;
+        const dy = py - cy;
+
+        for (let symIdx = 0; symIdx < symAxes; symIdx++) {
+          const theta = (Math.PI * 2 * symIdx) / symAxes;
+          const cos = Math.cos(theta);
+          const sin = Math.sin(theta);
+          const rx = cx + dx * cos - dy * sin;
+          const ry = cy + dx * sin + dy * cos;
+          stampSingleDab(rx, ry, radius, curvedP, baseTiltAngle + theta, tiltSquash, 1);
+          if (brushDualTip && radius >= 2) {
+            const jitterAngle = baseTiltAngle + theta + ((dabCounter % 7) - 3) * 0.45 + Math.PI / 2;
+            const spreadDist = radius * (0.55 + ((dabCounter % 5) * 0.14));
+            stampSingleDab(
+              rx + Math.cos(jitterAngle) * spreadDist,
+              ry + Math.sin(jitterAngle) * spreadDist,
+              Math.max(1.1, radius * 0.42),
+              curvedP,
+              jitterAngle,
+              0.78,
+              0.48
+            );
+          }
+        }
+        dabCounter++;
+      };
+      stampAt(
+        pts[0].x * w,
+        pts[0].y * h,
+        pts[0].pressure ?? 1,
+        pts[0].tiltX ?? 0,
+        pts[0].tiltY ?? 0
+      );
       let accum = 0;
       for (let i = 1; i < pts.length; i++) {
         const x0 = pts[i - 1].x * w;
@@ -1527,12 +1609,22 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         const y1 = pts[i].y * h;
         const p0 = pts[i - 1].pressure ?? 1;
         const p1 = pts[i].pressure ?? 1;
+        const tx0 = pts[i - 1].tiltX ?? 0;
+        const tx1 = pts[i].tiltX ?? 0;
+        const ty0 = pts[i - 1].tiltY ?? 0;
+        const ty1 = pts[i].tiltY ?? 0;
         const seg = Math.hypot(x1 - x0, y1 - y0);
         if (seg < 0.01) continue;
         let d = stepPx - accum;
         while (d <= seg) {
           const t = d / seg;
-          stampAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, p0 + (p1 - p0) * t);
+          stampAt(
+            x0 + (x1 - x0) * t,
+            y0 + (y1 - y0) * t,
+            p0 + (p1 - p0) * t,
+            tx0 + (tx1 - tx0) * t,
+            ty0 + (ty1 - ty0) * t
+          );
           d += stepPx;
         }
         accum = seg - (d - stepPx);
@@ -2020,7 +2112,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
         ctx.globalCompositeOperation = 'destination-out';
         ctx.drawImage(strokeCanvas, 0, 0);
       } else {
-        ctx.globalCompositeOperation = canMergeIntoSelectedPaint ? useBlend : 'source-over';
+        ctx.globalCompositeOperation = canMergeIntoSelectedPaint ? toCanvas2dBlendMode(useBlend) : 'source-over';
         ctx.drawImage(strokeCanvas, 0, 0);
       }
       ctx.restore();
@@ -3124,7 +3216,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       const startPt = activeTool === 'gradient' ? resolveToolSnap(nx, ny).snapped : { x: nx, y: ny };
       setIsDrawing(true);
       const pressure = e.pressure && e.pressure > 0 ? e.pressure : 1;
-      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure }];
+      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure, tiltX: e.tiltX ?? 0, tiltY: e.tiltY ?? 0 }];
     }
   };
 
@@ -3760,7 +3852,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'gradient'
         ? resolveToolSnap(nx, ny, { anchorOrigin: start }).snapped
         : { x: nx, y: ny };
-    drawPoints.current.push({ x: ptToPush.x, y: ptToPush.y, pressure });
+    drawPoints.current.push({ x: ptToPush.x, y: ptToPush.y, pressure, tiltX: e.tiltX ?? 0, tiltY: e.tiltY ?? 0 });
     // WYSIWYG Live Stroke / Gradient / Vector Preview Overlay
     const overlay = paintOverlayRef.current;
     if (overlay && drawPoints.current.length >= 1) {
@@ -3776,7 +3868,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           activeTool === 'mixer-brush' ||
           activeTool === 'gradient'
         ) {
-          ctx.globalCompositeOperation = brushBlendMode;
+          ctx.globalCompositeOperation = toCanvas2dBlendMode(brushBlendMode);
         }
 
         if (activeTool === 'gradient') {
@@ -3873,12 +3965,31 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           ctx.lineWidth = Math.max(1.5, effectiveW * widthScale);
           ctx.lineCap = activeTool === 'pencil' ? 'square' : 'round';
           ctx.lineJoin = activeTool === 'pencil' ? 'miter' : 'round';
-          ctx.beginPath();
-          ctx.moveTo(drawPoints.current[0].x * overlay.width, drawPoints.current[0].y * overlay.height);
-          for (const p of drawPoints.current) {
-            ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
+          const previewSymAxes =
+            activeTool === 'brush' ||
+            activeTool === 'pencil' ||
+            activeTool === 'eraser' ||
+            activeTool === 'background-eraser'
+              ? Math.max(1, Math.min(12, Math.round(brushSymmetryCount || 1)))
+              : 1;
+          const ocx = overlay.width / 2;
+          const ocy = overlay.height / 2;
+          for (let symIdx = 0; symIdx < previewSymAxes; symIdx++) {
+            const theta = (Math.PI * 2 * symIdx) / previewSymAxes;
+            ctx.save();
+            if (theta !== 0) {
+              ctx.translate(ocx, ocy);
+              ctx.rotate(theta);
+              ctx.translate(-ocx, -ocy);
+            }
+            ctx.beginPath();
+            ctx.moveTo(drawPoints.current[0].x * overlay.width, drawPoints.current[0].y * overlay.height);
+            for (const p of drawPoints.current) {
+              ctx.lineTo(p.x * overlay.width, p.y * overlay.height);
+            }
+            ctx.stroke();
+            ctx.restore();
           }
-          ctx.stroke();
         }
         ctx.restore();
       }
@@ -5073,6 +5184,35 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                   )}
                 </svg>
               )}
+
+              {/* Radial Mandala Brush Symmetry Axes Overlay */}
+              {brushSymmetryCount > 1 &&
+                (activeTool === 'brush' || activeTool === 'pencil' || activeTool === 'eraser' || activeTool === 'background-eraser') && (
+                  <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                  >
+                    {Array.from({ length: Math.min(12, brushSymmetryCount) }, (_, idx) => {
+                      const angle = (Math.PI * 2 * idx) / Math.min(12, brushSymmetryCount) - Math.PI / 2;
+                      const x2 = 50 + Math.cos(angle) * 70;
+                      const y2 = 50 + Math.sin(angle) * 70;
+                      return (
+                        <line
+                          key={idx}
+                          x1={50}
+                          y1={50}
+                          x2={x2}
+                          y2={y2}
+                          stroke="rgba(56, 189, 248, 0.55)"
+                          strokeWidth="0.35"
+                          strokeDasharray="1.4 1.4"
+                        />
+                      );
+                    })}
+                    <circle cx={50} cy={50} r="1.2" fill="none" stroke="rgba(56, 189, 248, 0.8)" strokeWidth="0.4" />
+                  </svg>
+                )}
 
               {/* Interactive 4-Corner Perspective Crop Quad Overlay */}
               {perspectiveQuad && activeTool === 'perspective-crop' && (

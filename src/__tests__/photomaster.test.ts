@@ -34,9 +34,27 @@ import {
   hashDataUrlContent,
   hydrateDocumentFromOpfs,
 } from '../services/opfsStorage';
-import { rgbToCmykFogra39, cmykFogra39ToSrgbPreview } from '../services/proFormats';
+import {
+  cmykFogra39ToSrgbPreview,
+  encodeDocumentToPsd,
+  parsePsdToDocument,
+  rgbToCmykFogra39,
+} from '../services/proFormats';
 import { exportDocumentToDxf, parseDxfEntities } from '../services/vectorCad';
 import { demosaicBayerRawPreview, parseRawContainerMetadata } from '../services/rawDecoder';
+import {
+  applySmartFiltersBuffer,
+  blendRgbaBuffersWithBlendIf,
+  PHOTOSHOP_BLEND_MODES,
+  toCanvas2dBlendMode,
+} from '../services/blendEngine';
+import {
+  applyMeshWarpBuffer,
+  applyPuppetWarpBuffer,
+  createDefaultMeshWarpGrid,
+  isMeshWarpIdentity,
+} from '../services/warpEngine';
+import { detectUniversalRuntime, estimateDocumentFootprintMb } from '../services/universalFileSystem';
 import { BRAND_EMBLEM_URL, clearDecodedImageCache } from '../services/samplePhotos';
 import { shouldRegisterServiceWorker } from '../hooks/usePWA';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
@@ -62,6 +80,7 @@ import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import { filterShortcuts } from '../components/ShortcutsModal';
 import {
   applyAntiAliasedFloodFillRgba,
+  computeColorRangeMaskBuffer,
   computeFloodFillRegion,
   computeSelectAndMaskBuffer,
   computeWaveformAndParade,
@@ -2967,6 +2986,243 @@ describe('Full-Stack Studio Upgrades: 20K Tiled Pyramid, OPFS, Multi-Pass WebGL2
     const rgba = demosaicBayerRawPreview(bayer, 0, 4, 4, 8, true);
     expect(rgba).toHaveLength(4 * 4 * 4);
     expect(rgba[0]).toBeGreaterThan(rgba[2]); // Warm red response exceeds blue
+  });
+});
+
+describe('Adobe Photoshop Universal Parity: 27 Blend Modes, Blend If, Smart Filters, Mesh/Puppet Warp, PatchMatch, CIELAB Color Range & PSD/RAW', () => {
+  it('supports all 27 Photoshop blend modes, Canvas2D fallback mapping, and Blend If gray-range clipping', () => {
+    expect(PHOTOSHOP_BLEND_MODES).toHaveLength(27);
+    expect(toCanvas2dBlendMode('vivid-light')).toBe('hard-light');
+    expect(toCanvas2dBlendMode('linear-dodge')).toBe('lighter');
+    expect(toCanvas2dBlendMode('subtract')).toBe('difference');
+    expect(toCanvas2dBlendMode('dissolve')).toBe('source-over');
+
+    const w = 8;
+    const h = 8;
+    const bottom = makeSyntheticBuffer(w, h, [120, 80, 40, 255]);
+    const top = makeSyntheticBuffer(w, h, [200, 160, 120, 255]);
+
+    const subtracted = blendRgbaBuffersWithBlendIf(bottom, top, w, h, 'subtract', 1);
+    expect(subtracted[0]).toBe(0);
+
+    const divided = blendRgbaBuffersWithBlendIf(bottom, top, w, h, 'divide', 1);
+    expect(divided[0]).toBeGreaterThan(140);
+
+    const hardMixed = blendRgbaBuffersWithBlendIf(bottom, top, w, h, 'hard-mix', 1);
+    expect([0, 255]).toContain(hardMixed[0]);
+
+    const dissolved = blendRgbaBuffersWithBlendIf(bottom, top, w, h, 'dissolve', 0.5);
+    let sawZeroAlphaOrTop = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (dissolved[i * 4] === 200 || dissolved[i * 4] === 120) sawZeroAlphaOrTop++;
+    }
+    expect(sawZeroAlphaOrTop).toBe(w * h);
+
+    // Blend If clips out dark half (luminance ~30) when grayMin = 120
+    const splitTop = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        const v = x < 4 ? 30 : 230;
+        splitTop[p] = v;
+        splitTop[p + 1] = v;
+        splitTop[p + 2] = v;
+        splitTop[p + 3] = 255;
+      }
+    }
+    const blendIfOut = blendRgbaBuffersWithBlendIf(bottom, splitTop, w, h, 'source-over', 1, {
+      enabled: true,
+      grayMin: 120,
+      grayMax: 255,
+      underMin: 0,
+      underMax: 255,
+      feather: 10,
+    });
+    // Left dark pixels preserve bottom blue/warm base (120,80,40) while right bright pixels take top 230
+    expect(blendIfOut[0]).toBe(120);
+    expect(blendIfOut[5 * 4]).toBe(230);
+  });
+
+  it('executes non-destructive Smart Filters (Gaussian Blur, Unsharp Mask, High Pass, Denoise, Radial Blur, Oil Paint)', () => {
+    const w = 16;
+    const h = 16;
+    const stepImg = makeSyntheticBuffer(w, h, [50, 50, 50, 255]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 8; x < w; x++) {
+        const p = (y * w + x) * 4;
+        stepImg[p] = 210;
+        stepImg[p + 1] = 210;
+        stepImg[p + 2] = 210;
+      }
+    }
+    const filtered = applySmartFiltersBuffer(stepImg, w, h, [
+      { id: 'sf1', kind: 'unsharp-mask', name: 'Unsharp Mask', enabled: true, amount: 70, radius: 2 },
+      { id: 'sf2', kind: 'oil-paint', name: 'Oil Paint', enabled: true, amount: 40 },
+      { id: 'sf3', kind: 'gaussian-blur', name: 'Gaussian Blur', enabled: false, amount: 80 },
+    ]);
+    expect(filtered).toHaveLength(w * h * 4);
+    expect(filtered[(8 * w + 8) * 4]).toBeGreaterThanOrEqual(200);
+    expect(filtered[(8 * w + 2) * 4]).toBeLessThan(80);
+
+    const hpOnly = applySmartFiltersBuffer(stepImg, w, h, [
+      { id: 'sf4', kind: 'high-pass', name: 'High Pass', enabled: true, amount: 80, radius: 2 },
+    ]);
+    expect(hpOnly[(8 * w + 2) * 4]).toBeGreaterThan(100);
+  });
+
+  it('performs bicubic Envelope Mesh Warp and Multi-Pin Puppet Warp deformation cleanly', () => {
+    const grid = createDefaultMeshWarpGrid(3, 3);
+    expect(isMeshWarpIdentity(grid)).toBe(true);
+
+    const w = 16;
+    const h = 16;
+    const topBand = makeSyntheticBuffer(w, h, [20, 20, 20, 255]);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        topBand[p] = 240;
+      }
+    }
+
+    const identityOut = applyMeshWarpBuffer(topBand, w, h, grid);
+    expect(identityOut[0]).toBe(240);
+
+    // Shift interior control row r=1 (v=0.333) downward by +0.34 so upper red band displaces into y=9 row
+    const archedGrid = {
+      ...grid,
+      points: grid.points.map((pt, idx) => (idx >= 4 && idx < 8 ? { x: pt.x, y: pt.y + 0.34 } : pt)),
+    };
+    expect(isMeshWarpIdentity(archedGrid)).toBe(false);
+    const warpedMesh = applyMeshWarpBuffer(topBand, w, h, archedGrid);
+    expect(warpedMesh[(9 * w + 8) * 4]).toBeGreaterThan(120);
+
+    const puppetOut = applyPuppetWarpBuffer(
+      topBand,
+      w,
+      h,
+      [{ id: 'p1', x: 0.5, y: 0.25, dx: 0, dy: 0.35, rotationDeg: 18 }],
+      40
+    );
+    expect(puppetOut[(10 * w + 8) * 4]).toBeGreaterThan(150);
+  });
+
+  it('runs PatchMatch Content-Aware Inpaint & CIELAB perceptual Color Range selection', () => {
+    const w = 18;
+    const h = 18;
+    const textured = makeSyntheticBuffer(w, h, [65, 140, 220, 255]);
+    // Corrupt interior rectangle with bright red artifact
+    for (let y = 6; y < 12; y++) {
+      for (let x = 6; x < 12; x++) {
+        const p = (y * w + x) * 4;
+        textured[p] = 250;
+        textured[p + 1] = 10;
+        textured[p + 2] = 10;
+      }
+    }
+    const patched = removeObjectInpaintBuffer(textured, w, h, {
+      x: 0.32,
+      y: 0.32,
+      width: 0.36,
+      height: 0.36,
+      shape: 'rect',
+    });
+    // Center hole pixel recovers surrounding cool blue palette (b > r)
+    const center = (9 * w + 9) * 4;
+    expect(patched[center + 2]).toBeGreaterThan(patched[center]);
+
+    // Color Range separates left blue pixels from right orange pixels
+    const splitImg = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        if (x < 9) {
+          splitImg[p] = 65;
+          splitImg[p + 1] = 140;
+          splitImg[p + 2] = 225;
+        } else {
+          splitImg[p] = 235;
+          splitImg[p + 1] = 120;
+          splitImg[p + 2] = 35;
+        }
+        splitImg[p + 3] = 255;
+      }
+    }
+    const rangeRes = computeColorRangeMaskBuffer(splitImg, w, h, [65, 140, 225], 50, false);
+    expect(rangeRes.mask[9 * w + 3]).toBe(1);
+    expect(rangeRes.mask[9 * w + 14]).toBe(0);
+    expect(rangeRes.matteRgba[(9 * w + 3) * 4]).toBeGreaterThan(220);
+    expect(rangeRes.matteRgba[(9 * w + 14) * 4]).toBeLessThan(20);
+    expect(rangeRes.selection.shape).toBe('wand');
+    expect(rangeRes.selection.width).toBeLessThanOrEqual(0.55);
+  });
+
+  it('round-trips extended 27 Photoshop blend keys and Blend If luminance ranges inside PSD binary layers', async () => {
+    const w = 4;
+    const h = 4;
+    const flat = makeSyntheticBuffer(w, h, [180, 120, 90, 255]);
+    const layerPixels = makeSyntheticBuffer(w, h, [40, 200, 140, 255]);
+
+    const psdBlob = encodeDocumentToPsd(w, h, flat, [
+      {
+        name: 'Vivid Matte Layer',
+        visible: true,
+        opacity: 82,
+        blendMode: 'vivid-light',
+        blendIf: {
+          enabled: true,
+          grayMin: 32,
+          grayMax: 210,
+          underMin: 16,
+          underMax: 240,
+          feather: 12,
+        },
+        width: w,
+        height: h,
+        pixels: layerPixels,
+      },
+    ]);
+
+    const parsed = await parsePsdToDocument(await psdBlob.arrayBuffer(), 'roundtrip.psd');
+    expect(parsed.width).toBe(w);
+    expect(parsed.height).toBe(h);
+    expect(parsed.layers).toHaveLength(1);
+    expect(parsed.layers[0].blendMode).toBe('vivid-light');
+    expect(parsed.layers[0].blendIf?.grayMin).toBe(32);
+    expect(parsed.layers[0].blendIf?.grayMax).toBe(210);
+    expect(parsed.layers[0].blendIf?.underMin).toBe(16);
+    expect(parsed.layers[0].blendIf?.underMax).toBe(240);
+  });
+
+  it('decodes DNG AsShotNeutral white balance gains, estimates 8/16/32-bit footprint, and detects universal runtime', () => {
+    const buf = new ArrayBuffer(256);
+    const view = new DataView(buf);
+    view.setUint16(0, 0x4949, false);
+    view.setUint16(2, 42, true);
+    view.setUint32(4, 8, true);
+
+    view.setUint16(8, 1, true);
+    // Tag 0xc628 (AsShotNeutral), Type 5 (RATIONAL), Count 3, Offset 100
+    view.setUint16(10, 0xc628, true);
+    view.setUint16(12, 5, true);
+    view.setUint32(14, 3, true);
+    view.setUint32(18, 100, true);
+    view.setUint32(22, 0, true);
+
+    // Rational triplets: [0.5, 1.0, 0.8] -> gains [2.0, 1.0, 1.25]
+    view.setUint32(100, 1, true); view.setUint32(104, 2, true);
+    view.setUint32(108, 1, true); view.setUint32(112, 1, true);
+    view.setUint32(116, 4, true); view.setUint32(120, 5, true);
+
+    const dngMeta = parseRawContainerMetadata(new Uint8Array(buf), 'cinema.dng');
+    expect(dngMeta.asShotNeutral).toBeDefined();
+    expect(dngMeta.asShotNeutral![0]).toBeCloseTo(2.0, 2);
+    expect(dngMeta.asShotNeutral![1]).toBeCloseTo(1.0, 2);
+    expect(dngMeta.asShotNeutral![2]).toBeCloseTo(1.25, 2);
+
+    expect(detectUniversalRuntime()).toBe('web-browser');
+    expect(estimateDocumentFootprintMb(1024, 1024, 1, 8)).toBe(4);
+    expect(estimateDocumentFootprintMb(1024, 1024, 1, 16)).toBe(8);
+    expect(estimateDocumentFootprintMb(1024, 1024, 1, 32)).toBe(16);
   });
 });
 

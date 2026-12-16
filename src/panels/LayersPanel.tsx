@@ -31,20 +31,28 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { BlendMode, LayerEffects, LayerItem } from '../types/editor';
+import { BlendIfConfig, BlendMode, LayerEffects, LayerItem, SmartFilterItem, SmartFilterKind } from '../types/editor';
+import { isBlendIfActive, PHOTOSHOP_BLEND_MODES } from '../services/blendEngine';
 
-const BLEND_MODES: Array<{ value: BlendMode; label: string }> = [
-  { value: 'source-over', label: 'Normal' },
-  { value: 'multiply', label: 'Multiply' },
-  { value: 'screen', label: 'Screen' },
-  { value: 'overlay', label: 'Overlay' },
-  { value: 'darken', label: 'Darken' },
-  { value: 'lighten', label: 'Lighten' },
-  { value: 'color-dodge', label: 'Color Dodge' },
-  { value: 'color-burn', label: 'Color Burn' },
-  { value: 'hard-light', label: 'Hard Light' },
-  { value: 'soft-light', label: 'Soft Light' },
+const DEFAULT_BLEND_IF: BlendIfConfig = {
+  enabled: false,
+  grayMin: 0,
+  grayMax: 255,
+  underMin: 0,
+  underMax: 255,
+  feather: 18,
+};
+
+const SMART_FILTER_LABELS: Array<{ kind: SmartFilterKind; label: string; defaultAmount: number }> = [
+  { kind: 'gaussian-blur', label: 'Gaussian Blur', defaultAmount: 4 },
+  { kind: 'unsharp-mask', label: 'Unsharp Mask', defaultAmount: 35 },
+  { kind: 'high-pass', label: 'High Pass', defaultAmount: 22 },
+  { kind: 'denoise', label: 'Noise Reduction', defaultAmount: 28 },
+  { kind: 'radial-blur', label: 'Radial Zoom Blur', defaultAmount: 24 },
+  { kind: 'oil-paint', label: 'Oil Paint', defaultAmount: 30 },
 ];
+
+const BLEND_MODE_GROUPS = Array.from(new Set(PHOTOSHOP_BLEND_MODES.map((m) => m.group)));
 
 type LayerFilterKind = 'all' | 'image' | 'adjustment' | 'text' | 'shape';
 
@@ -362,10 +370,14 @@ export const LayersPanel: React.FC = () => {
               }
               className="flex-1 px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] border border-zinc-200 dark:border-[#3c3c40] text-[11px] focus:outline-none focus:border-sky-500"
             >
-              {BLEND_MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
+              {BLEND_MODE_GROUPS.map((groupName) => (
+                <optgroup key={groupName} label={groupName}>
+                  {PHOTOSHOP_BLEND_MODES.filter((m) => m.group === groupName).map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
             <button
@@ -464,11 +476,14 @@ export const LayersPanel: React.FC = () => {
               type="button"
               onClick={() => setFxOpen((o) => !o)}
               className={`py-1 px-1.5 rounded-sm border text-[10px] font-semibold flex items-center gap-0.5 transition-colors shrink-0 ${
-                fxOpen || hasActiveLayerEffects(selectedLayer.effects)
+                fxOpen ||
+                hasActiveLayerEffects(selectedLayer.effects) ||
+                isBlendIfActive(selectedLayer.blendIf) ||
+                Boolean(selectedLayer.smartFilters?.some((f) => f.enabled))
                   ? 'bg-amber-500/15 border-amber-500/50 text-amber-500'
                   : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-600 dark:text-zinc-300'
               }`}
-              title="Layer Styles (Drop Shadow, Stroke, Outer Glow, Color Overlay)"
+              title="Layer Styles, Blend If & Smart Filters"
             >
               {fxOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               fx
@@ -768,6 +783,182 @@ export const LayersPanel: React.FC = () => {
                   </label>
                 )}
               </div>
+
+              {/* Blend If Gray Channel Range Clipping */}
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                  <span>Blend If (Luminance Range)</span>
+                  {isBlendIfActive(selectedLayer.blendIf) && (
+                    <button
+                      type="button"
+                      onClick={() => updateLayerProps(selectedLayer.id, { blendIf: { ...DEFAULT_BLEND_IF } }, true)}
+                      className="text-[10px] font-normal text-sky-500 hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                {(() => {
+                  const bif = selectedLayer.blendIf ?? DEFAULT_BLEND_IF;
+                  const patchBif = (patch: Partial<BlendIfConfig>) => {
+                    const merged = { ...bif, ...patch };
+                    const active =
+                      merged.grayMin > 0 ||
+                      merged.grayMax < 255 ||
+                      merged.underMin > 0 ||
+                      merged.underMax < 255;
+                    updateLayerProps(selectedLayer.id, { blendIf: { ...merged, enabled: active } });
+                  };
+                  return (
+                    <div className="space-y-1 text-[10px] text-zinc-500">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="space-y-0.5">
+                          <span>This Min ({bif.grayMin})</span>
+                          <input
+                            aria-label="Blend If This Layer Min"
+                            type="range"
+                            min={0}
+                            max={250}
+                            value={bif.grayMin}
+                            onChange={(e) => patchBif({ grayMin: Math.min(bif.grayMax - 4, Number(e.target.value)) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span>This Max ({bif.grayMax})</span>
+                          <input
+                            aria-label="Blend If This Layer Max"
+                            type="range"
+                            min={5}
+                            max={255}
+                            value={bif.grayMax}
+                            onChange={(e) => patchBif({ grayMax: Math.max(bif.grayMin + 4, Number(e.target.value)) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="space-y-0.5">
+                          <span>Under Min ({bif.underMin})</span>
+                          <input
+                            aria-label="Blend If Underlying Min"
+                            type="range"
+                            min={0}
+                            max={250}
+                            value={bif.underMin}
+                            onChange={(e) => patchBif({ underMin: Math.min(bif.underMax - 4, Number(e.target.value)) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span>Under Max ({bif.underMax})</span>
+                          <input
+                            aria-label="Blend If Underlying Max"
+                            type="range"
+                            min={5}
+                            max={255}
+                            value={bif.underMax}
+                            onChange={(e) => patchBif({ underMax: Math.max(bif.underMin + 4, Number(e.target.value)) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Non-Destructive Smart Filters Stack */}
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                    Smart Filters
+                  </span>
+                  <select
+                    aria-label="Add Smart Filter"
+                    value=""
+                    onChange={(e) => {
+                      const kind = e.target.value as SmartFilterKind;
+                      if (!kind) return;
+                      const def = SMART_FILTER_LABELS.find((f) => f.kind === kind);
+                      const nextItem: SmartFilterItem = {
+                        id: `sf-${Date.now().toString(36)}`,
+                        kind,
+                        name: def?.label ?? kind,
+                        enabled: true,
+                        amount: def?.defaultAmount ?? 25,
+                      };
+                      updateLayerProps(
+                        selectedLayer.id,
+                        { smartFilters: [...(selectedLayer.smartFilters ?? []), nextItem] },
+                        true
+                      );
+                    }}
+                    className="px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-[10px]"
+                  >
+                    <option value="">+ Add Filter...</option>
+                    {SMART_FILTER_LABELS.map((sf) => (
+                      <option key={sf.kind} value={sf.kind}>
+                        {sf.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {(selectedLayer.smartFilters ?? []).map((sf) => {
+                  const meta = SMART_FILTER_LABELS.find((m) => m.kind === sf.kind);
+                  const updateSf = (patch: Partial<SmartFilterItem>) =>
+                    updateLayerProps(selectedLayer.id, {
+                      smartFilters: (selectedLayer.smartFilters ?? []).map((item) =>
+                        item.id === sf.id ? { ...item, ...patch } : item
+                      ),
+                    });
+                  return (
+                    <div key={sf.id} className="space-y-0.5 text-[10px] text-zinc-500">
+                      <div className="flex items-center justify-between gap-1">
+                        <label className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={sf.enabled}
+                            onChange={(e) => updateSf({ enabled: e.target.checked })}
+                            className="accent-sky-500"
+                          />
+                          <span>{meta?.label ?? sf.kind}</span>
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-nums">{sf.amount}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${meta?.label ?? sf.kind}`}
+                            onClick={() =>
+                              updateLayerProps(
+                                selectedLayer.id,
+                                {
+                                  smartFilters: (selectedLayer.smartFilters ?? []).filter(
+                                    (item) => item.id !== sf.id
+                                  ),
+                                },
+                                true
+                              )
+                            }
+                            className="text-zinc-400 hover:text-rose-500 px-1"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={`${meta?.label ?? sf.kind} Amount`}
+                        min={1}
+                        max={sf.kind === 'gaussian-blur' ? 35 : 100}
+                        value={sf.amount}
+                        onChange={(e) => updateSf({ amount: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -792,8 +983,11 @@ export const LayersPanel: React.FC = () => {
             const isSelected =
               layer.id === activeDoc.selectedLayerId || selectedLayerIds.includes(layer.id);
             const blendLabel =
-              BLEND_MODES.find((b) => b.value === layer.blendMode)?.label ?? layer.blendMode;
-            const fxActive = hasActiveLayerEffects(layer.effects);
+              PHOTOSHOP_BLEND_MODES.find((b) => b.value === layer.blendMode)?.label ?? layer.blendMode;
+            const fxActive =
+              hasActiveLayerEffects(layer.effects) ||
+              isBlendIfActive(layer.blendIf) ||
+              Boolean(layer.smartFilters?.some((f) => f.enabled));
             const isDropTarget = dragOverLayerId === layer.id && draggedLayerId !== layer.id;
 
             return (

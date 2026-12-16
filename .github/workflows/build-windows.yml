@@ -31,10 +31,18 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Rust & Cargo cache
-        uses: Swatinem/rust-cache@v2
+      - name: Cache Rust & Cargo build artifacts
+        uses: actions/cache@v4
         with:
-          workspaces: src-tauri
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
 
       - name: Install dependencies
         shell: pwsh
@@ -62,11 +70,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "src-tauri/icons/icon.ico")) {
-            npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+          npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage PHOTO-MASTER-Setup.exe & Portable EXE
@@ -84,9 +90,9 @@ jobs:
           Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
 
           $releaseDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
-          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe" } | Select-Object -First 1
+          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
           if (-not $portable) {
-            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\bundle\\" -and $_.FullName -notmatch "\\build\\" -and $_.FullName -notmatch "\\deps\\" -and ($_.Name -eq "photo-master.exe" -or $_.Name -eq "PHOTO MASTER.exe") } | Select-Object -First 1
+            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\(bundle|build|deps|examples|incremental)\\" -and $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
           }
           if ($portable) {
             Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force

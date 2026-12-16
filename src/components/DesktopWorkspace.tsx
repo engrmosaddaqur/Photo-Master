@@ -109,6 +109,7 @@ import { translate, TranslationKey } from '../i18n/translations';
 import {
   AlignLayerMode,
   BlendMode,
+  ColorBitDepth,
   EyedropperSampleSize,
   GradientColorMode,
   GradientType,
@@ -121,6 +122,9 @@ import {
   TextWarpMode,
   ToolId,
 } from '../types/editor';
+import { PHOTOSHOP_BLEND_MODES } from '../services/blendEngine';
+
+const BRUSH_BLEND_GROUPS = Array.from(new Set(PHOTOSHOP_BLEND_MODES.map((m) => m.group)));
 
 interface ToolSlotItem {
   key: string;
@@ -386,6 +390,10 @@ export const DesktopWorkspace: React.FC = () => {
     setBrushSmoothing,
     brushBlendMode,
     setBrushBlendMode,
+    brushSymmetryCount,
+    setBrushSymmetryCount,
+    brushDualTip,
+    setBrushDualTip,
     language,
     pressureSensitivity,
     setPressureSensitivity,
@@ -521,6 +529,9 @@ export const DesktopWorkspace: React.FC = () => {
     setCanvasSizeModalOpen,
     setLiquifyModalOpen,
     setSelectAndMaskModalOpen,
+    setColorRangeModalOpen,
+    setMeshWarpModalOpen,
+    setDocumentBitDepth,
     setMultiMergeModalOpen,
     addArtboard,
     selectArtboard,
@@ -698,6 +709,7 @@ export const DesktopWorkspace: React.FC = () => {
           : []),
         { label: 'Clear Selection Pixels', shortcut: 'Del', action: () => { void clearSelectionPixels().then((ok) => { if (ok && selection) setSelection(null); }); close(); } },
         { label: 'Free Transform Layer', shortcut: 'Ctrl+T', dividerBefore: true, checked: freeTransformActive, action: () => { setFreeTransformActive(!freeTransformActive); close(); } },
+        { label: 'Mesh & Puppet Warp Studio...', shortcut: 'Ctrl+Alt+W', action: () => { setMeshWarpModalOpen(true); close(); } },
         { label: 'Layer via Copy', shortcut: 'Ctrl+J', action: () => { void copySelectionToLayer(); close(); } },
         { label: 'Layer via Cut', shortcut: 'Ctrl+Shift+J', action: () => { void cutSelectionToLayer(); close(); } },
         { label: 'Fill with Foreground', shortcut: 'Alt+Bksp', dividerBefore: true, action: () => { void fillSelectionArea(brushColor); close(); } },
@@ -708,10 +720,14 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Studio Settings & Theme...', dividerBefore: true, action: () => { setSettingsModalOpen(true); close(); } }
       );
     } else if (menu === 'Image') {
+      const currentDepth: ColorBitDepth = activeDoc?.bitDepth ?? 8;
       items.push(
         { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', action: () => { setImageSizeModalOpen(true); close(); } },
         { label: 'AI Resolution Enhancer...', shortcut: 'Alt+Ctrl+U', action: () => { setResolutionModalOpen(true); close(); } },
         { label: 'Canvas Size...', shortcut: 'Alt+Ctrl+C', action: () => { setCanvasSizeModalOpen(true); close(); } },
+        { label: 'Mode: 8-bit / Channel', dividerBefore: true, checked: currentDepth === 8, action: () => { setDocumentBitDepth(8); close(); } },
+        { label: 'Mode: 16-bit / Channel', checked: currentDepth === 16, action: () => { setDocumentBitDepth(16); close(); } },
+        { label: 'Mode: 32-bit HDR / Channel', checked: currentDepth === 32, action: () => { setDocumentBitDepth(32); close(); } },
         { label: 'Auto-Crop Composition Suggestions', dividerBefore: true, action: () => { runAutoCropAnalysis(); close(); } },
         { label: 'Auto Enhance (Natural)', action: () => { runAutoEnhance('natural'); close(); } },
         { label: 'Auto Enhance (Balanced)', action: () => { runAutoEnhance('balanced'); close(); } },
@@ -760,7 +776,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'All Canvas', shortcut: 'Ctrl+A', action: () => { setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' }); close(); } },
         { label: 'Deselect', shortcut: 'Ctrl+D', action: () => { setSelection(null); close(); } },
         { label: 'Inverse Selection', shortcut: 'Ctrl+Shift+I', action: () => { invertActiveSelection(); close(); } },
-        { label: 'Select & Mask...', shortcut: 'Alt+Ctrl+R', dividerBefore: true, action: () => { setSelectAndMaskModalOpen(true); close(); } },
+        { label: 'Color Range (CIELAB)...', dividerBefore: true, action: () => { setColorRangeModalOpen(true); close(); } },
+        { label: 'Select & Mask...', shortcut: 'Alt+Ctrl+R', action: () => { setSelectAndMaskModalOpen(true); close(); } },
         { label: 'Modify: Expand +8px', dividerBefore: true, action: () => { modifyActiveSelection(8); close(); } },
         { label: 'Modify: Contract -8px', action: () => { modifyActiveSelection(-8); close(); } },
         { label: 'Save Selection to Alpha Channel...', dividerBefore: true, action: () => { saveActiveSelectionChannel(); setRightPanelTab('channels'); close(); } },
@@ -1162,24 +1179,55 @@ export const DesktopWorkspace: React.FC = () => {
                   activeTool === 'color-replacement' ||
                   activeTool === 'mixer-brush' ||
                   activeTool === 'pattern-stamp') && (
-                  <select
-                    aria-label="Brush Blend Mode"
-                    value={brushBlendMode}
-                    onChange={(e) => setBrushBlendMode(e.target.value as BlendMode)}
-                    title="Stroke Blend Mode"
-                    className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
-                  >
-                    <option value="source-over">Normal</option>
-                    <option value="multiply">Multiply</option>
-                    <option value="screen">Screen</option>
-                    <option value="overlay">Overlay</option>
-                    <option value="darken">Darken</option>
-                    <option value="lighten">Lighten</option>
-                    <option value="color-dodge">Color Dodge</option>
-                    <option value="color-burn">Color Burn</option>
-                    <option value="hard-light">Hard Light</option>
-                    <option value="soft-light">Soft Light</option>
-                  </select>
+                  <>
+                    <select
+                      aria-label="Brush Blend Mode"
+                      value={brushBlendMode}
+                      onChange={(e) => setBrushBlendMode(e.target.value as BlendMode)}
+                      title="Stroke Blend Mode"
+                      className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                    >
+                      {BRUSH_BLEND_GROUPS.map((groupName) => (
+                        <optgroup key={groupName} label={groupName}>
+                          {PHOTOSHOP_BLEND_MODES.filter((m) => m.group === groupName).map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    {(activeTool === 'brush' || activeTool === 'pencil') && (
+                      <>
+                        <select
+                          aria-label="Brush Symmetry"
+                          value={brushSymmetryCount}
+                          onChange={(e) => setBrushSymmetryCount(Number(e.target.value))}
+                          title="Radial Mandala Symmetry Axes"
+                          className="px-1.5 py-0.5 rounded text-[11px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
+                        >
+                          <option value={1}>Sym: Off</option>
+                          <option value={2}>Sym: 2×</option>
+                          <option value={4}>Sym: 4×</option>
+                          <option value={6}>Sym: 6×</option>
+                          <option value={8}>Sym: 8×</option>
+                          <option value={12}>Sym: 12×</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setBrushDualTip(!brushDualTip)}
+                          title="Dual-Tip Bristle Scatter Dynamics"
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
+                            brushDualTip
+                              ? 'bg-sky-500 text-white'
+                              : 'bg-zinc-200/80 dark:bg-[#323237] hover:bg-zinc-300 dark:hover:bg-[#3d3d44] text-zinc-700 dark:text-zinc-200'
+                          }`}
+                        >
+                          Dual Tip
+                        </button>
+                      </>
+                    )}
+                  </>
                 )}
                 {activeTool !== 'gradient' &&
                   activeTool !== 'pen' &&

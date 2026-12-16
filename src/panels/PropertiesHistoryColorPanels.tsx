@@ -21,7 +21,7 @@ export const PropertiesPanel: React.FC = () => {
           <div className="flex justify-between">
             <span>Dimensions</span>
             <span className="font-mono-nums text-zinc-800 dark:text-zinc-200">
-              {activeDoc.width} × {activeDoc.height}
+              {activeDoc.width} × {activeDoc.height} · {activeDoc.bitDepth ?? 8}-bit
             </span>
           </div>
           <div className="flex justify-between">
@@ -347,6 +347,28 @@ export const PropertiesPanel: React.FC = () => {
                     <option value="flag">Flag</option>
                   </select>
                 </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">Text-on-Path</label>
+                  <select
+                    aria-label="Text-on-Path"
+                    value={selectedLayer.textPathId ?? ''}
+                    onChange={(e) =>
+                      updateLayerProps(
+                        selectedLayer.id,
+                        { textPathId: e.target.value || undefined },
+                        true
+                      )
+                    }
+                    className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="">None (Standard Baseline)</option>
+                    {(activeDoc.savedPaths ?? []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           )}
@@ -400,6 +422,28 @@ export const PropertiesPanel: React.FC = () => {
                     onChange={(e) => updateLayerProps(selectedLayer.id, { strokeWidth: Number(e.target.value) })}
                     className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
                   />
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500 mb-1">Stroke Alignment</div>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded bg-zinc-100 dark:bg-zinc-800">
+                  {(['center', 'inside', 'outside'] as const).map((align) => {
+                    const active = (selectedLayer.strokeAlign ?? 'center') === align;
+                    return (
+                      <button
+                        key={align}
+                        type="button"
+                        onClick={() => updateLayerProps(selectedLayer.id, { strokeAlign: align }, true)}
+                        className={`py-1 rounded text-[11px] font-medium capitalize transition-colors ${
+                          active
+                            ? 'bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 shadow-2xs'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {align}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <div>
