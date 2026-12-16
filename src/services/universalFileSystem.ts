@@ -61,3 +61,35 @@ export async function saveBlobUniversally(blob: Blob, suggestedName: string): Pr
   setTimeout(() => URL.revokeObjectURL(url), 1500);
   return 'download-link';
 }
+
+export interface StylusPointerTelemetry {
+  isPen: boolean;
+  isEraserTail: boolean;
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  twist: number;
+}
+
+export function readStylusPointerTelemetry(e: {
+  pointerType?: string;
+  buttons?: number;
+  button?: number;
+  pressure?: number;
+  tiltX?: number;
+  tiltY?: number;
+  twist?: number;
+}): StylusPointerTelemetry {
+  const isPen = e.pointerType === 'pen';
+  // Wintab / Windows Ink / Android Stylus tail eraser uses button 5 or buttons bitmask 32
+  const isEraserTail = isPen && (e.buttons === 32 || e.button === 5);
+  return {
+    isPen,
+    isEraserTail,
+    pressure: typeof e.pressure === 'number' && e.pressure > 0 ? Math.min(1, e.pressure) : 0.75,
+    tiltX: e.tiltX ?? 0,
+    tiltY: e.tiltY ?? 0,
+    twist: (e as { twist?: number }).twist ?? 0,
+  };
+}
+

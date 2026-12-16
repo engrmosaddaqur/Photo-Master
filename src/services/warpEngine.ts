@@ -187,6 +187,338 @@ export function applyMeshWarpBuffer(
 }
 
 /**
+ * Liquify Reconstruct Brush: smoothly blends warped buffer pixels back toward the unwarped
+ * original inside a circular radial falloff.
+ */
+export function reconstructLiquifyBuffer(
+  curr: Uint8ClampedArray,
+  orig: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cxNorm: number,
+  cyNorm: number,
+  radiusNorm: number,
+  strength = 0.55
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(curr);
+  const radPx = Math.max(4, radiusNorm * Math.min(width, height));
+  const cx = cxNorm * width;
+  const cy = cyNorm * height;
+  const minX = Math.max(0, Math.floor(cx - radPx));
+  const maxX = Math.min(width - 1, Math.ceil(cx + radPx));
+  const minY = Math.max(0, Math.floor(cy - radPx));
+  const maxY = Math.min(height - 1, Math.ceil(cy + radPx));
+  const str = Math.max(0.05, Math.min(1, strength));
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dist = Math.hypot(x - cx, y - cy);
+      if (dist >= radPx) continue;
+      const t = 1 - dist / radPx;
+      const alpha = t * t * str;
+      const p = (y * width + x) * 4;
+      out[p] = Math.round(curr[p] * (1 - alpha) + orig[p] * alpha);
+      out[p + 1] = Math.round(curr[p + 1] * (1 - alpha) + orig[p + 1] * alpha);
+      out[p + 2] = Math.round(curr[p + 2] * (1 - alpha) + orig[p + 2] * alpha);
+      out[p + 3] = Math.round(curr[p + 3] * (1 - alpha) + orig[p + 3] * alpha);
+    }
+  }
+  return out;
+}
+
+/**
+ * Face-Aware Liquify parametric preset warps (Eye Size, Smile Lift, Jawline Contour).
+ */
+export function applyFaceAwareLiquifyBuffer(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  params: { eyeSize: number; smile: number; jawline: number }
+): Uint8ClampedArray {
+  const hasAny =
+    Math.abs(params.eyeSize) > 0.5 ||
+    Math.abs(params.smile) > 0.5 ||
+    Math.abs(params.jawline) > 0.5;
+  if (!hasAny) return new Uint8ClampedArray(src);
+
+  const out = new Uint8ClampedArray(src.length);
+  const eyeAmt = Math.max(-1, Math.min(1, params.eyeSize / 100)) * 0.28;
+  const smileAmt = Math.max(-1, Math.min(1, params.smile / 100)) * 0.04;
+  const jawAmt = Math.max(-1, Math.min(1, params.jawline / 100)) * 0.06;
+
+  const leftEye = { x: 0.39, y: 0.42, r: 0.11 };
+  const rightEye = { x: 0.61, y: 0.42, r: 0.11 };
+  const mouthL = { x: 0.43, y: 0.64, r: 0.09 };
+  const mouthR = { x: 0.57, y: 0.64, r: 0.09 };
+  const jawL = { x: 0.3, y: 0.62, r: 0.16 };
+  const jawR = { x: 0.7, y: 0.62, r: 0.16 };
+
+  for (let y = 0; y < height; y++) {
+    const ny = y / Math.max(1, height - 1);
+    for (let x = 0; x < width; x++) {
+      const nx = x / Math.max(1, width - 1);
+      let sxNorm = nx;
+      let syNorm = ny;
+
+      for (const eye of [leftEye, rightEye]) {
+        const dx = nx - eye.x;
+        const dy = ny - eye.y;
+        const d = Math.hypot(dx, dy);
+        if (d < eye.r && d > 1e-4) {
+          const w = Math.pow(1 - d / eye.r, 1.8) * eyeAmt;
+          sxNorm -= dx * w;
+          syNorm -= dy * w;
+        }
+      }
+
+      if (Math.abs(smileAmt) > 1e-4) {
+        for (const corner of [mouthL, mouthR]) {
+          const d = Math.hypot(nx - corner.x, ny - corner.y);
+          if (d < corner.r) {
+            const w = Math.pow(1 - d / corner.r, 1.6);
+            syNorm += smileAmt * w;
+          }
+        }
+      }
+
+      if (Math.abs(jawAmt) > 1e-4) {
+        const dL = Math.hypot(nx - jawL.x, ny - jawL.y);
+        if (dL < jawL.r) {
+          sxNorm -= Math.pow(1 - dL / jawL.r, 1.5) * jawAmt;
+        }
+        const dR = Math.hypot(nx - jawR.x, ny - jawR.y);
+        if (dR < jawR.r) {
+          sxNorm += Math.pow(1 - dR / jawR.r, 1.5) * jawAmt;
+        }
+      }
+
+      const [r, g, b, a] = sampleBilinearRgba(src, width, height, sxNorm * (width - 1), syNorm * (height - 1));
+      const p = (y * width + x) * 4;
+      out[p] = r;
+      out[p + 1] = g;
+      out[p + 2] = b;
+      out[p + 3] = a;
+    }
+  }
+  return out;
+}
+
+function computeSeamEnergyMap(
+  buf: Uint8ClampedArray,
+  w: number,
+  h: number,
+  protectSkin: boolean
+): Float32Array {
+  const energy = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const ym = Math.max(0, y - 1);
+    const yp = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++) {
+      const xm = Math.max(0, x - 1);
+      const xp = Math.min(w - 1, x + 1);
+      const iL = (y * w + xm) * 4;
+      const iR = (y * w + xp) * 4;
+      const iU = (ym * w + x) * 4;
+      const iD = (yp * w + x) * 4;
+      const dx =
+        Math.abs(buf[iR] - buf[iL]) +
+        Math.abs(buf[iR + 1] - buf[iL + 1]) +
+        Math.abs(buf[iR + 2] - buf[iL + 2]);
+      const dy =
+        Math.abs(buf[iD] - buf[iU]) +
+        Math.abs(buf[iD + 1] - buf[iU + 1]) +
+        Math.abs(buf[iD + 2] - buf[iU + 2]);
+      let e = dx + dy;
+      if (protectSkin) {
+        const pi = (y * w + x) * 4;
+        const r = buf[pi];
+        const g = buf[pi + 1];
+        const b = buf[pi + 2];
+        // Simple perceptual skin-tone protection multiplier so faces/subjects stay un-carved
+        if (r > 95 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 15) {
+          e += 260;
+        }
+      }
+      energy[y * w + x] = e;
+    }
+  }
+  return energy;
+}
+
+function carveOneVerticalSeam(
+  buf: Uint8ClampedArray,
+  w: number,
+  h: number,
+  protectSkin: boolean
+): Uint8ClampedArray {
+  const energy = computeSeamEnergyMap(buf, w, h, protectSkin);
+  const dp = new Float32Array(w * h);
+  const back = new Int8Array(w * h);
+
+  for (let x = 0; x < w; x++) dp[x] = energy[x];
+  for (let y = 1; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let bestPrev = dp[(y - 1) * w + x];
+      let dir = 0;
+      if (x > 0 && dp[(y - 1) * w + (x - 1)] < bestPrev) {
+        bestPrev = dp[(y - 1) * w + (x - 1)];
+        dir = -1;
+      }
+      if (x < w - 1 && dp[(y - 1) * w + (x + 1)] < bestPrev) {
+        bestPrev = dp[(y - 1) * w + (x + 1)];
+        dir = 1;
+      }
+      dp[y * w + x] = energy[y * w + x] + bestPrev;
+      back[y * w + x] = dir;
+    }
+  }
+
+  let minX = 0;
+  let minVal = Infinity;
+  for (let x = 0; x < w; x++) {
+    const v = dp[(h - 1) * w + x];
+    if (v < minVal) {
+      minVal = v;
+      minX = x;
+    }
+  }
+
+  const seamX = new Int32Array(h);
+  seamX[h - 1] = minX;
+  for (let y = h - 1; y > 0; y--) {
+    seamX[y - 1] = seamX[y] + back[y * w + seamX[y]];
+  }
+
+  const newW = w - 1;
+  const next = new Uint8ClampedArray(newW * h * 4);
+  for (let y = 0; y < h; y++) {
+    const cut = seamX[y];
+    let dstX = 0;
+    for (let x = 0; x < w; x++) {
+      if (x === cut) continue;
+      const si = (y * w + x) * 4;
+      const di = (y * newW + dstX) * 4;
+      next[di] = buf[si];
+      next[di + 1] = buf[si + 1];
+      next[di + 2] = buf[si + 2];
+      next[di + 3] = buf[si + 3];
+      dstX++;
+    }
+  }
+  return next;
+}
+
+function insertVerticalSeams(
+  buf: Uint8ClampedArray,
+  w: number,
+  h: number,
+  addCols: number,
+  protectSkin: boolean
+): Uint8ClampedArray {
+  // Identify N lowest-energy seams once, then duplicate those seam columns with neighbor averaging
+  const energy = computeSeamEnergyMap(buf, w, h, protectSkin);
+  const colCosts = new Float64Array(w);
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = 0; y < h; y++) sum += energy[y * w + x];
+    colCosts[x] = sum;
+  }
+  const rankedCols = Array.from({ length: w }, (_, idx) => idx).sort((a, b) => colCosts[a] - colCosts[b]);
+  const dupCounts = new Int32Array(w);
+  for (let k = 0; k < addCols; k++) {
+    dupCounts[rankedCols[k % w]]++;
+  }
+
+  const newW = w + addCols;
+  const next = new Uint8ClampedArray(newW * h * 4);
+  for (let y = 0; y < h; y++) {
+    let dstX = 0;
+    for (let x = 0; x < w; x++) {
+      const si = (y * w + x) * 4;
+      const reps = 1 + dupCounts[x];
+      const nextCol = Math.min(w - 1, x + 1);
+      const siNext = (y * w + nextCol) * 4;
+      for (let r = 0; r < reps && dstX < newW; r++) {
+        const di = (y * newW + dstX) * 4;
+        const mix = r === 0 ? 0 : 0.5;
+        next[di] = Math.round(buf[si] * (1 - mix) + buf[siNext] * mix);
+        next[di + 1] = Math.round(buf[si + 1] * (1 - mix) + buf[siNext + 1] * mix);
+        next[di + 2] = Math.round(buf[si + 2] * (1 - mix) + buf[siNext + 2] * mix);
+        next[di + 3] = Math.round(buf[si + 3] * (1 - mix) + buf[siNext + 3] * mix);
+        dstX++;
+      }
+    }
+  }
+  return next;
+}
+
+function transposeRgba(buf: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(buf.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const si = (y * w + x) * 4;
+      const di = (x * h + y) * 4;
+      out[di] = buf[si];
+      out[di + 1] = buf[si + 1];
+      out[di + 2] = buf[si + 2];
+      out[di + 3] = buf[si + 3];
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure-TS Content-Aware Scale (Seam Carving): shrinks or expands image dimensions along
+ * low-energy paths while protecting high-gradient edges and skin-tone subjects.
+ */
+export function contentAwareScaleBuffer(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  targetWidth: number,
+  targetHeight: number,
+  protectSkin = true
+): { pixels: Uint8ClampedArray; width: number; height: number } {
+  let curr: Uint8ClampedArray = new Uint8ClampedArray(src);
+  let w = Math.max(4, Math.round(width));
+  let h = Math.max(4, Math.round(height));
+  const tw = Math.max(4, Math.round(targetWidth));
+  const th = Math.max(4, Math.round(targetHeight));
+
+  if (tw < w) {
+    const removes = Math.min(w - 4, w - tw);
+    for (let k = 0; k < removes; k++) {
+      curr = carveOneVerticalSeam(curr, w, h, protectSkin);
+      w--;
+    }
+  } else if (tw > w) {
+    curr = insertVerticalSeams(curr, w, h, tw - w, protectSkin);
+    w = tw;
+  }
+
+  if (th !== h) {
+    curr = transposeRgba(curr, w, h);
+    let twRot = h;
+    const thRot = w;
+    if (th < twRot) {
+      const removes = Math.min(twRot - 4, twRot - th);
+      for (let k = 0; k < removes; k++) {
+        curr = carveOneVerticalSeam(curr, twRot, thRot, protectSkin);
+        twRot--;
+      }
+    } else if (th > twRot) {
+      curr = insertVerticalSeams(curr, twRot, thRot, th - twRot, protectSkin);
+      twRot = th;
+    }
+    curr = transposeRgba(curr, twRot, thRot);
+    h = twRot;
+  }
+
+  return { pixels: curr, width: w, height: h };
+}
+
+
+/**
  * Pure-TS Multi-Pin Puppet Warp engine using inverse-distance Shepard RBF interpolation
  * with optional pin rotation (rigid handle bend) and smooth zero-pin boundary anchoring.
  */

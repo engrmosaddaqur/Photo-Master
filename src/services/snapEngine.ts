@@ -225,7 +225,12 @@ function buildLayerGeometry(
 
   // Artboards
   for (const ab of doc.artboards ?? []) {
-    pushRect(ab.x, ab.y, ab.width, ab.height, ab.name);
+    const isNorm = ab.width <= 1 && ab.height <= 1;
+    const ax = isNorm ? ab.x : ab.x / Math.max(1, doc.width);
+    const ay = isNorm ? ab.y : ab.y / Math.max(1, doc.height);
+    const aw = isNorm ? ab.width : ab.width / Math.max(1, doc.width);
+    const ah = isNorm ? ab.height : ab.height / Math.max(1, doc.height);
+    pushRect(ax, ay, aw, ah, ab.name);
   }
 
   // User Reference Guides

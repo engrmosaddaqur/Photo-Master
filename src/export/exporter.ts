@@ -9,6 +9,7 @@ import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
 import {
   encodeDocumentToPsd,
   encodeDocumentToSvg,
+  encodeRgbaToRadianceHdr,
   PrintIccProfile,
   PsdLayerInput,
   renderPrintPrepCanvas,
@@ -16,7 +17,7 @@ import {
 import { embedExifInJpegBlob } from '../services/exif';
 import { exportDocumentToDxf } from '../services/vectorCad';
 
-export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg' | 'dxf';
+export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg' | 'dxf' | 'hdr';
 
 export interface ExportDimensionPreset {
   id: string;
@@ -505,7 +506,7 @@ export function formatExportFilename(
     .replace(/^-+|-+$/g, '');
 
   const ext = params.format === 'jpeg' ? 'jpg' : params.format;
-  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf)$/i, '') || `${baseName}-photomaster`;
+  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf|hdr)$/i, '') || `${baseName}-photomaster`;
   return `${stem}.${ext}`;
 }
 
@@ -616,10 +617,11 @@ export async function exportDocumentBlob(
     ? doc.artboards?.find((ab) => ab.id === options.artboardId)
     : undefined;
   if (selectedArtboard) {
-    const sx = Math.max(0, Math.round(selectedArtboard.x * fullCanvas.width));
-    const sy = Math.max(0, Math.round(selectedArtboard.y * fullCanvas.height));
-    const sw = Math.max(16, Math.round(selectedArtboard.width * fullCanvas.width));
-    const sh = Math.max(16, Math.round(selectedArtboard.height * fullCanvas.height));
+    const isNorm = selectedArtboard.width <= 1 && selectedArtboard.height <= 1;
+    const sx = Math.max(0, Math.round(isNorm ? selectedArtboard.x * fullCanvas.width : (selectedArtboard.x / Math.max(1, doc.width)) * fullCanvas.width));
+    const sy = Math.max(0, Math.round(isNorm ? selectedArtboard.y * fullCanvas.height : (selectedArtboard.y / Math.max(1, doc.height)) * fullCanvas.height));
+    const sw = Math.max(16, Math.round(isNorm ? selectedArtboard.width * fullCanvas.width : (selectedArtboard.width / Math.max(1, doc.width)) * fullCanvas.width));
+    const sh = Math.max(16, Math.round(isNorm ? selectedArtboard.height * fullCanvas.height : (selectedArtboard.height / Math.max(1, doc.height)) * fullCanvas.height));
     const abCanvas = document.createElement('canvas');
     abCanvas.width = sw;
     abCanvas.height = sh;
@@ -756,6 +758,16 @@ export async function exportDocumentBlob(
               visible: lyr.visible,
               blendMode: lyr.blendMode,
               blendIf: lyr.blendIf,
+              effects: lyr.effects,
+              textMeta:
+                lyr.type === 'text' && lyr.textContent
+                  ? {
+                      content: lyr.textContent,
+                      fontFamily: lyr.fontFamily,
+                      fontSize: lyr.fontSize,
+                      color: lyr.textColor,
+                    }
+                  : undefined,
             });
           }
         }
@@ -764,6 +776,12 @@ export async function exportDocumentBlob(
       }
     }
     blob = encodeDocumentToPsd(outW, outH, flatPixels, psdLayers);
+  } else if (options.format === 'hdr') {
+    const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
+    const hdrPixels = eCtx
+      ? eCtx.getImageData(0, 0, outW, outH).data
+      : new Uint8ClampedArray(outW * outH * 4);
+    blob = encodeRgbaToRadianceHdr(hdrPixels, outW, outH);
   } else if (options.format === 'svg') {
     const svgText = encodeDocumentToSvg(doc, exportCanvas.toDataURL('image/png'));
     blob = new Blob([svgText], { type: 'image/svg+xml' });

@@ -27,6 +27,7 @@ import {
   GradientColorMode,
   GradientType,
   HistoryEntry,
+  LayerCompItem,
   LayerEffects,
   LayerItem,
   PatternStampPreset,
@@ -130,7 +131,9 @@ import {
 import {
   ExtractedRawPayload,
   RawDevelopSettings,
+  decodeRadianceHdrBuffer,
   extractRawFilePreviewAndMetadata,
+  isHdrFilename,
   isPsdFilename,
   isRawCameraFilename,
   isSvgFilename,
@@ -138,6 +141,7 @@ import {
   parseSvgToLayers,
   rgbaPixelsToDataUrl,
 } from '../services/proFormats';
+import { contentAwareScaleBuffer } from '../services/warpEngine';
 import { isDxfFilename, parseDxfEntities } from '../services/vectorCad';
 import {
   BUILTIN_BRUSH_PRESETS,
@@ -147,6 +151,21 @@ import {
   parseWorkspaceSyncPackage,
   serializeWorkspaceSyncPackage,
 } from '../services/workspaceSync';
+
+export interface SmartObjectSession {
+  parentDocId: string;
+  targetLayerId: string;
+  layerName: string;
+  innerDocId: string;
+}
+
+export type AdjustmentPresetKind =
+  | 'curves'
+  | 'levels'
+  | 'hue-sat'
+  | 'bw'
+  | 'color-balance'
+  | 'contrast';
 
 export interface AiDenoiseResult {
   recommendedDenoise: number;
@@ -254,6 +273,14 @@ interface EditorContextValue {
   updateLayerEffects: (layerId: string, effects: LayerEffects, pushHist?: boolean) => void;
   toggleClippingMask: (layerId: string) => void;
   convertLayerToSmartObject: (layerId: string) => void;
+  smartObjectSession: SmartObjectSession | null;
+  openSmartObjectContents: (layerId: string) => void;
+  saveAndCloseSmartObjectSession: () => Promise<void>;
+  cancelSmartObjectSession: () => void;
+  createLayerComp: (name: string, comment?: string) => void;
+  applyLayerComp: (compId: string) => void;
+  deleteLayerComp: (compId: string) => void;
+  addAdjustmentLayerPreset: (kind: AdjustmentPresetKind) => void;
   mergeDownLayer: (layerId: string) => Promise<void>;
   flattenAllLayers: () => Promise<void>;
   groupSelectedLayer: () => void;
@@ -433,7 +460,7 @@ interface EditorContextValue {
   fillSavedPath: (pathId: string) => Promise<void>;
   selectionFromSavedPath: (pathId: string) => void;
   deleteSavedPath: (pathId: string) => void;
-  combinePathsBoolean: (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect') => void;
+  combinePathsBoolean: (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect' | 'exclude') => void;
   convertPathToVectorMask: (pathId: string) => void;
   addArtboard: (name?: string, widthRatio?: number, heightRatio?: number) => void;
   selectArtboard: (id: string | null) => void;
@@ -441,6 +468,7 @@ interface EditorContextValue {
   runFrequencySeparation: () => Promise<void>;
   applyLiquifyResult: (dataUrl: string) => void;
   applyWarpResult: (dataUrl: string, label?: string) => void;
+  applyContentAwareScale: (targetWidth: number, targetHeight: number, protectSkinTones?: boolean) => Promise<void>;
   setDocumentBitDepth: (depth: ColorBitDepth) => void;
   actionMacros: ActionMacro[];
   isRecordingAction: boolean;
@@ -552,6 +580,8 @@ interface EditorContextValue {
   setColorRangeModalOpen: (v: boolean) => void;
   meshWarpModalOpen: boolean;
   setMeshWarpModalOpen: (v: boolean) => void;
+  contentAwareScaleModalOpen: boolean;
+  setContentAwareScaleModalOpen: (v: boolean) => void;
   exportWorkspaceSync: () => string;
   importWorkspaceSync: (rawJson: string) => void;
   toastMessage: string | null;
@@ -815,6 +845,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [multiMergeModalOpen, setMultiMergeModalOpen] = useState<boolean>(false);
   const [colorRangeModalOpen, setColorRangeModalOpen] = useState<boolean>(false);
   const [meshWarpModalOpen, setMeshWarpModalOpen] = useState<boolean>(false);
+  const [contentAwareScaleModalOpen, setContentAwareScaleModalOpen] = useState<boolean>(false);
+  const [smartObjectSession, setSmartObjectSession] = useState<SmartObjectSession | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -1496,6 +1528,24 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`Loaded RAW ${file.name} into Develop Studio`);
         continue;
       }
+      if (isHdrFilename(file.name)) {
+        const buf = await file.arrayBuffer();
+        const decoded = decodeRadianceHdrBuffer(buf);
+        const hdrDoc = createDocumentFromData(file.name, decoded.previewDataUrl, decoded.width, decoded.height);
+        hdrDoc.bitDepth = 32;
+        const nextDocs = [...documentsRef.current, hdrDoc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = hdrDoc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(hdrDoc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open 32-bit HDR ${file.name}`, kind: 'image', doc: hdrDoc });
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        showToast(`Opened 32-bit Radiance HDR (${decoded.width}×${decoded.height})`);
+        continue;
+      }
       const loaded = await fileToDataUrl(file, 2200);
       const doc = createDocumentFromData(loaded.name, loaded.dataUrl, loaded.width, loaded.height);
       if (loaded.exif) {
@@ -2084,11 +2134,32 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           layers: doc.layers.map((l) => {
             if (l.id !== layerId) return l;
             if (l.isSmartObject) return l;
+            const origUrl = l.rasterDataUrl ?? doc.originalDataUrl;
             return {
               ...l,
               name: l.name.includes('(Smart)') ? l.name : `${l.name} (Smart)`,
               isSmartObject: true,
-              smartOriginalDataUrl: l.rasterDataUrl ?? doc.originalDataUrl,
+              smartOriginalDataUrl: origUrl,
+              smartObjectDoc: l.smartObjectDoc ?? {
+                name: l.name,
+                width: doc.width,
+                height: doc.height,
+                originalDataUrl: origUrl,
+                layers: [
+                  {
+                    id: makeId('so-lyr'),
+                    name: `${l.name} Inner`,
+                    type: 'image',
+                    visible: true,
+                    locked: false,
+                    opacity: 100,
+                    blendMode: 'source-over',
+                  },
+                ],
+                manualAdjustments: {},
+                activePresetId: null,
+                presetIntensity: 100,
+              },
             };
           }),
         }),
@@ -2097,6 +2168,215 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast('Converted layer to non-destructive Smart Object');
     },
     [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const openSmartObjectContents = useCallback(
+    (layerId: string) => {
+      const parentDoc = documentsRef.current.find((d) => d.id === activeDocIdRef.current) ?? activeDoc;
+      if (!parentDoc) return;
+      const targetLayer = parentDoc.layers.find((l) => l.id === layerId);
+      if (!targetLayer) return;
+      const payload = targetLayer.smartObjectDoc;
+      const innerId = makeId('so-doc');
+      const baseUrl = payload?.originalDataUrl ?? targetLayer.smartOriginalDataUrl ?? targetLayer.rasterDataUrl ?? parentDoc.originalDataUrl;
+      const innerWidth = payload?.width ?? parentDoc.width;
+      const innerHeight = payload?.height ?? parentDoc.height;
+      const innerDoc: PhotoDocument = {
+        ...createDocumentFromData(`${targetLayer.name} (Contents)`, baseUrl, innerWidth, innerHeight),
+        id: innerId,
+        bitDepth: parentDoc.bitDepth ?? 8,
+        layers: payload?.layers?.length
+          ? structuredClone(payload.layers)
+          : [
+              {
+                id: makeId('so-base'),
+                name: 'Smart Object Base',
+                type: 'image',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+              },
+            ],
+        manualAdjustments: payload?.manualAdjustments ? structuredClone(payload.manualAdjustments) : {},
+        activePresetId: payload?.activePresetId ?? null,
+        presetIntensity: payload?.presetIntensity ?? 100,
+      };
+      innerDoc.selectedLayerId = innerDoc.layers[0]?.id ?? '';
+      const nextDocs = [...documentsRef.current, innerDoc];
+      documentsRef.current = nextDocs;
+      activeDocIdRef.current = innerId;
+      setDocuments(nextDocs);
+      setActiveDocId(innerId);
+      setSmartObjectSession({
+        parentDocId: parentDoc.id,
+        targetLayerId: targetLayer.id,
+        layerName: targetLayer.name,
+        innerDocId: innerId,
+      });
+      showToast(`Editing Smart Object: ${targetLayer.name}`);
+    },
+    [activeDoc, showToast]
+  );
+
+  const saveAndCloseSmartObjectSession = useCallback(async () => {
+    const sess = smartObjectSession;
+    if (!sess) return;
+    const innerDoc = documentsRef.current.find((d) => d.id === sess.innerDocId);
+    const parentDoc = documentsRef.current.find((d) => d.id === sess.parentDocId);
+    if (!innerDoc || !parentDoc) {
+      setSmartObjectSession(null);
+      return;
+    }
+
+    let renderedUrl = innerDoc.originalDataUrl;
+    try {
+      const c = document.createElement('canvas');
+      const preset = innerDoc.activePresetId
+        ? allPresets.find((p) => p.id === innerDoc.activePresetId) ?? null
+        : null;
+      await renderDocumentToCanvas(c, {
+        originalDataUrl: innerDoc.originalDataUrl,
+        width: innerDoc.width,
+        height: innerDoc.height,
+        activePreset: preset,
+        presetIntensity: innerDoc.presetIntensity,
+        manualAdjustments: innerDoc.manualAdjustments,
+        layers: innerDoc.layers,
+        crop: innerDoc.crop,
+        transform: innerDoc.transform,
+        bitDepth: innerDoc.bitDepth,
+        maxPreviewDim: 1600,
+        applyEdits: true,
+      });
+      const candidate = c.toDataURL('image/png');
+      if (candidate && candidate.startsWith('data:image')) {
+        renderedUrl = candidate;
+      }
+    } catch {
+      // Fallback safely to inner originalDataUrl in headless test DOMs
+    }
+
+    const updatedParent: PhotoDocument = {
+      ...parentDoc,
+      updatedAt: Date.now(),
+      layers: parentDoc.layers.map((l) =>
+        l.id === sess.targetLayerId
+          ? {
+              ...l,
+              isSmartObject: true,
+              rasterDataUrl: renderedUrl,
+              smartOriginalDataUrl: renderedUrl,
+              smartObjectDoc: {
+                name: sess.layerName,
+                width: innerDoc.width,
+                height: innerDoc.height,
+                originalDataUrl: innerDoc.originalDataUrl,
+                layers: structuredClone(innerDoc.layers),
+                manualAdjustments: structuredClone(innerDoc.manualAdjustments),
+                activePresetId: innerDoc.activePresetId,
+                presetIntensity: innerDoc.presetIntensity,
+              },
+            }
+          : l
+      ),
+    };
+
+    const nextDocs = documentsRef.current
+      .filter((d) => d.id !== sess.innerDocId)
+      .map((d) => (d.id === sess.parentDocId ? updatedParent : d));
+    documentsRef.current = nextDocs;
+    activeDocIdRef.current = sess.parentDocId;
+    setDocuments(nextDocs);
+    setActiveDocId(sess.parentDocId);
+    setSmartObjectSession(null);
+    recordGlobalHistory({ label: `Update Smart Object: ${sess.layerName}`, kind: 'image', doc: updatedParent });
+    showToast(`Saved Smart Object "${sess.layerName}" back to parent canvas`);
+  }, [allPresets, recordGlobalHistory, showToast, smartObjectSession]);
+
+  const cancelSmartObjectSession = useCallback(() => {
+    const sess = smartObjectSession;
+    if (!sess) return;
+    const nextDocs = documentsRef.current.filter((d) => d.id !== sess.innerDocId);
+    documentsRef.current = nextDocs;
+    activeDocIdRef.current = sess.parentDocId;
+    setDocuments(nextDocs);
+    setActiveDocId(sess.parentDocId);
+    setSmartObjectSession(null);
+    showToast(`Discarded changes to Smart Object "${sess.layerName}"`);
+  }, [showToast, smartObjectSession]);
+
+  const createLayerComp = useCallback(
+    (name: string, comment?: string) => {
+      if (!activeDoc) return;
+      const snapshots: LayerCompItem['snapshots'] = activeDoc.layers.map((l) => ({
+        layerId: l.id,
+        visible: l.visible,
+        opacity: l.opacity,
+        x: l.x,
+        y: l.y,
+        blendMode: l.blendMode,
+      }));
+      const comp: LayerCompItem = {
+        id: makeId('comp'),
+        name: name.trim() || `Layer Comp ${(activeDoc.layerComps?.length ?? 0) + 1}`,
+        comment: comment?.trim() || undefined,
+        createdAt: Date.now(),
+        selectedLayerId: activeDoc.selectedLayerId,
+        snapshots,
+      };
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layerComps: [comp, ...(doc.layerComps ?? [])],
+        }),
+        `Capture Layer Comp: ${comp.name}`
+      );
+      showToast(`Captured Layer Comp "${comp.name}"`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const applyLayerComp = useCallback(
+    (compId: string) => {
+      if (!activeDoc) return;
+      const comp = activeDoc.layerComps?.find((c) => c.id === compId);
+      if (!comp) return;
+      const snapMap = new Map(comp.snapshots.map((s) => [s.layerId, s]));
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          selectedLayerId: doc.layers.some((l) => l.id === comp.selectedLayerId)
+            ? comp.selectedLayerId
+            : doc.selectedLayerId,
+          layers: doc.layers.map((l) => {
+            const snap = snapMap.get(l.id);
+            if (!snap) return l;
+            return {
+              ...l,
+              visible: snap.visible,
+              opacity: snap.opacity,
+              x: snap.x ?? l.x,
+              y: snap.y ?? l.y,
+              blendMode: snap.blendMode,
+            };
+          }),
+        }),
+        `Apply Layer Comp: ${comp.name}`
+      );
+      showToast(`Applied Layer Comp "${comp.name}"`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const deleteLayerComp = useCallback(
+    (compId: string) => {
+      mutateActiveDoc((doc) => ({
+        ...doc,
+        layerComps: (doc.layerComps ?? []).filter((c) => c.id !== compId),
+      }));
+    },
+    [mutateActiveDoc]
   );
 
   const invertLayerMask = useCallback(
@@ -2244,6 +2524,47 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc]
   );
 
+  const addAdjustmentLayerPreset = useCallback(
+    (kind: AdjustmentPresetKind) => {
+      const specs: Record<
+        AdjustmentPresetKind,
+        { name: string; adjustmentParams: Partial<PresetParameters> }
+      > = {
+        curves: {
+          name: 'Curves Adjustment',
+          adjustmentParams: { contrast: 18, whites: 10, blacks: -10 },
+        },
+        levels: {
+          name: 'Levels Adjustment',
+          adjustmentParams: { exposure: 6, highlights: -12, shadows: 14 },
+        },
+        'hue-sat': {
+          name: 'Hue / Saturation',
+          adjustmentParams: { vibrance: 28, saturation: 18 },
+        },
+        bw: {
+          name: 'Black & White Mix',
+          adjustmentParams: { saturation: -100, contrast: 22 },
+        },
+        'color-balance': {
+          name: 'Color Balance',
+          adjustmentParams: { temperature: 16, tint: -8 },
+        },
+        contrast: {
+          name: 'Brightness / Contrast',
+          adjustmentParams: { exposure: 10, contrast: 20 },
+        },
+      };
+      const chosen = specs[kind];
+      addLayer('adjustment', {
+        name: chosen.name,
+        adjustmentParams: chosen.adjustmentParams,
+      });
+      showToast(`Added ${chosen.name} Layer`);
+    },
+    [addLayer, showToast]
+  );
+
   const duplicateLayer = useCallback(
     (layerId: string) => {
       mutateActiveDoc((doc) => {
@@ -2351,6 +2672,35 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         pushHist ? 'Update Layer' : undefined
       );
+      if (isRecordingActionRef.current) {
+        if (patch.blendMode) {
+          setRecordedSteps((prev) => [
+            ...prev,
+            {
+              kind: 'blend-mode',
+              label: `Blend Mode: ${patch.blendMode}`,
+              payload: { blendMode: patch.blendMode },
+            },
+          ]);
+        }
+        if (patch.smartFilters && patch.smartFilters.length > 0) {
+          const latest = patch.smartFilters[patch.smartFilters.length - 1];
+          if (latest) {
+            setRecordedSteps((prev) => [
+              ...prev,
+              {
+                kind: 'smart-filter',
+                label: `Smart Filter: ${latest.name}`,
+                payload: {
+                  filterKind: latest.kind,
+                  name: latest.name,
+                  amount: latest.amount,
+                },
+              },
+            ]);
+          }
+        }
+      }
     },
     [mutateActiveDoc]
   );
@@ -3806,7 +4156,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const combinePathsBoolean = useCallback(
-    (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect') => {
+    (pathAId: string, pathBId: string, op: 'unite' | 'subtract' | 'intersect' | 'exclude') => {
       if (!activeDoc) return;
       const a = activeDoc.savedPaths?.find((p) => p.id === pathAId);
       const b = activeDoc.savedPaths?.find((p) => p.id === pathBId);
@@ -4068,6 +4418,58 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc, showToast]
   );
 
+  const applyContentAwareScale = useCallback(
+    async (targetWidth: number, targetHeight: number, protectSkinTones = true) => {
+      if (!activeDoc) return;
+      const cleanW = Math.max(32, Math.min(MAX_DOCUMENT_DIM, Math.round(targetWidth)));
+      const cleanH = Math.max(32, Math.min(MAX_DOCUMENT_DIM, Math.round(targetHeight)));
+      const img = await loadImageElement(activeDoc.originalDataUrl);
+      const workMax = 480;
+      const sc = Math.min(1, workMax / Math.max(img.width, img.height, 1));
+      const sw = Math.max(32, Math.round(img.width * sc));
+      const sh = Math.max(32, Math.round(img.height * sc));
+      const twWork = Math.max(16, Math.round((cleanW / Math.max(1, activeDoc.width)) * sw));
+      const thWork = Math.max(16, Math.round((cleanH / Math.max(1, activeDoc.height)) * sh));
+
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = sw;
+      srcCanvas.height = sh;
+      const sCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      if (!sCtx) return;
+      sCtx.drawImage(img, 0, 0, sw, sh);
+      const srcData = sCtx.getImageData(0, 0, sw, sh);
+      const carved = contentAwareScaleBuffer(srcData.data, sw, sh, twWork, thWork, protectSkinTones);
+
+      const carvedCanvas = document.createElement('canvas');
+      carvedCanvas.width = carved.width;
+      carvedCanvas.height = carved.height;
+      const cCtx = carvedCanvas.getContext('2d');
+      if (!cCtx) return;
+      cCtx.putImageData(new ImageData(new Uint8ClampedArray(carved.pixels), carved.width, carved.height), 0, 0);
+
+      const finalCanvas = document.createElement('canvas');
+      finalCanvas.width = Math.min(2400, cleanW);
+      finalCanvas.height = Math.min(2400, cleanH);
+      const fCtx = finalCanvas.getContext('2d');
+      if (fCtx) {
+        fCtx.imageSmoothingQuality = 'high';
+        fCtx.drawImage(carvedCanvas, 0, 0, finalCanvas.width, finalCanvas.height);
+      }
+      const outUrl = finalCanvas.toDataURL('image/png');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          width: cleanW,
+          height: cleanH,
+          originalDataUrl: outUrl,
+        }),
+        `Content-Aware Scale (${cleanW}×${cleanH})`
+      );
+      showToast(`Applied Content-Aware Scale (${cleanW}×${cleanH} px)`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   const setDocumentBitDepth = useCallback(
     (bitDepth: ColorBitDepth) => {
       mutateActiveDoc(
@@ -4077,6 +4479,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         `Mode: ${bitDepth}-bit/Channel`
       );
+      if (isRecordingActionRef.current) {
+        setRecordedSteps((prev) => [
+          ...prev,
+          {
+            kind: 'bit-depth',
+            label: `Mode: ${bitDepth}-bit/Channel`,
+            payload: { bitDepth },
+          },
+        ]);
+      }
       showToast(`Color mode set to ${bitDepth}-bit/Channel`);
     },
     [mutateActiveDoc, showToast]
@@ -4135,11 +4547,46 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updateManualAdjustmentsBatch(step.payload as Partial<PresetParameters>, step.label);
         } else if (step.kind === 'rotate' && typeof step.payload.rotation90 === 'number') {
           updateTransform({ rotation90: step.payload.rotation90 as 0 | 90 | 180 | 270 }, step.label);
+        } else if (step.kind === 'bit-depth' && typeof step.payload.bitDepth === 'number') {
+          const depth = (step.payload.bitDepth === 16 || step.payload.bitDepth === 32 ? step.payload.bitDepth : 8) as ColorBitDepth;
+          mutateActiveDoc((doc) => ({ ...doc, bitDepth: depth }), step.label);
+        } else if (step.kind === 'blend-mode' && typeof step.payload.blendMode === 'string') {
+          const mode = step.payload.blendMode as BlendMode;
+          mutateActiveDoc(
+            (doc) => ({
+              ...doc,
+              layers: doc.layers.map((l) =>
+                l.id === doc.selectedLayerId ? { ...l, blendMode: mode } : l
+              ),
+            }),
+            step.label
+          );
+        } else if (step.kind === 'smart-filter' && typeof step.payload.filterKind === 'string') {
+          const fKind = step.payload.filterKind as NonNullable<LayerItem['smartFilters']>[number]['kind'];
+          const fAmount = typeof step.payload.amount === 'number' ? step.payload.amount : 25;
+          const fName = typeof step.payload.name === 'string' ? step.payload.name : fKind;
+          mutateActiveDoc(
+            (doc) => ({
+              ...doc,
+              layers: doc.layers.map((l) =>
+                l.id === doc.selectedLayerId
+                  ? {
+                      ...l,
+                      smartFilters: [
+                        ...(l.smartFilters ?? []),
+                        { id: makeId('sf'), kind: fKind, name: fName, enabled: true, amount: fAmount },
+                      ],
+                    }
+                  : l
+              ),
+            }),
+            step.label
+          );
         }
       }
       showToast(`Executed Action "${macro.name}"`);
     },
-    [actionMacros, activeDoc, applyPreset, runAutoEnhance, showToast, updateManualAdjustmentsBatch, updateTransform]
+    [actionMacros, activeDoc, applyPreset, mutateActiveDoc, runAutoEnhance, showToast, updateManualAdjustmentsBatch, updateTransform]
   );
 
   const deleteActionMacro = useCallback(
@@ -5318,6 +5765,14 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLayerEffects,
     toggleClippingMask,
     convertLayerToSmartObject,
+    smartObjectSession,
+    openSmartObjectContents,
+    saveAndCloseSmartObjectSession,
+    cancelSmartObjectSession,
+    createLayerComp,
+    applyLayerComp,
+    deleteLayerComp,
+    addAdjustmentLayerPreset,
     mergeDownLayer,
     flattenAllLayers,
     groupSelectedLayer,
@@ -5481,6 +5936,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     runFrequencySeparation,
     applyLiquifyResult,
     applyWarpResult,
+    applyContentAwareScale,
     setDocumentBitDepth,
     actionMacros,
     isRecordingAction,
@@ -5581,6 +6037,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setColorRangeModalOpen,
     meshWarpModalOpen,
     setMeshWarpModalOpen,
+    contentAwareScaleModalOpen,
+    setContentAwareScaleModalOpen,
     exportWorkspaceSync,
     importWorkspaceSync,
     toastMessage,

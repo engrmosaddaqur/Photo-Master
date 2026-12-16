@@ -18,6 +18,10 @@ import {
   CanvasAnchor9,
   LiquifyWarpOp,
 } from '../services/photoshopOps';
+import {
+  applyFaceAwareLiquifyBuffer,
+  reconstructLiquifyBuffer,
+} from '../services/warpEngine';
 import { applyLiquifyWarpAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
 import {
@@ -735,9 +739,12 @@ export const CanvasSizeModal: React.FC = () => {
 export const LiquifyModal: React.FC = () => {
   const { activeDoc, liquifyModalOpen, setLiquifyModalOpen, applyLiquifyResult } = useEditor();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [mode, setMode] = useState<'push' | 'bloat' | 'pucker' | 'twirl-cw' | 'twirl-ccw'>('push');
+  const [mode, setMode] = useState<'push' | 'bloat' | 'pucker' | 'twirl-cw' | 'twirl-ccw' | 'reconstruct'>('push');
   const [radius, setRadius] = useState(0.14);
   const [strength, setStrength] = useState(0.6);
+  const [eyeSize, setEyeSize] = useState(0);
+  const [smile, setSmile] = useState(0);
+  const [jawline, setJawline] = useState(0);
   const [opsCount, setOpsCount] = useState(0);
   const [isApplying, setIsApplying] = useState(false);
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
@@ -748,15 +755,37 @@ export const LiquifyModal: React.FC = () => {
     width: number;
     height: number;
   } | null>(null);
-  const opsRef = useRef<LiquifyWarpOp[]>([]);
+  const opsRef = useRef<
+    Array<
+      | { kind: 'warp'; op: LiquifyWarpOp }
+      | { kind: 'reconstruct'; x: number; y: number; radius: number; strength: number }
+    >
+  >([]);
   const draggingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
+
+  const flushPreviewWithFaceAware = (eSize: number, sm: number, jaw: number) => {
+    const buf = previewBufferRef.current;
+    const c = canvasRef.current;
+    if (!buf || !c) return;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const finalPreview = applyFaceAwareLiquifyBuffer(buf.curr, buf.width, buf.height, {
+      eyeSize: eSize,
+      smile: sm,
+      jawline: jaw,
+    });
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(finalPreview), buf.width, buf.height), 0, 0);
+  };
 
   useEffect(() => {
     if (!liquifyModalOpen || !activeDoc) return;
     let cancelled = false;
     opsRef.current = [];
     setOpsCount(0);
+    setEyeSize(0);
+    setSmile(0);
+    setJawline(0);
 
     (async () => {
       try {
@@ -790,6 +819,11 @@ export const LiquifyModal: React.FC = () => {
     };
   }, [liquifyModalOpen, activeDoc]);
 
+  useEffect(() => {
+    if (!liquifyModalOpen) return;
+    flushPreviewWithFaceAware(eyeSize, smile, jawline);
+  }, [liquifyModalOpen, eyeSize, smile, jawline]);
+
   if (!liquifyModalOpen || !activeDoc) return null;
 
   const getNormPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -802,16 +836,18 @@ export const LiquifyModal: React.FC = () => {
     };
   };
 
-  const applySinglePreviewOp = (op: LiquifyWarpOp) => {
+  const applySinglePreviewStep = (pt: { x: number; y: number }, dx: number, dy: number) => {
     const buf = previewBufferRef.current;
-    const c = canvasRef.current;
-    if (!buf || !c) return;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    const next = applyLiquifyWarpBuffer(buf.curr, buf.width, buf.height, [op]);
-    buf.curr = next;
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(next), buf.width, buf.height), 0, 0);
-    opsRef.current.push(op);
+    if (!buf) return;
+    if (mode === 'reconstruct') {
+      buf.curr = reconstructLiquifyBuffer(buf.curr, buf.orig, buf.width, buf.height, pt.x, pt.y, radius, strength);
+      opsRef.current.push({ kind: 'reconstruct', x: pt.x, y: pt.y, radius, strength });
+    } else {
+      const op: LiquifyWarpOp = { x: pt.x, y: pt.y, dx, dy, radius, mode, strength };
+      buf.curr = applyLiquifyWarpBuffer(buf.curr, buf.width, buf.height, [op]);
+      opsRef.current.push({ kind: 'warp', op });
+    }
+    flushPreviewWithFaceAware(eyeSize, smile, jawline);
     setOpsCount(opsRef.current.length);
   };
 
@@ -822,7 +858,7 @@ export const LiquifyModal: React.FC = () => {
     lastPtRef.current = pt;
     setHoverPos(pt);
     if (mode !== 'push') {
-      applySinglePreviewOp({ x: pt.x, y: pt.y, dx: 0, dy: 0, radius, mode, strength });
+      applySinglePreviewStep(pt, 0, 0);
     }
   };
 
@@ -834,15 +870,7 @@ export const LiquifyModal: React.FC = () => {
     const dy = pt.y - lastPtRef.current.y;
     if (Math.hypot(dx, dy) < 0.008) return;
     lastPtRef.current = pt;
-    applySinglePreviewOp({
-      x: pt.x,
-      y: pt.y,
-      dx,
-      dy,
-      radius,
-      mode,
-      strength,
-    });
+    applySinglePreviewStep(pt, dx, dy);
   };
 
   const handlePointerUp = () => {
@@ -860,10 +888,15 @@ export const LiquifyModal: React.FC = () => {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(buf.orig), buf.width, buf.height), 0, 0);
     opsRef.current = [];
     setOpsCount(0);
+    setEyeSize(0);
+    setSmile(0);
+    setJawline(0);
   };
 
+  const hasFaceChanges = Math.abs(eyeSize) > 0.5 || Math.abs(smile) > 0.5 || Math.abs(jawline) > 0.5;
+
   const handleApplyFinal = async () => {
-    if (opsRef.current.length === 0) {
+    if (opsRef.current.length === 0 && !hasFaceChanges) {
       setLiquifyModalOpen(false);
       return;
     }
@@ -881,7 +914,28 @@ export const LiquifyModal: React.FC = () => {
       if (!ctx) return;
       ctx.drawImage(img, 0, 0, ow, oh);
       const src = ctx.getImageData(0, 0, ow, oh);
-      const warped = await applyLiquifyWarpAsync(src.data, ow, oh, opsRef.current);
+      const orig = new Uint8ClampedArray(src.data);
+      let warped: Uint8ClampedArray = new Uint8ClampedArray(src.data);
+
+      // Replay grouped warp ops + reconstruct brush ops in exact stroke order
+      let batch: LiquifyWarpOp[] = [];
+      for (const step of opsRef.current) {
+        if (step.kind === 'warp') {
+          batch.push(step.op);
+        } else {
+          if (batch.length > 0) {
+            warped = await applyLiquifyWarpAsync(warped, ow, oh, batch);
+            batch = [];
+          }
+          warped = reconstructLiquifyBuffer(warped, orig, ow, oh, step.x, step.y, step.radius, step.strength);
+        }
+      }
+      if (batch.length > 0) {
+        warped = await applyLiquifyWarpAsync(warped, ow, oh, batch);
+      }
+      if (hasFaceChanges) {
+        warped = applyFaceAwareLiquifyBuffer(warped, ow, oh, { eyeSize, smile, jawline });
+      }
       ctx.putImageData(new ImageData(new Uint8ClampedArray(warped), ow, oh), 0, 0);
       applyLiquifyResult(c.toDataURL('image/png'));
       setLiquifyModalOpen(false);
@@ -958,6 +1012,7 @@ export const LiquifyModal: React.FC = () => {
                   ['pucker', 'Pucker'],
                   ['twirl-cw', 'Twirl CW'],
                   ['twirl-ccw', 'Twirl CCW'],
+                  ['reconstruct', 'Reconstruct'],
                 ] as const).map(([id, label]) => (
                   <button
                     key={id}
@@ -1007,6 +1062,58 @@ export const LiquifyModal: React.FC = () => {
               />
             </label>
 
+            {/* Face-Aware Parametric Liquify */}
+            <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+              <div className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
+                Face-Aware Liquify
+              </div>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-zinc-500">Eye Size</span>
+                  <span className="font-mono-nums text-amber-500">{eyeSize}</span>
+                </div>
+                <input
+                  aria-label="Face Eye Size"
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={eyeSize}
+                  onChange={(e) => setEyeSize(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-zinc-500">Smile</span>
+                  <span className="font-mono-nums text-amber-500">{smile}</span>
+                </div>
+                <input
+                  aria-label="Face Smile"
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={smile}
+                  onChange={(e) => setSmile(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
+              <label className="block space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-zinc-500">Jawline</span>
+                  <span className="font-mono-nums text-amber-500">{jawline}</span>
+                </div>
+                <input
+                  aria-label="Face Jawline"
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={jawline}
+                  onChange={(e) => setJawline(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
+            </div>
+
             <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
               Recorded strokes: <strong className="text-amber-500">{opsCount}</strong>
             </div>
@@ -1014,7 +1121,7 @@ export const LiquifyModal: React.FC = () => {
             <button
               type="button"
               onClick={handleReset}
-              disabled={opsCount === 0}
+              disabled={opsCount === 0 && !hasFaceChanges}
               className="w-full py-1.5 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium flex items-center justify-center gap-1.5 disabled:opacity-40"
             >
               <RotateCcw className="w-3.5 h-3.5" /> Reset Mesh

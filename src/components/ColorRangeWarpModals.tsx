@@ -6,6 +6,7 @@ import { computeColorRangeMaskBuffer } from '../services/pixelTools';
 import {
   applyMeshWarpBuffer,
   applyPuppetWarpBuffer,
+  contentAwareScaleBuffer,
   createDefaultMeshWarpGrid,
   isMeshWarpIdentity,
 } from '../services/warpEngine';
@@ -860,6 +861,201 @@ export const MeshWarpModal: React.FC = () => {
           >
             <Sparkles className="w-3.5 h-3.5" />
             {isApplying ? 'Applying Warp...' : 'Apply Warp'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ContentAwareScaleModal: React.FC = () => {
+  const {
+    contentAwareScaleModalOpen,
+    setContentAwareScaleModalOpen,
+    activeDoc,
+    applyContentAwareScale,
+  } = useEditor();
+
+  const [targetW, setTargetW] = useState(1200);
+  const [targetH, setTargetH] = useState(800);
+  const [protectSkin, setProtectSkin] = useState(true);
+  const [isApplying, setIsApplying] = useState(false);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const srcCacheRef = useRef<{ w: number; h: number; pixels: Uint8ClampedArray } | null>(null);
+
+  useEffect(() => {
+    if (!contentAwareScaleModalOpen || !activeDoc) return;
+    setTargetW(activeDoc.width);
+    setTargetH(activeDoc.height);
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        if (cancelled) return;
+        const maxDim = 220;
+        const sc = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+        const pw = Math.max(24, Math.round(img.width * sc));
+        const ph = Math.max(24, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = pw;
+        c.height = ph;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, pw, ph);
+        const data = ctx.getImageData(0, 0, pw, ph);
+        srcCacheRef.current = { w: pw, h: ph, pixels: new Uint8ClampedArray(data.data) };
+        const pCanvas = previewCanvasRef.current;
+        if (pCanvas) {
+          pCanvas.width = pw;
+          pCanvas.height = ph;
+          pCanvas.getContext('2d')?.putImageData(data, 0, 0);
+        }
+      } catch {
+        // ignore preview load failure
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contentAwareScaleModalOpen, activeDoc]);
+
+  useEffect(() => {
+    if (!contentAwareScaleModalOpen || !activeDoc || !srcCacheRef.current || !previewCanvasRef.current) return;
+    const cache = srcCacheRef.current;
+    const sw = Math.max(12, Math.round((targetW / Math.max(1, activeDoc.width)) * cache.w));
+    const sh = Math.max(12, Math.round((targetH / Math.max(1, activeDoc.height)) * cache.h));
+    const res = contentAwareScaleBuffer(cache.pixels, cache.w, cache.h, sw, sh, protectSkin);
+    const canvas = previewCanvasRef.current;
+    canvas.width = res.width;
+    canvas.height = res.height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(res.pixels), res.width, res.height), 0, 0);
+    }
+  }, [contentAwareScaleModalOpen, activeDoc, targetW, targetH, protectSkin]);
+
+  if (!contentAwareScaleModalOpen || !activeDoc) return null;
+
+  const minW = Math.max(64, Math.round(activeDoc.width * 0.45));
+  const maxW = Math.min(20000, Math.round(activeDoc.width * 1.45));
+  const minH = Math.max(64, Math.round(activeDoc.height * 0.45));
+  const maxH = Math.min(20000, Math.round(activeDoc.height * 1.45));
+
+  const handleApply = async () => {
+    setIsApplying(true);
+    try {
+      await applyContentAwareScale(targetW, targetH, protectSkin);
+      setContentAwareScaleModalOpen(false);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Content-Aware Scale"
+    >
+      <div className="w-full max-w-2xl bg-white dark:bg-[#1e1e22] border border-zinc-200 dark:border-[#34343a] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-[#34343a]">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Content-Aware Scale (Seam Carving)
+            </h2>
+            <p className="text-[11px] text-zinc-500">
+              Retarget canvas aspect ratio by carving low-energy seams instead of stretching subjects
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Content-Aware Scale"
+            onClick={() => setContentAwareScaleModalOpen(false)}
+            className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 grid grid-cols-1 md:grid-cols-12 gap-4 overflow-y-auto items-center">
+          <div className="md:col-span-7 bg-zinc-950 rounded-lg p-4 flex items-center justify-center min-h-[240px]">
+            <canvas
+              ref={previewCanvasRef}
+              className="max-w-full max-h-[280px] rounded shadow-lg block"
+            />
+          </div>
+          <div className="md:col-span-5 space-y-3 text-xs">
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-zinc-500">Target Width</span>
+                <span className="font-mono-nums text-amber-500">{targetW} px</span>
+              </div>
+              <input
+                aria-label="Content-Aware Target Width"
+                type="range"
+                min={minW}
+                max={maxW}
+                value={targetW}
+                onChange={(e) => setTargetW(Number(e.target.value))}
+                className="w-full studio-slider"
+              />
+            </label>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-zinc-500">Target Height</span>
+                <span className="font-mono-nums text-amber-500">{targetH} px</span>
+              </div>
+              <input
+                aria-label="Content-Aware Target Height"
+                type="range"
+                min={minH}
+                max={maxH}
+                value={targetH}
+                onChange={(e) => setTargetH(Number(e.target.value))}
+                className="w-full studio-slider"
+              />
+            </label>
+            <label className="flex items-center justify-between cursor-pointer pt-1 text-zinc-700 dark:text-zinc-300">
+              <span>Protect Skin Tones & Subjects</span>
+              <input
+                type="checkbox"
+                checked={protectSkin}
+                onChange={(e) => setProtectSkin(e.target.checked)}
+                className="accent-amber-500 w-4 h-4"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setTargetW(activeDoc.width);
+                setTargetH(activeDoc.height);
+              }}
+              className="w-full py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium flex items-center justify-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset Original Size
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-zinc-200 dark:border-[#34343a] bg-zinc-50 dark:bg-[#19191c]">
+          <button
+            type="button"
+            onClick={() => setContentAwareScaleModalOpen(false)}
+            className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={isApplying}
+            onClick={() => void handleApply()}
+            className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {isApplying ? 'Carving Seams...' : 'Apply Content-Aware Scale'}
           </button>
         </div>
       </div>

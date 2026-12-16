@@ -67,6 +67,7 @@ import {
 } from '../layers/tiledPyramid';
 import { DocumentUnit } from '../types/editor';
 import { toCanvas2dBlendMode } from '../services/blendEngine';
+import { readStylusPointerTelemetry } from '../services/universalFileSystem';
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -291,6 +292,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const tileOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const tilePyramidRef = useRef<{ docId: string; w: number; h: number; pyramid: TiledImagePyramid } | null>(null);
   const [tileHudInfo, setTileHudInfo] = useState<{ label: string; visible: number; total: number } | null>(null);
+  const eraserTailOverrideRef = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
 
@@ -3132,6 +3134,29 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           return;
         }
         if (Math.hypot(nx - a.x, ny - a.y) < hitTol) {
+          if (activeTool === 'pen' && e.altKey && !e.shiftKey) {
+            const hasHandles = a.inX !== undefined || a.outX !== undefined;
+            const updated = penAnchors.map((pt, idx) => {
+              if (idx !== i) return pt;
+              if (hasHandles) return { x: pt.x, y: pt.y };
+              const prevPt = penAnchors[Math.max(0, idx - 1)];
+              const nextPt = penAnchors[Math.min(penAnchors.length - 1, idx + 1)];
+              const tx = (nextPt.x - prevPt.x) * 0.2;
+              const ty = (nextPt.y - prevPt.y) * 0.2;
+              return {
+                x: pt.x,
+                y: pt.y,
+                inX: Math.max(0, Math.min(1, pt.x - tx)),
+                inY: Math.max(0, Math.min(1, pt.y - ty)),
+                outX: Math.max(0, Math.min(1, pt.x + tx)),
+                outY: Math.max(0, Math.min(1, pt.y + ty)),
+              };
+            });
+            setPenAnchors(updated);
+            if (editingPathId) updateSavedPath(editingPathId, updated, updated.length >= 3);
+            showToast(hasHandles ? 'Converted anchor to sharp corner' : 'Converted anchor to smooth curve');
+            return;
+          }
           if (activeTool === 'pen' && i === 0 && penAnchors.length >= 3 && !editingPathId) {
             commitPenAnchors(penAnchors, true);
             return;
@@ -3214,9 +3239,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'gradient'
     ) {
       const startPt = activeTool === 'gradient' ? resolveToolSnap(nx, ny).snapped : { x: nx, y: ny };
+      const stylus = readStylusPointerTelemetry(e.nativeEvent);
+      eraserTailOverrideRef.current =
+        stylus.isEraserTail && (activeTool === 'brush' || activeTool === 'pencil');
       setIsDrawing(true);
-      const pressure = e.pressure && e.pressure > 0 ? e.pressure : 1;
-      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure, tiltX: e.tiltX ?? 0, tiltY: e.tiltY ?? 0 }];
+      const pressure = stylus.pressure > 0 ? stylus.pressure : e.pressure && e.pressure > 0 ? e.pressure : 1;
+      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure, tiltX: stylus.tiltX, tiltY: stylus.tiltY }];
     }
   };
 
@@ -3940,7 +3968,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
             ? maskPaintMode === 'reveal'
               ? '#22c55e'
               : '#ef4444'
-            : activeTool === 'eraser' || activeTool === 'background-eraser'
+            : eraserTailOverrideRef.current || activeTool === 'eraser' || activeTool === 'background-eraser'
               ? '#ef4444'
               : activeTool === 'healing' || activeTool === 'healing-brush' || activeTool === 'history-brush'
                 ? '#38bdf8'
@@ -4276,7 +4304,9 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'dodge-burn' ||
       activeTool === 'gradient'
     ) {
-      void commitPaintStroke(drawPoints.current, activeTool);
+      const commitTool = eraserTailOverrideRef.current ? 'eraser' : activeTool;
+      eraserTailOverrideRef.current = false;
+      void commitPaintStroke(drawPoints.current, commitTool);
     }
     drawPoints.current = [];
   };
@@ -5562,10 +5592,13 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
               {(activeDoc.artboards?.length ?? 0) > 0 &&
                 activeDoc.artboards!.map((ab) => {
                   const isActiveAb = activeDoc.activeArtboardId === ab.id;
-                  const leftPct = Math.max(0, Math.min(100, (ab.x / Math.max(1, activeDoc.width)) * 100));
-                  const topPct = Math.max(0, Math.min(100, (ab.y / Math.max(1, activeDoc.height)) * 100));
-                  const wPct = Math.max(2, Math.min(100 - leftPct, (ab.width / Math.max(1, activeDoc.width)) * 100));
-                  const hPct = Math.max(2, Math.min(100 - topPct, (ab.height / Math.max(1, activeDoc.height)) * 100));
+                  const isNorm = ab.width <= 1 && ab.height <= 1;
+                  const leftPct = Math.max(0, Math.min(100, isNorm ? ab.x * 100 : (ab.x / Math.max(1, activeDoc.width)) * 100));
+                  const topPct = Math.max(0, Math.min(100, isNorm ? ab.y * 100 : (ab.y / Math.max(1, activeDoc.height)) * 100));
+                  const wPct = Math.max(2, Math.min(100 - leftPct, isNorm ? ab.width * 100 : (ab.width / Math.max(1, activeDoc.width)) * 100));
+                  const hPct = Math.max(2, Math.min(100 - topPct, isNorm ? ab.height * 100 : (ab.height / Math.max(1, activeDoc.height)) * 100));
+                  const labelW = isNorm ? Math.round(ab.width * activeDoc.width) : Math.round(ab.width);
+                  const labelH = isNorm ? Math.round(ab.height * activeDoc.height) : Math.round(ab.height);
                   return (
                     <div
                       key={ab.id}
@@ -5587,7 +5620,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                           isActiveAb ? 'bg-sky-500 text-white' : 'bg-zinc-900/80 text-zinc-200'
                         }`}
                       >
-                        {ab.name} ({ab.width}×{ab.height})
+                        {ab.name} ({labelW}×{labelH})
                       </span>
                     </div>
                   );

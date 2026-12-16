@@ -110,6 +110,11 @@ export const LayersPanel: React.FC = () => {
     selectedLayerIds,
     toggleSelectLayerMulti,
     convertLayerToSmartObject,
+    openSmartObjectContents,
+    createLayerComp,
+    applyLayerComp,
+    deleteLayerComp,
+    addAdjustmentLayerPreset,
     setSelectAndMaskModalOpen,
     runFrequencySeparation,
   } = useEditor();
@@ -120,6 +125,9 @@ export const LayersPanel: React.FC = () => {
   const [layerFilter, setLayerFilter] = useState<LayerFilterKind>('all');
   const [layerSearch, setLayerSearch] = useState('');
   const [fxOpen, setFxOpen] = useState(false);
+  const [adjPickerOpen, setAdjPickerOpen] = useState(false);
+  const [layerCompsOpen, setLayerCompsOpen] = useState(false);
+  const [newCompName, setNewCompName] = useState('');
   const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
   const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
   const [isFileDropOver, setIsFileDropOver] = useState(false);
@@ -488,6 +496,16 @@ export const LayersPanel: React.FC = () => {
               {fxOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               fx
             </button>
+            {selectedLayer.isSmartObject && (
+              <button
+                type="button"
+                onClick={() => openSmartObjectContents(selectedLayer.id)}
+                title="Open nested Smart Object document for non-destructive editing"
+                className="px-2 py-1 rounded-sm bg-sky-500/15 hover:bg-sky-500 hover:text-white border border-sky-500/40 text-sky-500 font-semibold text-[10px] whitespace-nowrap shrink-0 transition-colors"
+              >
+                Edit Contents
+              </button>
+            )}
           </div>
 
           {(isPaintingMask || selectedLayer.hasMask) && (
@@ -1231,14 +1249,11 @@ export const LayersPanel: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                addLayer('adjustment', {
-                  name: 'Warm Lift Adj.',
-                  adjustmentParams: { exposure: 8, vibrance: 14 },
-                })
-              }
-              title="Create New Fill or Adjustment Layer"
-              className="p-1 rounded-sm hover:bg-zinc-200 dark:hover:bg-[#38383d] text-zinc-600 dark:text-zinc-300"
+              onClick={() => setAdjPickerOpen((o) => !o)}
+              title="Create New Fill or Adjustment Layer (Curves, Levels, Hue/Sat, B&W)"
+              className={`p-1 rounded-sm text-zinc-600 dark:text-zinc-300 ${
+                adjPickerOpen ? 'bg-amber-500/20 text-amber-500' : 'hover:bg-zinc-200 dark:hover:bg-[#38383d]'
+              }`}
             >
               <Contrast className="w-3.5 h-3.5" />
             </button>
@@ -1341,6 +1356,120 @@ export const LayersPanel: React.FC = () => {
           >
             <Layers className="w-3 h-3" /> Flatten Image
           </button>
+        </div>
+
+        {/* Adjustment Layer Preset Picker */}
+        {adjPickerOpen && (
+          <div className="px-2 pb-2 pt-1 border-t border-zinc-200/70 dark:border-[#323236] space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <span>Adjustment Layer Preset</span>
+              <button
+                type="button"
+                onClick={() => setAdjPickerOpen(false)}
+                className="text-zinc-400 hover:text-zinc-200"
+              >
+                ×
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {([
+                ['curves', 'Curves'],
+                ['levels', 'Levels'],
+                ['hue-sat', 'Hue/Sat'],
+                ['bw', 'B&W'],
+                ['color-balance', 'Color Bal'],
+                ['contrast', 'Contrast'],
+              ] as const).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => {
+                    addAdjustmentLayerPreset(kind);
+                    setAdjPickerOpen(false);
+                  }}
+                  className="py-1 px-1.5 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-amber-500 hover:text-zinc-950 border border-zinc-200 dark:border-[#3d3d43] text-[10px] font-medium transition-colors"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Layer Comps Snapshots Drawer */}
+        <div className="border-t border-zinc-200/70 dark:border-[#323236]">
+          <button
+            type="button"
+            onClick={() => setLayerCompsOpen((o) => !o)}
+            className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2b2b30]"
+          >
+            <span className="flex items-center gap-1.5">
+              {layerCompsOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+              Layer Comps ({activeDoc.layerComps?.length ?? 0})
+            </span>
+            <span className="text-[10px] font-normal text-zinc-400">States</span>
+          </button>
+          {layerCompsOpen && (
+            <div className="px-2 pb-2 space-y-1.5">
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={newCompName}
+                  onChange={(e) => setNewCompName(e.target.value)}
+                  placeholder="Comp name..."
+                  className="flex-1 px-2 py-1 rounded-sm bg-white dark:bg-[#19191b] border border-zinc-200 dark:border-[#3c3c40] text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    createLayerComp(newCompName || `Comp ${(activeDoc.layerComps?.length ?? 0) + 1}`);
+                    setNewCompName('');
+                  }}
+                  className="px-2 py-1 rounded-sm bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] whitespace-nowrap"
+                >
+                  + Capture Comp
+                </button>
+              </div>
+              {(activeDoc.layerComps?.length ?? 0) === 0 ? (
+                <div className="text-[10px] text-zinc-500 py-1 text-center">
+                  Save visibility &amp; opacity snapshots across variants.
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-28 overflow-y-auto">
+                  {activeDoc.layerComps!.map((comp) => (
+                    <div
+                      key={comp.id}
+                      className="flex items-center justify-between gap-1 px-2 py-1 rounded-sm bg-white dark:bg-[#1e1e22] border border-zinc-200 dark:border-[#333338]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyLayerComp(comp.id)}
+                        className="flex-1 text-left truncate text-[11px] font-medium hover:text-amber-500"
+                        title="Apply this Layer Comp state"
+                      >
+                        {comp.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyLayerComp(comp.id)}
+                        className="px-1.5 py-0.5 rounded-xs bg-sky-500/15 text-sky-500 hover:bg-sky-500 hover:text-white text-[10px] font-medium"
+                      >
+                        Apply
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete comp ${comp.name}`}
+                        onClick={() => deleteLayerComp(comp.id)}
+                        className="p-0.5 text-zinc-400 hover:text-rose-500"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1478,6 +1607,19 @@ export const LayersPanel: React.FC = () => {
             <Layers className="w-3.5 h-3.5 text-sky-400" />
             <span>{contextLayer.isSmartObject ? 'Smart Object Active' : 'Convert to Smart Object'}</span>
           </button>
+          {contextLayer.isSmartObject && (
+            <button
+              type="button"
+              onClick={() => {
+                openSmartObjectContents(contextLayer.id);
+                setContextMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center gap-2 font-medium"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Edit Smart Object Contents</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

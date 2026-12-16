@@ -13,7 +13,7 @@ import { CameraCaptureModal } from './components/CameraCaptureModal';
 import { LiquifyModal, NewDocumentModal, CanvasSizeModal, ImageSizeModal } from './components/PhotoshopModals';
 import { ResolutionEnhanceModal } from './components/ResolutionEnhanceModal';
 import { SelectAndMaskModal } from './components/SelectAndMaskModal';
-import { ColorRangeModal, MeshWarpModal } from './components/ColorRangeWarpModals';
+import { ColorRangeModal, ContentAwareScaleModal, MeshWarpModal } from './components/ColorRangeWarpModals';
 import { RawDevelopModal } from './components/RawDevelopModal';
 import { MultiPhotoMergeModal } from './components/MultiPhotoMergeModal';
 import { PrintModal } from './components/PrintModal';
@@ -41,6 +41,7 @@ const WorkspaceRouter: React.FC = () => {
       <CanvasSizeModal />
       <LiquifyModal />
       <MeshWarpModal />
+      <ContentAwareScaleModal />
       <ColorRangeModal />
       <SelectAndMaskModal />
       <RawDevelopModal />

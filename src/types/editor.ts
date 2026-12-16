@@ -27,7 +27,7 @@ export type ScreenDisplayMode = 'standard' | 'fullscreen-menus' | 'fullscreen';
 
 export type WorkspaceArrangement = 'single' | 'split-vertical';
 
-export type ProofProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'cmyk-sim';
+export type ProofProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'prophoto-rgb' | 'cmyk-sim' | 'cmyk-swop';
 
 export type AppLanguage = 'en' | 'bn' | 'es' | 'ar';
 
@@ -471,6 +471,9 @@ export interface LayerItem {
   textStrokeColor?: string;
   textStrokeWidth?: number;
   textWarp?: TextWarpMode;
+  textWarpAmount?: number; // -100 to 100
+  baselineShift?: number; // px offset (-40 to 40)
+  openTypeLigatures?: boolean;
   textPathId?: string;
   x?: number;
   y?: number;
@@ -484,9 +487,10 @@ export interface LayerItem {
   strokeAlign?: 'center' | 'inside' | 'outside';
   shapeCornerRadius?: number;
   shapeDashed?: boolean;
-  // Smart Object non-destructive preservation & Smart Filters stack
+  // Smart Object non-destructive preservation, nested sub-doc & Smart Filters stack
   isSmartObject?: boolean;
   smartOriginalDataUrl?: string;
+  smartObjectDoc?: SmartObjectPayload;
   smartFilters?: SmartFilterItem[];
   meshWarp?: MeshWarpGrid | null;
   // Photoshop Blend If range clipping
@@ -495,6 +499,33 @@ export interface LayerItem {
   adjustmentParams?: Partial<PresetParameters>;
   // Photoshop Layer Effects (fx)
   effects?: LayerEffects;
+}
+
+export interface SmartObjectPayload {
+  name: string;
+  width: number;
+  height: number;
+  originalDataUrl: string;
+  layers: LayerItem[];
+  activePresetId: string | null;
+  presetIntensity: number;
+  manualAdjustments: Partial<PresetParameters>;
+}
+
+export interface LayerCompItem {
+  id: string;
+  name: string;
+  comment?: string;
+  createdAt: number;
+  selectedLayerId: string;
+  snapshots: Array<{
+    layerId: string;
+    visible: boolean;
+    opacity: number;
+    blendMode: BlendMode;
+    x?: number;
+    y?: number;
+  }>;
 }
 
 export type DocumentUnit = 'px' | 'pt' | 'mm' | 'cm' | 'in';
@@ -576,7 +607,7 @@ export interface SavedSelectionChannel {
 }
 
 export interface ActionMacroStep {
-  kind: 'preset' | 'auto-enhance' | 'adjustment' | 'rotate';
+  kind: 'preset' | 'auto-enhance' | 'adjustment' | 'rotate' | 'smart-filter' | 'bit-depth' | 'blend-mode';
   label: string;
   payload: Record<string, unknown>;
 }
@@ -670,6 +701,7 @@ export interface PhotoDocument {
   savedChannels?: SavedSelectionChannel[];
   artboards?: ArtboardItem[];
   activeArtboardId?: string | null;
+  layerComps?: LayerCompItem[];
 }
 
 export interface CanvasClipboardData {

@@ -2,12 +2,14 @@ import React from 'react';
 import { AlertTriangle, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { rgbToHsbCmyk } from '../services/pixelTools';
+import { estimateTilePyramidGeometry } from '../services/tileCanvasEngine';
 
 export const PropertiesPanel: React.FC = () => {
   const { activeDoc, activePreset, updateLayerProps, invertLayerMask } = useEditor();
   if (!activeDoc) return null;
 
   const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+  const tileStats = estimateTilePyramidGeometry(activeDoc.width, activeDoc.height);
 
   return (
     <div className="p-3 space-y-4 text-xs overflow-y-auto h-full">
@@ -22,6 +24,12 @@ export const PropertiesPanel: React.FC = () => {
             <span>Dimensions</span>
             <span className="font-mono-nums text-zinc-800 dark:text-zinc-200">
               {activeDoc.width} × {activeDoc.height} · {activeDoc.bitDepth ?? 8}-bit
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Tile Cache</span>
+            <span className="font-mono-nums text-zinc-800 dark:text-zinc-200">
+              {tileStats.tileSize}px · {tileStats.cols}×{tileStats.rows} ({tileStats.mipLevels} Mip)
             </span>
           </div>
           <div className="flex justify-between">
@@ -370,6 +378,80 @@ export const PropertiesPanel: React.FC = () => {
                   </select>
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    Baseline Shift ({selectedLayer.baselineShift ?? 0}px)
+                  </label>
+                  <input
+                    aria-label="Text Baseline Shift"
+                    type="range"
+                    min={-40}
+                    max={40}
+                    value={selectedLayer.baselineShift ?? 0}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { baselineShift: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-500 mb-1">
+                    Warp Strength ({selectedLayer.textWarpAmount ?? 50}%)
+                  </label>
+                  <input
+                    aria-label="Text Warp Strength"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={selectedLayer.textWarpAmount ?? 50}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { textWarpAmount: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {selectedLayer.type === 'adjustment' && (
+            <div className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/70 space-y-2">
+              <div className="font-semibold text-[11px] text-zinc-800 dark:text-zinc-200">
+                Adjustment Layer Controls
+              </div>
+              {([
+                ['exposure', 'Exposure', -100, 100],
+                ['contrast', 'Contrast', -100, 100],
+                ['saturation', 'Saturation', -100, 100],
+                ['temperature', 'Temperature', -100, 100],
+              ] as const).map(([key, label, minV, maxV]) => {
+                const val = selectedLayer.adjustmentParams?.[key] ?? 0;
+                return (
+                  <label key={key} className="block space-y-0.5">
+                    <div className="flex justify-between text-[11px] text-zinc-500">
+                      <span>{label}</span>
+                      <span className="font-mono-nums">{val}</span>
+                    </div>
+                    <input
+                      aria-label={`Adjustment Layer ${label}`}
+                      type="range"
+                      min={minV}
+                      max={maxV}
+                      value={val}
+                      onChange={(e) =>
+                        updateLayerProps(selectedLayer.id, {
+                          adjustmentParams: {
+                            ...(selectedLayer.adjustmentParams ?? {}),
+                            [key]: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full studio-slider"
+                    />
+                  </label>
+                );
+              })}
             </div>
           )}
 

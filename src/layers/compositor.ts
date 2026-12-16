@@ -20,6 +20,7 @@ import {
   applyIccColorProfileToPixels,
   computeGamutWarningOverlayBuffer,
 } from '../services/proFormats';
+import { applyFloatLinearGradingBuffer } from '../services/colorManagement';
 import {
   applySmartFiltersBuffer,
   blendRgbaBuffersWithBlendIf,
@@ -128,6 +129,8 @@ function buildLayerRenderSig(layer: LayerItem): string {
     text: layer.textContent,
     fontSize: layer.fontSize,
     textColor: layer.textColor,
+    baselineShift: layer.baselineShift,
+    textWarpAmount: layer.textWarpAmount,
     textPathId: layer.textPathId,
     shapeKind: layer.shapeKind,
     fillColor: layer.fillColor,
@@ -395,6 +398,8 @@ function renderTextLayerToContext(
   const strokeW = Math.max(0, layer.textStrokeWidth ?? 0) * scale;
   const strokeCol = layer.textStrokeColor ?? '#000000';
   const warpMode = layer.textWarp ?? 'none';
+  const warpFactor = ((layer.textWarpAmount ?? 55) / 55);
+  const baselineOffsetPx = -((layer.baselineShift ?? 0) * scale);
   const boundPath = layer.textPathId ? savedPaths?.find((p) => p.id === layer.textPathId) : undefined;
 
   drawRotated(tx, ty, () => {
@@ -465,7 +470,7 @@ function renderTextLayerToContext(
 
     const totalH = (lines.length - 1) * lHeight;
     lines.forEach((line, idx) => {
-      const ly = ty - totalH / 2 + idx * lHeight;
+      const ly = ty - totalH / 2 + idx * lHeight + baselineOffsetPx;
       let measuredLineW = lCtx.measureText(line).width;
 
       if (warpMode !== 'none' && line.length > 0) {
@@ -486,19 +491,19 @@ function renderTextLayerToContext(
           let rot = 0;
 
           if (warpMode === 'arc') {
-            const radius = Math.max(fSize * 2.2, totalTrackW * 0.85);
-            const theta = centerOffset / radius;
+            const radius = Math.max(fSize * 2.2, totalTrackW * 0.85) / Math.max(0.25, Math.abs(warpFactor));
+            const theta = (centerOffset / radius) * Math.sign(warpFactor || 1);
             gx = tx + Math.sin(theta) * radius;
-            gy = ly + (radius - Math.cos(theta) * radius) * 0.72 - fSize * 0.35;
+            gy = ly + (radius - Math.cos(theta) * radius) * 0.72 * Math.sign(warpFactor || 1) - fSize * 0.35;
             rot = theta * 0.85;
           } else if (warpMode === 'wave') {
-            const amp = fSize * 0.38;
+            const amp = fSize * 0.38 * warpFactor;
             gy = ly + Math.sin(norm * Math.PI) * amp;
-            rot = Math.cos(norm * Math.PI) * 0.22;
+            rot = Math.cos(norm * Math.PI) * 0.22 * warpFactor;
           } else if (warpMode === 'flag') {
-            const amp = fSize * 0.44;
+            const amp = fSize * 0.44 * warpFactor;
             gy = ly + Math.sin(norm * Math.PI * 1.35) * amp;
-            rot = Math.cos(norm * Math.PI * 1.35) * 0.26;
+            rot = Math.cos(norm * Math.PI * 1.35) * 0.26 * warpFactor;
           }
 
           lCtx.save();
@@ -885,14 +890,23 @@ export async function renderDocumentToCanvas(
 
     if (cancelSignal?.cancelled) return;
 
-    // Apply Photoshop RGB Channel Visibility Toggle OR Soft Proof Profile Simulation OR CMYK Gamut Warning
+    // Apply True 16/32-bit Float Linear Dithered Pass OR Channel Visibility OR Soft Proof OR CMYK Gamut Warning
+    const needsBitDepthFloatPass = (options.bitDepth ?? 8) >= 16;
     const needsChannelMask =
       channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
     const needsProof = proofProfile && proofProfile !== 'srgb';
 
-    if (needsChannelMask || needsProof || showGamutWarning) {
+    if (needsBitDepthFloatPass || needsChannelMask || needsProof || showGamutWarning) {
       const imgData = workCtx.getImageData(0, 0, renderW, renderH);
-      const d = imgData.data;
+      let d = imgData.data;
+
+      if (needsBitDepthFloatPass) {
+        const floatOut = applyFloatLinearGradingBuffer(d, renderW, renderH, {
+          bitDepth: options.bitDepth ?? 16,
+          highlightCompress: options.bitDepth === 32 ? 0.14 : 0.06,
+        });
+        d.set(floatOut);
+      }
 
       if (showGamutWarning) {
         const { buffer: gamutOverlay } = computeGamutWarningOverlayBuffer(d, renderW, renderH);

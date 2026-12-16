@@ -63,13 +63,13 @@ export const ExportModal: React.FC = () => {
     if (!exportModalOpen || !activeDoc) return;
     const pixels = (customWidth || activeDoc.width) * (customHeight || activeDoc.height);
     const bytesPerPixel =
-      format === 'bmp' || format === 'tiff' || format === 'psd'
-        ? 3
-        : format === 'png'
-          ? 1.4
-        : format === 'svg' || format === 'dxf'
-            ? 0.45
-            : format === 'pdf'
+      format === 'hdr'
+        ? 4
+        : format === 'bmp' || format === 'tiff' || format === 'psd'
+          ? 3
+          : format === 'png'
+            ? 1.4
+            : format === 'svg' || format === 'dxf' || format === 'pdf'
               ? 0.45
               : (quality / 100) * 0.48;
     setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel) / 1024)));
@@ -159,8 +159,8 @@ export const ExportModal: React.FC = () => {
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">
               File Format
             </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg', 'dxf'] as ExportFormat[]).map((f) => (
+            <div className="grid grid-cols-5 gap-1.5">
+              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg', 'dxf', 'hdr'] as ExportFormat[]).map((f) => (
                 <button
                   type="button"
                   key={f}
@@ -190,8 +190,9 @@ export const ExportModal: React.FC = () => {
                   setSelectedArtboardId(id);
                   const found = activeDoc.artboards?.find((ab) => ab.id === id);
                   if (found) {
-                    setCustomWidth(Math.max(16, Math.round(found.width * activeDoc.width)));
-                    setCustomHeight(Math.max(16, Math.round(found.height * activeDoc.height)));
+                    const isNorm = found.width <= 1 && found.height <= 1;
+                    setCustomWidth(Math.max(16, Math.round(isNorm ? found.width * activeDoc.width : found.width)));
+                    setCustomHeight(Math.max(16, Math.round(isNorm ? found.height * activeDoc.height : found.height)));
                   } else {
                     setCustomWidth(activeDoc.width);
                     setCustomHeight(activeDoc.height);
@@ -200,11 +201,16 @@ export const ExportModal: React.FC = () => {
                 className="w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 text-xs"
               >
                 <option value="">Entire Document ({activeDoc.width}×{activeDoc.height})</option>
-                {activeDoc.artboards?.map((ab) => (
-                  <option key={ab.id} value={ab.id}>
-                    {ab.name} ({Math.round(ab.width * activeDoc.width)}×{Math.round(ab.height * activeDoc.height)})
-                  </option>
-                ))}
+                {activeDoc.artboards?.map((ab) => {
+                  const isNorm = ab.width <= 1 && ab.height <= 1;
+                  const aw = isNorm ? Math.round(ab.width * activeDoc.width) : Math.round(ab.width);
+                  const ah = isNorm ? Math.round(ab.height * activeDoc.height) : Math.round(ab.height);
+                  return (
+                    <option key={ab.id} value={ab.id}>
+                      {ab.name} ({aw}×{ah})
+                    </option>
+                  );
+                })}
               </select>
             </div>
           )}
@@ -372,7 +378,9 @@ export const ExportModal: React.FC = () => {
                     <option value="srgb">sRGB IEC61966-2.1</option>
                     <option value="display-p3">Display P3 Wide Gamut</option>
                     <option value="adobe-rgb">Adobe RGB (1998)</option>
+                    <option value="prophoto-rgb">ProPhoto RGB (ROMM)</option>
                     <option value="cmyk-fogra39">Coated CMYK FOGRA39</option>
+                    <option value="cmyk-swop">US Web Coated (SWOP) v2</option>
                   </select>
                 </div>
                 <div>

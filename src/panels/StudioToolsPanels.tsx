@@ -275,8 +275,8 @@ export const PathsPanel: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="grid grid-cols-3 gap-1">
-            {(['unite', 'subtract', 'intersect'] as const).map((op) => (
+          <div className="grid grid-cols-4 gap-1">
+            {(['unite', 'subtract', 'intersect', 'exclude'] as const).map((op) => (
               <button
                 key={op}
                 type="button"

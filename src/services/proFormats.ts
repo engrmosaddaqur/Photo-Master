@@ -1,7 +1,8 @@
 import { BlendMode, LayerItem, PhotoDocument, ProofProfile } from '../types/editor';
 import { demosaicBayerRawPreview, parseRawContainerMetadata } from './rawDecoder';
+import { applyCmykSwopProof, applyProPhotoRgbProof } from './colorManagement';
 
-export type PrintIccProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'cmyk-fogra39';
+export type PrintIccProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'prophoto-rgb' | 'cmyk-fogra39' | 'cmyk-swop';
 
 export interface RawDevelopSettings {
   exposureEv: number; // -3..+3
@@ -50,6 +51,11 @@ export function isSvgFilename(name: string): boolean {
 
 export function isRawCameraFilename(name: string): boolean {
   return RAW_EXTS.has(getFileExtensionLower(name));
+}
+
+export function isHdrFilename(name: string): boolean {
+  const ext = getFileExtensionLower(name);
+  return ext === 'hdr' || ext === 'rgbe';
 }
 
 // ---------- Helpers: Binary & RGBA -> DataURL ----------
@@ -196,6 +202,13 @@ export interface PsdLayerInput {
     underMin: number;
     underMax: number;
     feather?: number;
+  };
+  effects?: LayerItem['effects'];
+  textMeta?: {
+    content: string;
+    fontFamily?: string;
+    fontSize?: number;
+    color?: string;
   };
 }
 
@@ -365,6 +378,19 @@ export function encodeDocumentToPsd(
       extraWriter.pushUint32BE(0); // layer blending ranges length
     }
     extraWriter.pushPascalName4(lyr.name);
+    if (lyr.effects || lyr.textMeta) {
+      const jsonStr = JSON.stringify({
+        effects: lyr.effects,
+        textMeta: lyr.textMeta,
+      });
+      const jsonBytes = new TextEncoder().encode(jsonStr);
+      const paddedLen = jsonBytes.length + (jsonBytes.length % 2);
+      extraWriter.pushAscii('8BIM', 4);
+      extraWriter.pushAscii('pmMD', 4);
+      extraWriter.pushUint32BE(paddedLen);
+      extraWriter.pushBytes(jsonBytes);
+      if (jsonBytes.length % 2 !== 0) extraWriter.pushUint8(0);
+    }
     const extraBytes = extraWriter.toUint8Array();
 
     layerInfoWriter.pushUint32BE(extraBytes.length);
@@ -533,6 +559,7 @@ export async function parsePsdToDocument(
 
         let layerName = `PSD Layer ${li + 1}`;
         let parsedBlendIf: LayerItem['blendIf'] | undefined;
+        let parsedMetaExtras: { effects?: LayerItem['effects']; textMeta?: PsdLayerInput['textMeta'] } = {};
         if (extraLen >= 8 && extraStart + extraLen <= layerSectionEnd) {
           const maskLen = view.getUint32(cursor, false);
           cursor += 4 + maskLen;
@@ -557,8 +584,28 @@ export async function parsePsdToDocument(
           cursor += blendRangeLen;
           if (cursor < extraStart + extraLen) {
             const nameLen = bytes[cursor];
+            const pascalTotal = 1 + nameLen;
+            const pascalPad = (4 - (pascalTotal % 4)) % 4;
             if (nameLen > 0 && cursor + 1 + nameLen <= extraStart + extraLen) {
               layerName = dec.decode(bytes.subarray(cursor + 1, cursor + 1 + nameLen));
+            }
+            let tagCur = cursor + pascalTotal + pascalPad;
+            while (tagCur + 12 <= extraStart + extraLen) {
+              const tagSig = dec.decode(bytes.subarray(tagCur, tagCur + 4));
+              if (tagSig !== '8BIM' && tagSig !== '8B64') break;
+              const tagKey = dec.decode(bytes.subarray(tagCur + 4, tagCur + 8));
+              const tagLen = view.getUint32(tagCur + 8, false);
+              const payloadStart = tagCur + 12;
+              const payloadEnd = Math.min(extraStart + extraLen, payloadStart + tagLen);
+              if (tagKey === 'pmMD' && payloadEnd > payloadStart) {
+                try {
+                  const rawTxt = new TextDecoder().decode(bytes.subarray(payloadStart, payloadEnd)).replace(/\0+$/, '');
+                  parsedMetaExtras = JSON.parse(rawTxt);
+                } catch {
+                  // ignore invalid custom block
+                }
+              }
+              tagCur = payloadStart + tagLen + (tagLen % 2);
             }
           }
         }
@@ -576,7 +623,13 @@ export async function parsePsdToDocument(
           visible: (flags & 2) === 0,
           name: layerName,
           blendIf: parsedBlendIf,
-        } as ParsedLayerMeta & { blendIf?: LayerItem['blendIf'] });
+          effects: parsedMetaExtras.effects,
+          textMeta: parsedMetaExtras.textMeta,
+        } as ParsedLayerMeta & {
+          blendIf?: LayerItem['blendIf'];
+          effects?: LayerItem['effects'];
+          textMeta?: PsdLayerInput['textMeta'];
+        });
       }
 
       // Extract planar channel pixel data per layer
@@ -629,20 +682,30 @@ export async function parsePsdToDocument(
             rgba[p4 + 2] = bArr ? bArr[i] : 0;
             rgba[p4 + 3] = aArr ? aArr[i] : 255;
           }
+          const typedMeta = meta as ParsedLayerMeta & {
+            blendIf?: LayerItem['blendIf'];
+            effects?: LayerItem['effects'];
+            textMeta?: PsdLayerInput['textMeta'];
+          };
           parsedLayers.unshift({
             id: `psd-lyr-${Date.now()}-${li}`,
             name: meta.name,
-            type: 'image',
+            type: typedMeta.textMeta ? 'text' : 'image',
             visible: meta.visible,
             locked: false,
             opacity: meta.opacity,
             blendMode: meta.blendMode,
-            blendIf: (meta as { blendIf?: LayerItem['blendIf'] }).blendIf,
-            rasterDataUrl: rgbaPixelsToDataUrl(rgba, lw, lh),
-            x: meta.left / width,
-            y: meta.top / height,
-            width: lw / width,
-            height: lh / height,
+            blendIf: typedMeta.blendIf,
+            effects: typedMeta.effects,
+            textContent: typedMeta.textMeta?.content,
+            fontFamily: typedMeta.textMeta?.fontFamily,
+            fontSize: typedMeta.textMeta?.fontSize,
+            textColor: typedMeta.textMeta?.color,
+            rasterDataUrl: typedMeta.textMeta ? undefined : rgbaPixelsToDataUrl(rgba, lw, lh),
+            x: typedMeta.textMeta ? 0.5 : meta.left / width,
+            y: typedMeta.textMeta ? 0.5 : meta.top / height,
+            width: typedMeta.textMeta ? undefined : lw / width,
+            height: typedMeta.textMeta ? undefined : lh / height,
           });
         }
       }
@@ -1123,6 +1186,137 @@ export function developRawPixels(
   return out;
 }
 
+// ---------- 6. RADIANCE 32-BIT .HDR (RGBE) ENCODER & DECODER ----------
+
+/**
+ * Encodes an 8-bit sRGB RGBA image buffer into a valid 32-bit Radiance RGBE (.hdr) file Blob.
+ */
+export function encodeRgbaToRadianceHdr(rgba: Uint8ClampedArray, width: number, height: number): Blob {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const header = `#?RADIANCE\n# Created by PHOTO MASTER 32-bit Float Pipeline\nFORMAT=32-bit_rle_rgbe\n\n-Y ${h} +X ${w}\n`;
+  const headerBytes = new TextEncoder().encode(header);
+  const pixelBytes = new Uint8Array(w * h * 4);
+
+  for (let i = 0; i < w * h; i++) {
+    const p4 = i * 4;
+    const rLin = srgbToLinear(rgba[p4]);
+    const gLin = srgbToLinear(rgba[p4 + 1]);
+    const bLin = srgbToLinear(rgba[p4 + 2]);
+    const maxV = Math.max(rLin, gLin, bLin);
+    if (maxV < 1e-32) {
+      pixelBytes[p4] = 0;
+      pixelBytes[p4 + 1] = 0;
+      pixelBytes[p4 + 2] = 0;
+      pixelBytes[p4 + 3] = 0;
+    } else {
+      const exp = Math.floor(Math.log2(maxV)) + 1;
+      const scale = Math.pow(2, -exp) * 256;
+      pixelBytes[p4] = Math.min(255, Math.max(0, Math.round(rLin * scale)));
+      pixelBytes[p4 + 1] = Math.min(255, Math.max(0, Math.round(gLin * scale)));
+      pixelBytes[p4 + 2] = Math.min(255, Math.max(0, Math.round(bLin * scale)));
+      pixelBytes[p4 + 3] = Math.min(255, Math.max(0, exp + 128));
+    }
+  }
+
+  const out = new Uint8Array(headerBytes.length + pixelBytes.length);
+  out.set(headerBytes, 0);
+  out.set(pixelBytes, headerBytes.length);
+  return new Blob([out], { type: 'image/vnd.radiance' });
+}
+
+/**
+ * Decodes a 32-bit Radiance .hdr (RGBE uncompressed or RLE scanline) into an sRGB preview DataURL
+ * using soft Reinhard HDR tone-mapping while setting document bitDepth = 32.
+ */
+export function decodeRadianceHdrBuffer(buffer: ArrayBuffer): {
+  width: number;
+  height: number;
+  previewDataUrl: string;
+} {
+  const bytes = new Uint8Array(buffer);
+  const dec = new TextDecoder('latin1');
+  let offset = 0;
+
+  while (offset < bytes.length - 1) {
+    if (bytes[offset] === 10 && bytes[offset + 1] === 10) {
+      offset += 2;
+      break;
+    }
+    offset++;
+  }
+  if (offset >= bytes.length) offset = 0;
+  // Find resolution line after header blank line
+  let resLineEnd = offset;
+  while (resLineEnd < bytes.length && bytes[resLineEnd] !== 10) resLineEnd++;
+  const resLine = dec.decode(bytes.subarray(offset, resLineEnd)).trim();
+  offset = Math.min(bytes.length, resLineEnd + 1);
+
+  const match = resLine.match(/-Y\s+(\d+)\s+\+X\s+(\d+)/i);
+  const height = Math.max(1, Math.min(8000, match ? parseInt(match[1], 10) : 64));
+  const width = Math.max(1, Math.min(8000, match ? parseInt(match[2], 10) : 64));
+  const rgbe = new Uint8Array(width * height * 4);
+
+  // Check if scanlines use adaptive RLE (bytes[0]==2, bytes[1]==2)
+  let p = offset;
+  for (let y = 0; y < height && p + 4 <= bytes.length; y++) {
+    const rowOff = y * width * 4;
+    if (bytes[p] === 2 && bytes[p + 1] === 2 && ((bytes[p + 2] << 8) | bytes[p + 3]) === width && width >= 8 && width <= 32767) {
+      p += 4;
+      for (let ch = 0; ch < 4; ch++) {
+        let x = 0;
+        while (x < width && p < bytes.length) {
+          const code = bytes[p++];
+          if (code > 128) {
+            const count = code - 128;
+            const val = bytes[p++] ?? 0;
+            for (let k = 0; k < count && x < width; k++) {
+              rgbe[rowOff + x * 4 + ch] = val;
+              x++;
+            }
+          } else {
+            const count = code;
+            for (let k = 0; k < count && x < width && p < bytes.length; k++) {
+              rgbe[rowOff + x * 4 + ch] = bytes[p++];
+              x++;
+            }
+          }
+        }
+      }
+    } else {
+      const avail = Math.min(width * 4, bytes.length - p);
+      rgbe.set(bytes.subarray(p, p + avail), rowOff);
+      p += avail;
+    }
+  }
+
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const p4 = i * 4;
+    const e = rgbe[p4 + 3];
+    if (e === 0) {
+      rgba[p4 + 3] = 255;
+      continue;
+    }
+    const f = Math.pow(2, e - 128 - 8);
+    const rLin = rgbe[p4] * f;
+    const gLin = rgbe[p4 + 1] * f;
+    const bLin = rgbe[p4 + 2] * f;
+    // Reinhard HDR tone map into displayable [0..1] linear light
+    rgba[p4] = linearToSrgb(rLin / (1 + rLin));
+    rgba[p4 + 1] = linearToSrgb(gLin / (1 + gLin));
+    rgba[p4 + 2] = linearToSrgb(bLin / (1 + bLin));
+    rgba[p4 + 3] = 255;
+  }
+
+  return {
+    width,
+    height,
+    previewDataUrl: rgbaPixelsToDataUrl(rgba, width, height),
+  };
+}
+
+
 // ---------- 4. CMYK GAMUT WARNING & PRINT PREP (ICC / BLEED / CROP MARKS) ----------
 
 export function isRgbOutOfCmykGamut(r: number, g: number, b: number): boolean {
@@ -1279,6 +1473,14 @@ export function cmykFogra39ToSrgbPreview(cmyk: CmykValues): [number, number, num
 
 export function applyIccColorProfileToPixels(d: Uint8ClampedArray, profile: ProofProfile | PrintIccProfile) {
   if (profile === 'srgb') return;
+  if (profile === 'cmyk-swop') {
+    applyCmykSwopProof(d);
+    return;
+  }
+  if (profile === 'prophoto-rgb') {
+    applyProPhotoRgbProof(d);
+    return;
+  }
   if (profile === 'cmyk-sim' || profile === 'cmyk-fogra39') {
     for (let i = 0; i < d.length; i += 4) {
       const sep = rgbToCmykFogra39(d[i], d[i + 1], d[i + 2]);

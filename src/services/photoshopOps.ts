@@ -652,7 +652,7 @@ function ramerDouglasPeucker(
 export function combineVectorPathsBoolean(
   pointsA: BezierAnchor[],
   pointsB: BezierAnchor[],
-  op: 'unite' | 'subtract' | 'intersect',
+  op: 'unite' | 'subtract' | 'intersect' | 'exclude',
   gridSize = 140
 ): BezierAnchor[] {
   const maskA = rasterizeBezierSelectionMask(pointsA, true, gridSize, gridSize);
@@ -664,6 +664,7 @@ export function combineVectorPathsBoolean(
     let hit = false;
     if (op === 'unite') hit = Boolean(maskA[i] || maskB[i]);
     else if (op === 'subtract') hit = Boolean(maskA[i] && !maskB[i]);
+    else if (op === 'exclude') hit = Boolean(maskA[i]) !== Boolean(maskB[i]);
     else hit = Boolean(maskA[i] && maskB[i]);
     if (hit) {
       combined[i] = 1;

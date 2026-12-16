@@ -531,8 +531,13 @@ export const DesktopWorkspace: React.FC = () => {
     setSelectAndMaskModalOpen,
     setColorRangeModalOpen,
     setMeshWarpModalOpen,
+    setContentAwareScaleModalOpen,
     setDocumentBitDepth,
     setMultiMergeModalOpen,
+    smartObjectSession,
+    saveAndCloseSmartObjectSession,
+    cancelSmartObjectSession,
+    addAdjustmentLayerPreset,
     addArtboard,
     selectArtboard,
     deleteArtboard,
@@ -709,6 +714,7 @@ export const DesktopWorkspace: React.FC = () => {
           : []),
         { label: 'Clear Selection Pixels', shortcut: 'Del', action: () => { void clearSelectionPixels().then((ok) => { if (ok && selection) setSelection(null); }); close(); } },
         { label: 'Free Transform Layer', shortcut: 'Ctrl+T', dividerBefore: true, checked: freeTransformActive, action: () => { setFreeTransformActive(!freeTransformActive); close(); } },
+        { label: 'Content-Aware Scale...', shortcut: 'Alt+Shift+Ctrl+C', action: () => { setContentAwareScaleModalOpen(true); close(); } },
         { label: 'Mesh & Puppet Warp Studio...', shortcut: 'Ctrl+Alt+W', action: () => { setMeshWarpModalOpen(true); close(); } },
         { label: 'Layer via Copy', shortcut: 'Ctrl+J', action: () => { void copySelectionToLayer(); close(); } },
         { label: 'Layer via Cut', shortcut: 'Ctrl+Shift+J', action: () => { void cutSelectionToLayer(); close(); } },
@@ -757,7 +763,10 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Place & Stack Images...', dividerBefore: true, action: () => { placeLayerInputRef.current?.click(); close(); } },
         { label: 'New Paint Layer', action: () => { addLayer('paint'); setRightPanelTab('layers'); close(); } },
         { label: 'New Text Layer', action: () => { addLayer('text', { textContent: 'PHOTO MASTER', textColor: '#ffffff', fontSize: 48, x: 0.5, y: 0.8 }); close(); } },
-        { label: 'New Adjustment Layer', action: () => { addLayer('adjustment', { name: 'Exposure Lift', adjustmentParams: { exposure: 10 } }); close(); } },
+        { label: 'New Adjustment Layer: Curves', action: () => { addAdjustmentLayerPreset('curves'); setRightPanelTab('properties'); close(); } },
+        { label: 'New Adjustment Layer: Levels', action: () => { addAdjustmentLayerPreset('levels'); setRightPanelTab('properties'); close(); } },
+        { label: 'New Adjustment Layer: Hue/Saturation', action: () => { addAdjustmentLayerPreset('hue-sat'); setRightPanelTab('properties'); close(); } },
+        { label: 'New Adjustment Layer: Black & White', action: () => { addAdjustmentLayerPreset('bw'); setRightPanelTab('properties'); close(); } },
         { label: 'Duplicate Active Layer', shortcut: 'Ctrl+J', dividerBefore: true, action: () => { if (activeDoc) duplicateLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Convert to Smart Object', action: () => { if (activeDoc) convertLayerToSmartObject(activeDoc.selectedLayerId); close(); } },
         { label: 'Create / Release Clipping Mask', action: () => { if (activeDoc) toggleClippingMask(activeDoc.selectedLayerId); close(); } },
@@ -819,7 +828,9 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Soft Proof: sRGB (Web Standard)', dividerBefore: true, checked: proofProfile === 'srgb', action: () => { setProofProfile('srgb'); close(); } },
         { label: 'Soft Proof: Display P3', checked: proofProfile === 'display-p3', action: () => { setProofProfile('display-p3'); close(); } },
         { label: 'Soft Proof: Adobe RGB', checked: proofProfile === 'adobe-rgb', action: () => { setProofProfile('adobe-rgb'); close(); } },
+        { label: 'Soft Proof: ProPhoto RGB (ROMM)', checked: proofProfile === 'prophoto-rgb', action: () => { setProofProfile('prophoto-rgb'); close(); } },
         { label: 'Soft Proof: CMYK Press Sim', checked: proofProfile === 'cmyk-sim', action: () => { setProofProfile('cmyk-sim'); close(); } },
+        { label: 'Soft Proof: US SWOP v2 CMYK', checked: proofProfile === 'cmyk-swop', action: () => { setProofProfile('cmyk-swop'); close(); } },
         { label: 'CMYK Gamut Warning', checked: showGamutWarning, action: () => { setShowGamutWarning(!showGamutWarning); close(); } },
         { label: 'Channels: Show All RGB', dividerBefore: true, action: () => { setChannelVisibility({ r: true, g: true, b: true }); close(); } },
         { label: 'Channels: Solo Red / Green / Blue', action: () => { setChannelVisibility({ r: !channelVisibility.r || (channelVisibility.r && channelVisibility.g), g: false, b: false }); setRightPanelTab('channels'); close(); } },
@@ -3010,6 +3021,30 @@ export const DesktopWorkspace: React.FC = () => {
 
         {/* CENTER DOCUMENT TABS + CANVAS + OPTIONAL TEMPLATE DRAWER */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-zinc-200 dark:bg-[#1c1c1e]">
+          {smartObjectSession && (
+            <div className="px-3 py-1.5 bg-sky-500/15 border-b border-sky-500/40 flex items-center justify-between gap-3 shrink-0 text-xs">
+              <div className="flex items-center gap-2 text-sky-600 dark:text-sky-300 font-medium truncate">
+                <span>Editing Smart Object Contents:</span>
+                <strong className="truncate">{smartObjectSession.layerName}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={cancelSmartObjectSession}
+                  className="px-2.5 py-0.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-[11px] font-medium hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveAndCloseSmartObjectSession()}
+                  className="px-2.5 py-0.5 rounded-sm bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-semibold"
+                >
+                  Save &amp; Return
+                </button>
+              </div>
+            </div>
+          )}
           {/* Photoshop Document Tab Bar */}
           <div className="h-7 px-1.5 flex items-center gap-0.5 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-100 dark:bg-[#1e1e21] overflow-x-auto shrink-0 select-none">
             {documents.map((doc) => {
@@ -3453,28 +3488,34 @@ export const DesktopWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const order: ProofProfile[] = ['srgb', 'display-p3', 'adobe-rgb', 'cmyk-sim'];
+                const order: ProofProfile[] = ['srgb', 'display-p3', 'adobe-rgb', 'prophoto-rgb', 'cmyk-sim', 'cmyk-swop'];
                 const next = order[(order.indexOf(proofProfile) + 1) % order.length];
                 setProofProfile(next);
               }}
               title="Click to cycle Soft Proof Color Profile"
               className={`px-1.5 py-0.5 rounded-xs text-[10px] font-sans font-semibold transition-colors ${
-                proofProfile === 'cmyk-sim'
+                proofProfile === 'cmyk-sim' || proofProfile === 'cmyk-swop'
                   ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40'
-                  : proofProfile === 'adobe-rgb'
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                    : proofProfile === 'display-p3'
-                      ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
-                      : 'text-zinc-500 hover:text-sky-500'
+                  : proofProfile === 'prophoto-rgb'
+                    ? 'bg-violet-500/20 text-violet-400 border border-violet-500/40'
+                    : proofProfile === 'adobe-rgb'
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                      : proofProfile === 'display-p3'
+                        ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
+                        : 'text-zinc-500 hover:text-sky-500'
               }`}
             >
-              {proofProfile === 'cmyk-sim'
-                ? 'Proof: CMYK'
-                : proofProfile === 'adobe-rgb'
-                  ? 'Proof: AdobeRGB'
-                  : proofProfile === 'display-p3'
-                    ? 'Proof: P3'
-                    : 'sRGB'}
+              {proofProfile === 'cmyk-swop'
+                ? 'Proof: SWOP v2'
+                : proofProfile === 'cmyk-sim'
+                  ? 'Proof: CMYK'
+                  : proofProfile === 'prophoto-rgb'
+                    ? 'Proof: ProPhoto'
+                    : proofProfile === 'adobe-rgb'
+                      ? 'Proof: AdobeRGB'
+                      : proofProfile === 'display-p3'
+                        ? 'Proof: P3'
+                        : 'sRGB'}
             </button>
             <button
               type="button"
