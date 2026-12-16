@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [ main, master ]
 
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -90,7 +94,21 @@ jobs:
             Write-Error "Failed to locate compiled Windows executable under $releaseDir"
             exit 1
           }
+
+          $setupHash = (Get-FileHash "PHOTO-MASTER-Setup.exe" -Algorithm SHA256).Hash.ToLower()
+          $portableHash = (Get-FileHash "PHOTO-MASTER-Portable.exe" -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$setupHash  PHOTO-MASTER-Setup.exe"
+            "$portableHash  PHOTO-MASTER-Portable.exe"
+          ) | Set-Content -Path "PHOTO-MASTER-Windows.sha256" -Encoding ascii
+
           Get-Item PHOTO-MASTER-*.exe | Format-Table Name, Length
+          @(
+            "### Windows Desktop Executables Ready"
+            "- Artifact: ``PHOTO-MASTER-Windows``"
+            "- Installer: ``PHOTO-MASTER-Setup.exe`` ($([math]::Round((Get-Item 'PHOTO-MASTER-Setup.exe').Length / 1MB, 2)) MB) — ``$setupHash``"
+            "- Portable: ``PHOTO-MASTER-Portable.exe`` ($([math]::Round((Get-Item 'PHOTO-MASTER-Portable.exe').Length / 1MB, 2)) MB) — ``$portableHash``"
+          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
 
       - name: Upload PHOTO-MASTER-Setup.exe artifact
         uses: actions/upload-artifact@v4
@@ -99,4 +117,6 @@ jobs:
           path: |
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe
+            PHOTO-MASTER-Windows.sha256
           if-no-files-found: error
+          retention-days: 90

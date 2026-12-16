@@ -1,18 +1,35 @@
-name: Release PHOTO MASTER (Android + Windows)
+name: Release PHOTO MASTER (Android APK + Windows EXE)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag version (e.g. v1.0.0)'
+        description: 'Release tag (use "latest" to update rolling download release, or e.g. v1.0.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'latest'
+      android_build_type:
+        description: 'Android APK build type when keystore secrets are not configured'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
   push:
+    branches: [ main, master ]
     tags:
       - 'v*'
 
+concurrency:
+  group: release-photomaster-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
 jobs:
   test:
+    name: Validate Lint, Tests & Production Web Bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,12 +37,13 @@ jobs:
         with:
           node-version: 22
       - run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
       - run: npm run lint
       - run: npm test -- --testTimeout=30000
       - run: npm run build
 
   android:
+    name: Build Android APK
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -40,11 +58,22 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-release-${{ runner.os }}-${{ hashFiles('capacitor.config.json', 'android/app/build.gradle') }}
+          restore-keys: |
+            gradle-release-${{ runner.os }}-
       - uses: android-actions/setup-android@v3
-      - name: Accept Android SDK licenses
+      - name: Install Android SDK Platform 35 & accept licenses
         run: |
+          set -euo pipefail
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           fi
       - name: Prepare Capacitor Android & Build APK
         env:
@@ -54,6 +83,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_BUILD_TYPE: ${{ inputs.android_build_type }}
         run: |
           set -euo pipefail
           npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
@@ -92,14 +122,19 @@ jobs:
           fi
           LOGO_SRC="public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png"
           if [ -f "$LOGO_SRC" ]; then
-            for entry in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            mkdir -p android/app/src/main/res/values
+            node -e 'require("fs").writeFileSync("android/app/src/main/res/values/ic_launcher_background.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n");'
+            for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
               DENSITY="${entry%%:*}"
-              SIZE="${entry##*:}"
+              REST="${entry#*:}"
+              LEGACY_SIZE="${REST%%:*}"
+              FG_SIZE="${REST##*:}"
+              INNER_SIZE=$((FG_SIZE * 72 / 108))
               RES_DIR="android/app/src/main/res/mipmap-${DENSITY}"
               mkdir -p "$RES_DIR"
-              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher.png"
-              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher_round.png"
-              convert "$LOGO_SRC" -resize "${SIZE}x${SIZE}" -strip "$RES_DIR/ic_launcher_foreground.png"
+              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher.png"
+              convert "$LOGO_SRC" -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "$RES_DIR/ic_launcher_round.png"
+              convert "$LOGO_SRC" -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "$RES_DIR/ic_launcher_foreground.png"
             done
           fi
           npx --yes cap sync android
@@ -112,6 +147,17 @@ jobs:
               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          elif [ "${INPUT_BUILD_TYPE:-debug}" = "release" ]; then
+            keytool -genkeypair -v -keystore app/ephemeral-release.keystore \
+              -alias photomaster -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass photomaster123 -keypass photomaster123 \
+              -dname "CN=PHOTO MASTER, OU=Studio, O=Mosaddaq, L=Studio, S=Web, C=US"
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/ephemeral-release.keystore" \
+              -Pandroid.injected.signing.store.password="photomaster123" \
+              -Pandroid.injected.signing.key.alias="photomaster" \
+              -Pandroid.injected.signing.key.password="photomaster123"
             APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           else
             ./gradlew assembleDebug --no-daemon
@@ -126,6 +172,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    name: Build Windows EXE (Installer + Portable)
     needs: test
     runs-on: windows-latest
     steps:
@@ -186,6 +233,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    name: Publish Downloadable APK & EXE Package
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -195,26 +243,77 @@ jobs:
         with:
           pattern: release-*
           merge-multiple: true
-      - name: Generate SHA-256 Checksums
+
+      - name: Resolve Release Tag & Generate SHA-256 Checksums
+        id: meta
         run: |
+          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+            PRERELEASE="false"
+            REL_TITLE="PHOTO MASTER ${TAG}"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ] && [ "${{ inputs.version }}" != "latest" ]; then
+            TAG="${{ inputs.version }}"
+            PRERELEASE="false"
+            REL_TITLE="PHOTO MASTER ${TAG}"
+          else
+            TAG="latest"
+            PRERELEASE="true"
+            REL_TITLE="PHOTO MASTER Latest Build (APK + Windows EXE)"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
           sha256sum PHOTO-MASTER.apk PHOTO-MASTER-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - name: Create GitHub Release
+
+      - name: Upload Combined Download Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PHOTO-MASTER-APK-and-EXE
+          path: |
+            PHOTO-MASTER.apk
+            PHOTO-MASTER-Setup.exe
+            PHOTO-MASTER-Portable.exe
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create / Update GitHub Release with Direct Downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
-          name: PHOTO MASTER ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: true
           body: |
             ## PHOTO MASTER v1.0 — By Mosaddaq
             One Photo. One Preset. Professional Results.
 
-            ### Included Artifacts
-            - `PHOTO-MASTER.apk` (Android Smartphone & Tablet Touch App)
-            - `PHOTO-MASTER-Setup.exe` (Windows 10/11 64-bit Installer)
-            - `PHOTO-MASTER-Portable.exe` (Windows 10/11 64-bit Portable App)
-            - `SHA256SUMS.txt` (Integrity Checksums)
+            ### Direct Downloads
+            - **Android App**: `PHOTO-MASTER.apk` (Smartphone & Tablet Touch App)
+            - **Windows Installer**: `PHOTO-MASTER-Setup.exe` (Windows 10/11 64-bit NSIS Installer)
+            - **Windows Portable**: `PHOTO-MASTER-Portable.exe` (Zero-Install Standalone Executable)
+            - **Checksums**: `SHA256SUMS.txt` (SHA-256 Verification)
           files: |
             PHOTO-MASTER.apk
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe
             SHA256SUMS.txt
+
+      - name: Write Direct Download Links Summary
+        run: |
+          BASE_URL="${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}"
+          {
+            echo "## PHOTO MASTER Installers Published"
+            echo ""
+            echo "| Platform | File | Direct Download |"
+            echo "|---|---|---|"
+            echo "| Android | \`PHOTO-MASTER.apk\` | [Download APK](${BASE_URL}/PHOTO-MASTER.apk) |"
+            echo "| Windows 10/11 Installer | \`PHOTO-MASTER-Setup.exe\` | [Download Setup EXE](${BASE_URL}/PHOTO-MASTER-Setup.exe) |"
+            echo "| Windows 10/11 Portable | \`PHOTO-MASTER-Portable.exe\` | [Download Portable EXE](${BASE_URL}/PHOTO-MASTER-Portable.exe) |"
+            echo "| Integrity Checksums | \`SHA256SUMS.txt\` | [Download SHA-256](${BASE_URL}/SHA256SUMS.txt) |"
+            echo ""
+            echo "Workflow artifact bundle: **\`PHOTO-MASTER-APK-and-EXE\`**"
+          } >> "$GITHUB_STEP_SUMMARY"

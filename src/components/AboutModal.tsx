@@ -35,7 +35,7 @@ export const AboutModal: React.FC = () => {
           <div className="text-xs text-zinc-500 space-y-1">
             <p>Developer: Mosaddaq · Version 1.0</p>
             <p>{allPresets.length} Offline Presets · Non-Destructive Layer Engine</p>
-            <p>Android (Capacitor APK) · Windows Desktop (Tauri EXE)</p>
+            <p>Android APK (PHOTO-MASTER.apk) · Windows EXE (Setup &amp; Portable)</p>
           </div>
           <div className="text-left bg-zinc-100 dark:bg-zinc-800/70 rounded-xl p-3.5 text-xs space-y-1.5 text-zinc-600 dark:text-zinc-300">
             <div className="font-semibold text-zinc-900 dark:text-zinc-100">Keyboard Shortcuts</div>

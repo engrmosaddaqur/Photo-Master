@@ -318,6 +318,11 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
 
     expect(releaseWf).toContain('PHOTO-MASTER.apk');
     expect(releaseWf).toContain('PHOTO-MASTER-Setup.exe');
+    expect(releaseWf).toContain('PHOTO-MASTER-Portable.exe');
+    expect(releaseWf).toContain('PHOTO-MASTER-APK-and-EXE');
+    expect(releaseWf).toContain('SHA256SUMS.txt');
+    expect(releaseWf).toContain('contents: write');
+    expect(releaseWf).toContain('branches: [ main, master ]');
 
     expect(capCfg.webDir).toBe('dist');
     expect(tauriCfg.bundle.targets).toContain('nsis');
@@ -334,7 +339,9 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
 
     expect(androidWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
     expect(androidWf).toContain('ic_launcher.png');
+    expect(androidWf).toContain('ic_launcher_background.xml');
     expect(windowsWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(windowsWf).toContain('PHOTO-MASTER-Portable.exe');
     expect(releaseWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
 
     const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
