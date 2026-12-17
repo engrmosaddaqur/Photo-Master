@@ -24,6 +24,12 @@ import {
 } from '../types/editor';
 import { LANGUAGE_OPTIONS } from '../i18n/translations';
 import { detectGpuCapabilities } from '../preset-engine/webglEngine';
+import {
+  GpuComputeCapabilities,
+  isWebGpuPreferred,
+  probeGpuComputeCapabilities,
+  setWebGpuPreferred,
+} from '../preset-engine/webgpuEngine';
 import { triggerBlobDownload } from '../export/exporter';
 import { PWAInstallButton } from './PWAPrompts';
 
@@ -55,6 +61,19 @@ export const SettingsModal: React.FC = () => {
 
   const syncImportRef = useRef<HTMLInputElement | null>(null);
   const gpuInfo = useMemo(() => detectGpuCapabilities(), [settingsModalOpen]);
+  const [webGpuEnabled, setWebGpuEnabled] = React.useState<boolean>(() => isWebGpuPreferred());
+  const [webGpuCaps, setWebGpuCaps] = React.useState<GpuComputeCapabilities | null>(null);
+
+  React.useEffect(() => {
+    if (!settingsModalOpen) return;
+    let cancelled = false;
+    void probeGpuComputeCapabilities().then((caps) => {
+      if (!cancelled) setWebGpuCaps(caps);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsModalOpen, webGpuEnabled]);
 
   if (!settingsModalOpen) return null;
 
@@ -225,6 +244,28 @@ export const SettingsModal: React.FC = () => {
                 aria-label="WebGL2 GPU Shader Pipeline"
                 checked={gpuAccelerationEnabled}
                 onChange={(e) => setGpuAccelerationEnabled(e.target.checked)}
+                className="accent-amber-500 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 cursor-pointer">
+              <div>
+                <div className="font-semibold">WebGPU Compute Shaders (WGSL)</div>
+                <div className="text-[11px] text-zinc-500 truncate max-w-[300px]">
+                  {webGpuCaps?.hasWebGpu
+                    ? `Active: ${webGpuCaps.adapterName} (${webGpuCaps.maxStorageBufferMb} MB storage)`
+                    : 'Auto-fallback active (WebGL2 / Worker CPU)'}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="WebGPU Compute Shaders"
+                checked={webGpuEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setWebGpuPreferred(next);
+                  setWebGpuEnabled(next);
+                }}
                 className="accent-amber-500 w-4 h-4"
               />
             </label>

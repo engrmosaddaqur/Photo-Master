@@ -1,15 +1,28 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  Aperture,
+  CheckCircle2,
   CloudSun,
+  Cpu,
+  Download,
   Eraser,
   Layers,
   Maximize2,
+  Scissors,
   Send,
   Sparkles,
+  Trash2,
   Wand2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import {
+  getInstalledLocalModels,
+  installLocalNeuralModel,
+  LOCAL_NEURAL_MODELS,
+  LocalNeuralModelId,
+  removeLocalNeuralModel,
+} from '../services/localNeuralModels';
 
 const QUICK_PROMPTS = [
   'Make this photo brighter',
@@ -41,6 +54,9 @@ export const AiAssistantPanel: React.FC = () => {
     runOldPhotoRestoration,
     runGenerativePatchFill,
     runGenerativeCanvasExpand,
+    runDepthPortraitBokeh,
+    runHairEdgeMatting,
+    showToast,
   } = useEditor();
 
   const [instruction, setInstruction] = useState('');
@@ -57,6 +73,25 @@ export const AiAssistantPanel: React.FC = () => {
   } | null>(null);
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
   const [chatInput, setChatInput] = useState('');
+  const [bokehAperture, setBokehAperture] = useState(68);
+  const [installedModels, setInstalledModels] = useState<LocalNeuralModelId[]>(() =>
+    getInstalledLocalModels()
+  );
+  const [installingModelId, setInstallingModelId] = useState<LocalNeuralModelId | null>(null);
+
+  const handleInstallModel = async (id: LocalNeuralModelId) => {
+    setInstallingModelId(id);
+    await installLocalNeuralModel(id);
+    setInstalledModels(getInstalledLocalModels());
+    setInstallingModelId(null);
+    showToast('Cached local neural weights in OPFS');
+  };
+
+  const handleRemoveModel = async (id: LocalNeuralModelId) => {
+    await removeLocalNeuralModel(id);
+    setInstalledModels(getInstalledLocalModels());
+    showToast('Removed cached local neural model');
+  };
 
   const handleInstruction = async (promptText: string) => {
     if (!promptText.trim()) return;
@@ -319,6 +354,101 @@ export const AiAssistantPanel: React.FC = () => {
             >
               Expand Canvas +15%
             </button>
+          </div>
+        </div>
+
+        {/* Depth Map Bokeh & Hair-Edge Matting */}
+        <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+            <Aperture className="w-3.5 h-3.5 text-amber-500" />
+            <span>Depth Lens Blur &amp; Hair-Edge Matting</span>
+          </div>
+          <label className="block text-[11px] text-zinc-500">
+            Aperture Depth Bokeh ({bokehAperture}%)
+            <input
+              type="range"
+              aria-label="Aperture Depth Bokeh"
+              min={15}
+              max={100}
+              value={bokehAperture}
+              onChange={(e) => setBokehAperture(Number(e.target.value))}
+              className="w-full studio-slider mt-0.5"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() => void runDepthPortraitBokeh({ apertureStrength: bokehAperture })}
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Aperture className="w-3 h-3" /> Depth Bokeh
+            </button>
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() => void runHairEdgeMatting(0.5, 75)}
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+            >
+              <Scissors className="w-3 h-3" /> Refine Hair Edge
+            </button>
+          </div>
+        </div>
+
+        {/* Local On-Device Neural Model Cache (OPFS / IndexedDB) */}
+        <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5 text-amber-500" /> On-Device Model Weights
+            </span>
+            <span className="text-[10px] font-mono-nums text-zinc-500">
+              {installedModels.length}/{LOCAL_NEURAL_MODELS.length} Cached
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {LOCAL_NEURAL_MODELS.map((model) => {
+              const isInstalled = installedModels.includes(model.id);
+              const isBusy = installingModelId === model.id;
+              return (
+                <div
+                  key={model.id}
+                  className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-[11px] text-zinc-900 dark:text-zinc-100 truncate">
+                      {model.name}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 truncate">
+                      {model.runtime} · {model.sizeLabel}
+                    </div>
+                  </div>
+                  {isInstalled ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-emerald-500 flex items-center gap-0.5 font-medium">
+                        <CheckCircle2 className="w-3 h-3" /> Ready
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${model.name}`}
+                        onClick={() => void handleRemoveModel(model.id)}
+                        className="p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleInstallModel(model.id)}
+                      className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] flex items-center gap-1 shrink-0 disabled:opacity-50"
+                    >
+                      <Download className="w-3 h-3" /> {isBusy ? 'Caching…' : 'Cache'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

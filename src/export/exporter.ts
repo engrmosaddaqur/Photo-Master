@@ -18,7 +18,13 @@ import {
 } from '../services/proFormats';
 import { embedExifInJpegBlob } from '../services/exif';
 import { exportDocumentToDxf } from '../services/vectorCad';
-import { encodeFramesToGif89a, evaluateLayersAtFrame } from '../services/animationEngine';
+import {
+  encodeFramesToApng,
+  encodeFramesToGif89a,
+  encodeFramesToVideoBlob,
+  evaluateLayersAtFrame,
+} from '../services/animationEngine';
+import { saveNativeBinaryOrDownload } from '../services/nativeBridge';
 
 export type ExportFormat =
   | 'jpeg'
@@ -34,7 +40,10 @@ export type ExportFormat =
   | 'dxf'
   | 'hdr'
   | 'exr'
-  | 'gif';
+  | 'gif'
+  | 'apng'
+  | 'webm'
+  | 'mp4';
 
 export interface ExportDimensionPreset {
   id: string;
@@ -555,8 +564,10 @@ export function formatExportFilename(
         ? 'tiff'
         : params.format === 'pdfx1a'
           ? 'pdf'
-          : params.format;
-  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf|hdr|exr|gif)$/i, '') || `${baseName}-photomaster`;
+          : params.format === 'apng'
+            ? 'png'
+            : params.format;
+  const stem = replaced.replace(/\.(jpe?g|png|apng|webp|bmp|tiff|pdf|psd|svg|dxf|hdr|exr|gif|webm|mp4)$/i, '') || `${baseName}-photomaster`;
   return `${stem}.${ext}`;
 }
 
@@ -848,18 +859,26 @@ export async function exportDocumentBlob(
     blob = new Blob([svgText], { type: 'image/svg+xml' });
   } else if (options.format === 'bmp') {
     blob = encodeCanvasToBmp(exportCanvas);
-  } else if (options.format === 'gif') {
+  } else if (
+    options.format === 'gif' ||
+    options.format === 'apng' ||
+    options.format === 'webm' ||
+    options.format === 'mp4'
+  ) {
     const anim = doc.animation;
     const hasTracks = Boolean(anim && anim.tracks.length > 0);
-    const requestedFrames = options.animationFrames ?? (hasTracks ? anim!.totalFrames : 1);
+    const requestedFrames =
+      options.animationFrames ?? (hasTracks ? anim!.totalFrames : options.format === 'gif' ? 1 : 24);
     const totalFrames = hasTracks ? Math.max(2, Math.min(48, requestedFrames)) : 1;
     const effFps = options.animationFps ?? anim?.fps ?? 24;
     const delayCs = Math.max(2, Math.round(100 / Math.max(1, effFps)));
+    const delayMs = Math.max(16, Math.round(1000 / Math.max(1, effFps)));
     const effLoop = options.animationLoop ?? anim?.loop ?? true;
-    const scale = Math.min(1, 480 / Math.max(outW, outH));
+    const maxMotionDim = options.format === 'gif' ? 480 : 1280;
+    const scale = Math.min(1, maxMotionDim / Math.max(outW, outH));
     const gw = Math.max(16, Math.round(outW * scale));
     const gh = Math.max(16, Math.round(outH * scale));
-    const frames: Array<{ rgba: Uint8ClampedArray; delayCs: number }> = [];
+    const frames: Array<{ rgba: Uint8ClampedArray; delayCs: number; delayMs: number }> = [];
 
     for (let f = 0; f < totalFrames; f++) {
       const fCanvas = document.createElement('canvas');
@@ -869,7 +888,7 @@ export async function exportDocumentBlob(
         const fCtx = fCanvas.getContext('2d', { willReadFrequently: true });
         if (fCtx) {
           fCtx.drawImage(exportCanvas, 0, 0, gw, gh);
-          frames.push({ rgba: fCtx.getImageData(0, 0, gw, gh).data, delayCs });
+          frames.push({ rgba: fCtx.getImageData(0, 0, gw, gh).data, delayCs, delayMs });
         }
       } else {
         const frameLayers = evaluateLayersAtFrame(doc.layers, anim, f);
@@ -896,12 +915,25 @@ export async function exportDocumentBlob(
           const sCtx = sized.getContext('2d', { willReadFrequently: true });
           if (sCtx) {
             sCtx.drawImage(fCanvas, 0, 0, gw, gh);
-            frames.push({ rgba: sCtx.getImageData(0, 0, gw, gh).data, delayCs });
+            frames.push({ rgba: sCtx.getImageData(0, 0, gw, gh).data, delayCs, delayMs });
           }
         }
       }
     }
-    blob = encodeFramesToGif89a(frames, gw, gh, effLoop);
+    if (options.format === 'gif') {
+      blob = encodeFramesToGif89a(frames, gw, gh, effLoop);
+    } else if (options.format === 'apng') {
+      blob = encodeFramesToApng(frames, gw, gh, effLoop);
+    } else {
+      const vid = await encodeFramesToVideoBlob(
+        frames,
+        gw,
+        gh,
+        options.format === 'mp4' ? 'mp4' : 'webm',
+        effFps
+      );
+      blob = vid.blob;
+    }
   } else if (options.format === 'tiff16') {
     const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
     const px = eCtx ? eCtx.getImageData(0, 0, outW, outH).data : new Uint8ClampedArray(outW * outH * 4);
@@ -1020,14 +1052,7 @@ export async function exportLayerAsTransparentPng(
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveNativeBinaryOrDownload(blob, filename);
 }
 
 /**

@@ -24,6 +24,7 @@ import {
   Stamp,
   Star,
   Trash2,
+  Upload,
   Wand2,
   X,
 } from 'lucide-react';
@@ -56,6 +57,7 @@ import {
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { RESOLUTION_ENHANCE_PRESETS } from '../services/pixelTools';
 import { PrintIccProfile } from '../services/proFormats';
+import { parseBatchDroplet, serializeBatchDroplet } from '../services/filterScriptSandbox';
 import {
   AutoEnhanceMode,
   ExifMetadata,
@@ -536,6 +538,36 @@ export const BatchProcessModal: React.FC = () => {
     showToast('Deleted custom recipe');
   };
 
+  const handleExportDroplet = () => {
+    const activeRecipe = allRecipes.find((r) => r.id === selectedRecipeId);
+    const dropletName = activeRecipe?.name || `${mode}-${exportFormat.toUpperCase()}-droplet`;
+    const json = serializeBatchDroplet(dropletName, buildCurrentConfig());
+    const blob = new Blob([json], { type: 'application/json' });
+    const stem = dropletName.toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
+    triggerBlobDownload(blob, `${stem || 'studio'}.pmdroplet`);
+    showToast(`Exported ${stem || 'studio'}.pmdroplet`);
+  };
+
+  const handleImportDropletFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseBatchDroplet(text);
+      const saved = saveCustomBatchRecipe({
+        name: imported.name,
+        description: imported.description,
+        config: imported.config,
+      });
+      setCustomRecipes(loadSavedBatchRecipes());
+      applyRecipe(saved);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid .pmdroplet file');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleSaveLookAsPreset = () => {
     const clean = newPresetName.trim();
     if (!clean) return;
@@ -692,6 +724,30 @@ export const BatchProcessModal: React.FC = () => {
               <BookmarkPlus className="w-3.5 h-3.5 text-amber-500" />
               Save Recipe
             </button>
+
+            <button
+              type="button"
+              onClick={handleExportDroplet}
+              title="Export reusable .pmdroplet workflow"
+              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5 text-amber-500" />
+              .pmdroplet
+            </button>
+
+            <label
+              title="Import .pmdroplet workflow"
+              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-amber-500" />
+              Load Droplet
+              <input
+                type="file"
+                accept=".pmdroplet,.json"
+                onChange={handleImportDropletFile}
+                className="hidden"
+              />
+            </label>
 
             <button
               type="button"

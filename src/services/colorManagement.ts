@@ -322,3 +322,110 @@ export function applySpotChannelOverlayBuffer(
   }
 }
 
+export interface CieLabColor {
+  l: number;
+  a: number;
+  b: number;
+}
+
+/**
+ * Converts sRGB [0..255] to CIE L*a*b* (D65/2° standard illuminant) for ink & color densitometry.
+ */
+export function rgbToLab(r: number, g: number, b: number): CieLabColor {
+  const lr = srgbChannelToLinear(r);
+  const lg = srgbChannelToLinear(g);
+  const lb = srgbChannelToLinear(b);
+
+  const x = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047;
+  const y = 0.2126729 * lr + 0.7151522 * lg + 0.072175 * lb;
+  const z = (0.0193339 * lr + 0.119192 * lg + 0.9503041 * lb) / 1.08883;
+
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+
+  return {
+    l: Math.round((116 * fy - 16) * 10) / 10,
+    a: Math.round(500 * (fx - fy) * 10) / 10,
+    b: Math.round(200 * (fy - fz) * 10) / 10,
+  };
+}
+
+/**
+ * Isolates a single CMYK separation ink plate ('c' | 'm' | 'y' | 'k') in-place on an RGBA buffer
+ * using SWOP v2 UCR/GCR ink separation curves.
+ */
+export function isolateCmykPlateBuffer(
+  d: Uint8ClampedArray,
+  plate: 'c' | 'm' | 'y' | 'k',
+  grayscalePlate = false
+): void {
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 5) continue;
+    const sep = rgbToCmykSwopV2(d[i], d[i + 1], d[i + 2]);
+    const density = Math.max(0, Math.min(1, sep[plate]));
+    if (grayscalePlate || plate === 'k') {
+      const v = Math.round((1 - density) * 255);
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+    } else if (plate === 'c') {
+      d[i] = Math.round(255 * (1 - density * 0.92));
+      d[i + 1] = Math.round(255 * (1 - density * 0.14));
+      d[i + 2] = Math.round(255 * (1 - density * 0.04));
+    } else if (plate === 'm') {
+      d[i] = Math.round(255 * (1 - density * 0.08));
+      d[i + 1] = Math.round(255 * (1 - density * 0.92));
+      d[i + 2] = Math.round(255 * (1 - density * 0.2));
+    } else {
+      d[i] = Math.round(255 * (1 - density * 0.02));
+      d[i + 1] = Math.round(255 * (1 - density * 0.08));
+      d[i + 2] = Math.round(255 * (1 - density * 0.94));
+    }
+  }
+}
+
+/**
+ * Simulates offset prepress rotated AM Halftone dot screens (C:15°, M:75°, Y:0°, K:45°)
+ * at configurable LPI density on an RGBA buffer.
+ */
+export function applyAmHalftoneScreenBuffer(
+  d: Uint8ClampedArray,
+  width: number,
+  height: number,
+  lpi = 65
+): void {
+  const safeLpi = Math.max(20, Math.min(180, lpi));
+  const cellPx = Math.max(3, 18 - (safeLpi - 20) * (13 / 160));
+  const freq = (Math.PI * 2) / cellPx;
+
+  const sampleSpot = (x: number, y: number, angleDeg: number) => {
+    const rad = (angleDeg * Math.PI) / 180;
+    const rx = x * Math.cos(rad) - y * Math.sin(rad);
+    const ry = x * Math.sin(rad) + y * Math.cos(rad);
+    return 0.5 + 0.25 * (Math.cos(rx * freq) + Math.cos(ry * freq));
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (d[i + 3] < 10) continue;
+      const sep = rgbToCmykSwopV2(d[i], d[i + 1], d[i + 2]);
+      const cInk = sep.c > sampleSpot(x, y, 15) * 0.92 ? sep.c * 0.95 + 0.15 : sep.c * 0.2;
+      const mInk = sep.m > sampleSpot(x, y, 75) * 0.92 ? sep.m * 0.95 + 0.15 : sep.m * 0.2;
+      const yInk = sep.y > sampleSpot(x, y, 0) * 0.92 ? sep.y * 0.95 + 0.15 : sep.y * 0.2;
+      const kInk = sep.k > sampleSpot(x, y, 45) * 0.92 ? sep.k * 0.95 + 0.15 : sep.k * 0.2;
+
+      const rInk = Math.min(1, cInk * 0.9 + mInk * 0.08 + yInk * 0.02);
+      const gInk = Math.min(1, mInk * 0.88 + cInk * 0.14 + yInk * 0.06);
+      const bInk = Math.min(1, yInk * 0.86 + mInk * 0.16 + cInk * 0.08);
+      const kMul = Math.max(0.06, 1 - Math.min(1, kInk) * 0.9);
+
+      d[i] = Math.max(0, Math.min(255, Math.round(248 * (1 - rInk) * kMul)));
+      d[i + 1] = Math.max(0, Math.min(255, Math.round(246 * (1 - gInk) * kMul)));
+      d[i + 2] = Math.max(0, Math.min(255, Math.round(240 * (1 - bInk) * kMul)));
+    }
+  }
+}
+

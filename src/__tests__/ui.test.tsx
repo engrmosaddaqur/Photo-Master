@@ -22,6 +22,7 @@ import { BatchProcessModal } from '../components/BatchProcessModal';
 import { ResolutionEnhanceModal } from '../components/ResolutionEnhanceModal';
 import { PrintModal } from '../components/PrintModal';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
+import { TimelinePanel } from '../panels/TimelinePanel';
 import { AndroidWorkspace } from '../components/AndroidWorkspace';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
 
@@ -1640,6 +1641,74 @@ describe('UI Components Integration', () => {
     const animDrawerBtn = await screen.findByRole('button', { name: /^Animate$/i });
     fireEvent.click(animDrawerBtn);
     expect(await screen.findByText('Motion Timeline')).toBeTruthy();
+  });
+
+  it('supports WebGPU toggle, Cubic-Bezier animation curves & APNG/WebM/MP4 export, CMYK plates + LPI halftone, and Filter Script Sandbox', async () => {
+    const ProStudioHarness: React.FC = () => {
+      const { setSettingsModalOpen, setExportModalOpen } = useEditor();
+      return (
+        <div>
+          <button type="button" onClick={() => setSettingsModalOpen(true)}>
+            Open Pro Settings
+          </button>
+          <button type="button" onClick={() => setExportModalOpen(true)}>
+            Open Pro Export
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <ProStudioHarness />
+        <SettingsModal />
+        <TimelinePanel />
+        <ChannelsPanel />
+        <ActionsPanel />
+        <ExportModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // SettingsModal: WebGPU Compute Shaders checkbox
+    fireEvent.click(screen.getByRole('button', { name: 'Open Pro Settings' }));
+    const webGpuCheckbox = (await screen.findByLabelText('WebGPU Compute Shaders')) as HTMLInputElement;
+    expect(webGpuCheckbox.checked).toBe(true);
+    fireEvent.click(webGpuCheckbox);
+    expect(webGpuCheckbox.checked).toBe(false);
+    fireEvent.click(screen.getByLabelText('Close settings'));
+
+    // TimelinePanel: Bezier easing curve SVG + Blur (px) control + APNG / Video button
+    fireEvent.click(screen.getByRole('button', { name: /\+ Keyframe/i }));
+    const easingSelect = (await screen.findByLabelText('Keyframe Easing')) as HTMLSelectElement;
+    fireEvent.change(easingSelect, { target: { value: 'bezier' } });
+    expect(await screen.findByText('Cubic-Bezier Speed Curve')).toBeTruthy();
+    expect(screen.getByLabelText('Keyframe Blur')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /APNG \/ Video/i })).toBeTruthy();
+
+    // ChannelsPanel: CMYK ink plates + Halftone LPI slider
+    fireEvent.click(screen.getByRole('button', { name: 'Isolate C Plate' }));
+    expect(await screen.findByRole('button', { name: 'Reset CMYK' })).toBeTruthy();
+    const lpiSlider = screen.getByLabelText('Halftone Screen LPI') as HTMLInputElement;
+    fireEvent.change(lpiSlider, { target: { value: '85' } });
+    expect(lpiSlider.value).toBe('85');
+
+    // ActionsPanel: Filter Script Sandbox syntax validation + code editing
+    const scriptArea = screen.getByLabelText('Filter Script Code') as HTMLTextAreaElement;
+    expect(screen.getByRole('button', { name: /Run Pixel Script/i })).toBeTruthy();
+    fireEvent.change(scriptArea, { target: { value: 'r = window.alert(1);' } });
+    expect(await screen.findByText('Syntax Error')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Cyanotype Darkroom/i }));
+    expect(screen.queryByText('Syntax Error')).toBeNull();
+
+    // ExportModal: APNG, WEBM, MP4 format options
+    fireEvent.click(screen.getByRole('button', { name: 'Open Pro Export' }));
+    expect(await screen.findByRole('button', { name: /^APNG$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^WEBM$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^MP4$/i })).toBeTruthy();
   });
 });
 

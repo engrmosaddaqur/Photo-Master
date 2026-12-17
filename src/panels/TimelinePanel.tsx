@@ -19,6 +19,7 @@ import {
   DEFAULT_ANIMATION_CONFIG,
   evaluateLayerAtFrame,
   MOTION_PRESETS,
+  solveCubicBezierEasing,
 } from '../services/animationEngine';
 import { AnimationEasing } from '../types/editor';
 
@@ -29,6 +30,14 @@ const EASING_OPTIONS: Array<{ value: AnimationEasing; label: string }> = [
   { value: 'ease-in', label: 'Ease In' },
   { value: 'linear', label: 'Linear' },
   { value: 'bounce', label: 'Bounce' },
+  { value: 'bezier', label: 'Cubic Bezier' },
+];
+
+const BEZIER_PRESETS: Array<{ label: string; bezier: [number, number, number, number] }> = [
+  { label: 'Snappy', bezier: [0.16, 1, 0.3, 1] },
+  { label: 'Smooth', bezier: [0.42, 0, 0.58, 1] },
+  { label: 'Overshoot', bezier: [0.34, 1.35, 0.64, 1] },
+  { label: 'Decel', bezier: [0.05, 0.7, 0.1, 1] },
 ];
 
 export const TimelinePanel: React.FC = () => {
@@ -45,6 +54,7 @@ export const TimelinePanel: React.FC = () => {
     applyLayerMotionPreset,
     clearLayerAnimationTrack,
     exportAnimatedGif,
+    setExportModalOpen,
   } = useEditor();
 
   if (!activeDoc) return null;
@@ -315,7 +325,7 @@ export const TimelinePanel: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <div>
                   <label className="block text-[10px] text-zinc-500 mb-0.5">Opacity (%)</label>
                   <input
@@ -348,7 +358,90 @@ export const TimelinePanel: React.FC = () => {
                     className="w-full px-1.5 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[10px] font-mono-nums"
                   />
                 </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">Blur (px)</label>
+                  <input
+                    type="number"
+                    aria-label="Keyframe Blur"
+                    min={0}
+                    max={25}
+                    step={0.5}
+                    value={activeKeyframe?.blurAmount ?? 0}
+                    onChange={(e) =>
+                      updateLayerKeyframe(selectedLayer.id, activeAnimationFrame, {
+                        blurAmount: Math.max(0, Math.min(25, Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="w-full px-1.5 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-[10px] font-mono-nums"
+                  />
+                </div>
               </div>
+
+              {(activeKeyframe?.easing ?? 'ease-in-out') === 'bezier' && (() => {
+                const bez: [number, number, number, number] = activeKeyframe?.bezier ?? [0.16, 1, 0.3, 1];
+                const samplePts = Array.from({ length: 17 }, (_, idx) => {
+                  const u = idx / 16;
+                  const yVal = solveCubicBezierEasing(u, bez[0], bez[1], bez[2], bez[3]);
+                  const px = 6 + u * 88;
+                  const py = 54 - yVal * 44;
+                  return `${px.toFixed(1)},${py.toFixed(1)}`;
+                }).join(' ');
+                return (
+                  <div className="p-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-medium text-zinc-500">
+                      <span>Cubic-Bezier Speed Curve</span>
+                      <span className="font-mono-nums text-amber-500">
+                        [{bez.map((v) => v.toFixed(2)).join(', ')}]
+                      </span>
+                    </div>
+                    <svg viewBox="0 0 100 62" className="w-full h-14 bg-zinc-950 rounded border border-zinc-800">
+                      <line x1="6" y1="54" x2="94" y2="10" stroke="#3f3f46" strokeDasharray="2 2" strokeWidth="1" />
+                      <polyline fill="none" stroke="#f59e0b" strokeWidth="2" points={samplePts} />
+                    </svg>
+                    <div className="grid grid-cols-4 gap-1">
+                      {BEZIER_PRESETS.map((bp) => (
+                        <button
+                          key={bp.label}
+                          type="button"
+                          onClick={() =>
+                            updateLayerKeyframe(selectedLayer.id, activeAnimationFrame, {
+                              easing: 'bezier',
+                              bezier: bp.bezier,
+                            })
+                          }
+                          className="py-0.5 px-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[9px] font-medium"
+                        >
+                          {bp.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(['x1', 'y1', 'x2', 'y2'] as const).map((axis, idx) => (
+                        <label key={axis} className="text-[9px] text-zinc-500">
+                          {axis.toUpperCase()}
+                          <input
+                            type="number"
+                            aria-label={`Bezier ${axis.toUpperCase()}`}
+                            min={idx % 2 === 0 ? 0.01 : -0.35}
+                            max={idx % 2 === 0 ? 0.99 : 1.35}
+                            step={0.05}
+                            value={bez[idx]}
+                            onChange={(e) => {
+                              const next: [number, number, number, number] = [...bez] as [number, number, number, number];
+                              next[idx] = Number(e.target.value) || 0;
+                              updateLayerKeyframe(selectedLayer.id, activeAnimationFrame, {
+                                easing: 'bezier',
+                                bezier: next,
+                              });
+                            }}
+                            className="w-full px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[9px] font-mono-nums"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -397,13 +490,22 @@ export const TimelinePanel: React.FC = () => {
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={() => void exportAnimatedGif()}
-        className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform active:scale-[0.98]"
-      >
-        <Download className="w-3.5 h-3.5" /> Export GIF
-      </button>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => void exportAnimatedGif()}
+          className="py-2 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-transform active:scale-[0.98]"
+        >
+          <Download className="w-3.5 h-3.5" /> Export GIF
+        </button>
+        <button
+          type="button"
+          onClick={() => setExportModalOpen(true)}
+          className="py-2 px-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-transform active:scale-[0.98]"
+        >
+          <Film className="w-3.5 h-3.5 text-amber-500" /> APNG / Video…
+        </button>
+      </div>
     </div>
   );
 };

@@ -179,6 +179,13 @@ import {
   buildMotionPresetKeyframes,
   DEFAULT_ANIMATION_CONFIG,
 } from '../services/animationEngine';
+import {
+  applyDepthMapBokehBuffer,
+  DepthBokehOptions,
+  refineHairEdgeMattingBuffer,
+} from '../services/localNeuralModels';
+import { runSafePixelScriptBuffer } from '../services/filterScriptSandbox';
+import { hasNativeDesktopFs, readNativeLaunchFiles } from '../services/nativeBridge';
 
 export interface CustomIccProfileState {
   name: string;
@@ -558,6 +565,9 @@ interface EditorContextValue {
   runOldPhotoRestoration: (opts?: OldPhotoRestoreOptions) => Promise<void>;
   runGenerativePatchFill: (prompt: string) => Promise<void>;
   runGenerativeCanvasExpand: (padPercent?: number, prompt?: string) => Promise<void>;
+  runDepthPortraitBokeh: (opts?: DepthBokehOptions) => Promise<void>;
+  runHairEdgeMatting: (edgeContractPx?: number, defringeStrength?: number) => Promise<void>;
+  runCustomFilterScript: (code: string, scriptLabel?: string) => Promise<void>;
   activeAnimationFrame: number;
   setActiveAnimationFrame: React.Dispatch<React.SetStateAction<number>>;
   isPlayingAnimation: boolean;
@@ -1713,6 +1723,19 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     }
   }, [importWorkspaceSync, recordGlobalHistory, showToast]);
+
+  useEffect(() => {
+    if (!hasNativeDesktopFs()) return;
+    let cancelled = false;
+    void readNativeLaunchFiles().then((files) => {
+      if (!cancelled && files.length > 0) {
+        void importImageFiles(files);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [importImageFiles]);
 
   const closeDocument = useCallback((id: string) => {
     const next = documentsRef.current.filter((d) => d.id !== id);
@@ -5884,6 +5907,191 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc, mutateActiveDoc, showToast]
   );
 
+  const runDepthPortraitBokeh = useCallback(
+    async (opts: DepthBokehOptions = {}) => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Estimating monocular depth map & aperture bokeh...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const maxDim = 1024;
+        const sc = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+        const w = Math.max(32, Math.round(img.width * sc));
+        const h = Math.max(32, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const { pixels } = applyDepthMapBokehBuffer(imgData.data, w, h, opts);
+        const url = rgbaPixelsToDataUrl(pixels, w, h);
+        const layerId = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: 'Depth Portrait Bokeh',
+                type: 'paint',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: url,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          'Monocular Depth Bokeh'
+        );
+        showToast('Applied non-destructive Depth Portrait Bokeh layer');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const runHairEdgeMatting = useCallback(
+    async (edgeContractPx = 0.5, defringeStrength = 75) => {
+      if (!activeDoc) return;
+      const targetLayer =
+        activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId && l.rasterDataUrl) ??
+        activeDoc.layers.find((l) => Boolean(l.rasterDataUrl));
+      const srcUrl = targetLayer?.rasterDataUrl ?? activeDoc.originalDataUrl;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Refining hair & fine-edge alpha matte...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(srcUrl);
+        const maxDim = 1280;
+        const sc = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+        const w = Math.max(32, Math.round(img.width * sc));
+        const h = Math.max(32, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const refined = refineHairEdgeMattingBuffer(imgData.data, w, h, edgeContractPx, defringeStrength);
+        const url = rgbaPixelsToDataUrl(refined, w, h);
+        if (targetLayer && targetLayer.rasterDataUrl) {
+          mutateActiveDoc(
+            (doc) => ({
+              ...doc,
+              layers: doc.layers.map((l) =>
+                l.id === targetLayer.id ? { ...l, rasterDataUrl: url } : l
+              ),
+            }),
+            'Hair-Edge Alpha Matting'
+          );
+        } else {
+          const layerId = makeId('layer');
+          mutateActiveDoc(
+            (doc) => ({
+              ...doc,
+              layers: [
+                {
+                  id: layerId,
+                  name: 'Hair-Edge Matte Pass',
+                  type: 'paint',
+                  visible: true,
+                  locked: false,
+                  opacity: 100,
+                  blendMode: 'source-over',
+                  rasterDataUrl: url,
+                  x: 0,
+                  y: 0,
+                  width: 1,
+                  height: 1,
+                },
+                ...doc.layers,
+              ],
+              selectedLayerId: layerId,
+            }),
+            'Hair-Edge Alpha Matting'
+          );
+        }
+        showToast('Refined hair & silhouette edge matte');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const runCustomFilterScript = useCallback(
+    async (code: string, scriptLabel = 'Filter Script Pass') => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage(`Running sandboxed script: ${scriptLabel}...`);
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const maxDim = 1280;
+        const sc = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+        const w = Math.max(16, Math.round(img.width * sc));
+        const h = Math.max(16, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const outPixels = runSafePixelScriptBuffer(imgData.data, w, h, code);
+        const url = rgbaPixelsToDataUrl(outPixels, w, h);
+        const layerId = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: scriptLabel.trim() || 'Filter Script Pass',
+                type: 'paint',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: url,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          `Filter Script: ${scriptLabel}`
+        );
+        showToast(`Applied ${scriptLabel} pixel script layer`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Script syntax error';
+        setAiError(msg);
+        showToast(msg);
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   // Motion Timeline Playback Ticker
   useEffect(() => {
     if (!isPlayingAnimation || !activeDoc) return;
@@ -6612,6 +6820,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     runOldPhotoRestoration,
     runGenerativePatchFill,
     runGenerativeCanvasExpand,
+    runDepthPortraitBokeh,
+    runHairEdgeMatting,
+    runCustomFilterScript,
     activeAnimationFrame,
     setActiveAnimationFrame,
     isPlayingAnimation,

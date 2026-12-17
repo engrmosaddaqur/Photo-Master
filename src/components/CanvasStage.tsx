@@ -70,6 +70,7 @@ import { toCanvas2dBlendMode } from '../services/blendEngine';
 import { readStylusPointerTelemetry } from '../services/universalFileSystem';
 import { buildOnionSkinLayers, evaluateLayersAtFrame } from '../services/animationEngine';
 import { extractCoalescedStylusSamples, extractStylusBrushSample } from '../services/stylusHardware';
+import { rgbToCmykSwopV2, rgbToLab } from '../services/colorManagement';
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -5431,6 +5432,21 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
                       {loupeInfo.rgb[0]},{loupeInfo.rgb[1]},{loupeInfo.rgb[2]}
                     </span>
                   </div>
+                  {(() => {
+                    const [rr, gg, bb] = loupeInfo.rgb;
+                    const cmyk = rgbToCmykSwopV2(rr, gg, bb);
+                    const lab = rgbToLab(rr, gg, bb);
+                    const tac = Math.round((cmyk.c + cmyk.m + cmyk.y + cmyk.k) * 100);
+                    return (
+                      <div className="px-2 py-0.5 rounded bg-zinc-950/95 border border-zinc-800 text-[9px] font-mono-nums text-zinc-300 shadow whitespace-nowrap">
+                        C{Math.round(cmyk.c * 100)} M{Math.round(cmyk.m * 100)} Y{Math.round(cmyk.y * 100)} K{Math.round(cmyk.k * 100)} ·{' '}
+                        <span className={tac > 280 ? 'text-rose-400 font-semibold' : 'text-amber-400'}>
+                          TAC {tac}%
+                        </span>{' '}
+                        · L*{Math.round(lab.l)} a*{Math.round(lab.a)} b*{Math.round(lab.b)}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 

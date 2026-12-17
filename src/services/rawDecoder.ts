@@ -4,11 +4,14 @@
  * (DNG, CR2, NEF, ARW, PEF, ORF, RW2, SRW) as well as ISO BMFF ('ftypcrx'/'heic') for CR3.
  */
 
+export type CfaDemosaicKind = 'bayer-rggb' | 'bayer-bggr' | 'xtrans-6x6';
+
 export interface RawBinaryMetadata {
   container: 'tiff-le' | 'tiff-be' | 'bmff-cr3' | 'unknown';
   littleEndian: boolean;
   make: string;
   model: string;
+  lensModel?: string;
   width: number;
   height: number;
   bitsPerSample: number;
@@ -236,6 +239,12 @@ function scanIfd(
         if (vals.length >= 3 && vals[0] > 0 && vals[1] > 0 && vals[2] > 0) {
           meta.asShotNeutral = [1 / vals[0], 1 / vals[1], 1 / vals[2]];
         }
+        break;
+      }
+      case 0xa434: {
+        // EXIF LensModel
+        const s = readStringTag(bytes, view, littleEndian, valCount, valOff);
+        if (s && !meta.lensModel) meta.lensModel = s;
         break;
       }
       default:
@@ -545,6 +554,254 @@ export function demosaicBayerMalvar5x5(
       out[p4 + 1] = toByte(-0.02 * wr + 1.04 * wg - 0.02 * wb);
       out[p4 + 2] = toByte(-0.01 * wr - 0.05 * wg + 1.06 * wb);
       out[p4 + 3] = 255;
+    }
+  }
+
+  return out;
+}
+
+// ---------- DNG SENSOR IFD INSPECTOR + FUJIFILM X-TRANS 6x6 + LENSFUN PROFILES ----------
+
+const XTRANS_6X6: number[][] = [
+  [1, 2, 0, 1, 0, 2],
+  [0, 1, 1, 2, 1, 1],
+  [2, 1, 1, 0, 1, 1],
+  [1, 0, 2, 1, 2, 0],
+  [2, 1, 1, 0, 1, 1],
+  [0, 1, 1, 2, 1, 1],
+];
+
+export interface ParsedDngSensorInfo {
+  metadata: RawBinaryMetadata;
+  cfaKind: CfaDemosaicKind;
+  hasLinearSensorStrip: boolean;
+}
+
+export function parseDngSensorIfd(bytes: Uint8Array, fileName = ''): ParsedDngSensorInfo {
+  const metadata = parseRawContainerMetadata(bytes, fileName);
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const hint = `${metadata.make} ${metadata.model}`.toLowerCase();
+  let cfaKind: CfaDemosaicKind = 'bayer-rggb';
+  if (ext === 'raf' || hint.includes('fuji') || hint.includes('x-t') || hint.includes('x-pro') || hint.includes('x100')) {
+    cfaKind = 'xtrans-6x6';
+  } else if (metadata.cfaPattern && metadata.cfaPattern[0] === 2) {
+    cfaKind = 'bayer-bggr';
+  }
+
+  const hasLinearSensorStrip = Boolean(
+    metadata.stripOffset &&
+      metadata.width >= 4 &&
+      metadata.height >= 4 &&
+      metadata.compression !== 7 &&
+      metadata.stripOffset < bytes.length
+  );
+
+  return { metadata, cfaKind, hasLinearSensorStrip };
+}
+
+/**
+ * Demosaics Fujifilm X-Trans 6x6 aperiodic CFA linear sensor photosites into sRGB RGBA.
+ */
+export function demosaicXTrans6x6(
+  sensorLinear: Float32Array,
+  width: number,
+  height: number,
+  whiteBalanceGains: [number, number, number] = [1.14, 1.0, 1.12]
+): Uint8ClampedArray {
+  const w = Math.max(6, Math.round(width));
+  const h = Math.max(6, Math.round(height));
+  const out = new Uint8ClampedArray(w * h * 4);
+  const toByte = (lin: number) => {
+    const knee = lin > 0.85 ? 0.85 + (lin - 0.85) / (1 + (lin - 0.85) * 2.5) : lin;
+    const c = Math.max(0, Math.min(1, knee));
+    const srgb = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(srgb * 255)));
+  };
+  const [wbR, wbG, wbB] = whiteBalanceGains;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sumR = 0;
+      let cntR = 0;
+      let sumG = 0;
+      let cntG = 0;
+      let sumB = 0;
+      let cntB = 0;
+
+      for (let ky = -2; ky <= 2; ky++) {
+        const sy = Math.max(0, Math.min(h - 1, y + ky));
+        const patRow = XTRANS_6X6[sy % 6];
+        for (let kx = -2; kx <= 2; kx++) {
+          const sx = Math.max(0, Math.min(w - 1, x + kx));
+          const ch = patRow[sx % 6];
+          const val = sensorLinear[sy * w + sx] ?? 0;
+          const distW = kx === 0 && ky === 0 ? 4 : Math.abs(kx) + Math.abs(ky) <= 1 ? 2 : 1;
+          if (ch === 0) {
+            sumR += val * distW;
+            cntR += distW;
+          } else if (ch === 1) {
+            sumG += val * distW;
+            cntG += distW;
+          } else {
+            sumB += val * distW;
+            cntB += distW;
+          }
+        }
+      }
+
+      const wr = (cntR > 0 ? sumR / cntR : 0) * wbR;
+      const wg = (cntG > 0 ? sumG / cntG : 0) * wbG;
+      const wb = (cntB > 0 ? sumB / cntB : 0) * wbB;
+      const p4 = (y * w + x) * 4;
+      out[p4] = toByte(1.06 * wr - 0.04 * wg - 0.02 * wb);
+      out[p4 + 1] = toByte(-0.02 * wr + 1.04 * wg - 0.02 * wb);
+      out[p4 + 2] = toByte(-0.01 * wr - 0.05 * wg + 1.06 * wb);
+      out[p4 + 3] = 255;
+    }
+  }
+
+  return out;
+}
+
+export interface LensfunProfileSpec {
+  id: string;
+  label: string;
+  cameraKeywords: string[];
+  lensKeywords: string[];
+  distortionK1: number; // + fixes barrel, - fixes pincushion
+  vignetteLift: number; // 0..1
+  caShiftPx: number; // chromatic aberration fringe compensation
+}
+
+export const LENSFUN_PROFILE_CATALOG: LensfunProfileSpec[] = [
+  {
+    id: 'sony-fe-24-70-gm2',
+    label: 'Sony FE 24-70mm f/2.8 GM II',
+    cameraKeywords: ['sony', 'ilce', 'alpha'],
+    lensKeywords: ['24-70', 'fe 24', 'gm'],
+    distortionK1: 0.045,
+    vignetteLift: 0.22,
+    caShiftPx: 0.7,
+  },
+  {
+    id: 'canon-rf-50-12l',
+    label: 'Canon RF 50mm f/1.2L USM',
+    cameraKeywords: ['canon', 'eos r'],
+    lensKeywords: ['rf 50', '50mm', '1.2'],
+    distortionK1: 0.018,
+    vignetteLift: 0.34,
+    caShiftPx: 0.4,
+  },
+  {
+    id: 'nikon-z-24-120-s',
+    label: 'NIKKOR Z 24-120mm f/4 S',
+    cameraKeywords: ['nikon', 'z6', 'z7', 'z8', 'z9'],
+    lensKeywords: ['24-120', 'nikkor z'],
+    distortionK1: 0.052,
+    vignetteLift: 0.26,
+    caShiftPx: 0.6,
+  },
+  {
+    id: 'fuji-xf-16-55-wr',
+    label: 'Fujinon XF 16-55mm f/2.8 R LM WR',
+    cameraKeywords: ['fuji', 'x-t', 'x-pro', 'x-h'],
+    lensKeywords: ['16-55', 'xf16', 'xf'],
+    distortionK1: 0.064,
+    vignetteLift: 0.28,
+    caShiftPx: 0.85,
+  },
+  {
+    id: 'sigma-35-14-art',
+    label: 'Sigma 35mm f/1.4 DG DN Art',
+    cameraKeywords: ['sigma', 'leica', 'panasonic', 'sony'],
+    lensKeywords: ['35mm', 'art', 'dg dn'],
+    distortionK1: 0.032,
+    vignetteLift: 0.3,
+    caShiftPx: 0.55,
+  },
+  {
+    id: 'generic-24mm-wide',
+    label: 'Standard 24mm Wide / Smartphone RAW',
+    cameraKeywords: ['apple', 'iphone', 'pixel', 'samsung', 'dng', 'raw'],
+    lensKeywords: ['wide', '24mm', '26mm'],
+    distortionK1: 0.038,
+    vignetteLift: 0.18,
+    caShiftPx: 0.5,
+  },
+];
+
+export function matchLensfunProfile(
+  cameraMakeModel = '',
+  lensModel = ''
+): LensfunProfileSpec {
+  const haystack = `${cameraMakeModel} ${lensModel}`.toLowerCase();
+  let best = LENSFUN_PROFILE_CATALOG[LENSFUN_PROFILE_CATALOG.length - 1];
+  let bestScore = -1;
+
+  for (const prof of LENSFUN_PROFILE_CATALOG) {
+    let score = 0;
+    for (const kw of prof.lensKeywords) {
+      if (haystack.includes(kw)) score += 3;
+    }
+    for (const kw of prof.cameraKeywords) {
+      if (haystack.includes(kw)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = prof;
+    }
+  }
+  return best;
+}
+
+export function applyLensfunOpticsToBuffer(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  profile: LensfunProfileSpec
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  const cx = (width - 1) / 2;
+  const cy = (height - 1) / 2;
+  const maxR = Math.max(1, Math.sqrt(cx * cx + cy * cy));
+  const k1 = profile.distortionK1;
+  const vig = profile.vignetteLift;
+  const caShift = profile.caShiftPx / maxR;
+
+  const sampleChan = (fx: number, fy: number, ch: number): number => {
+    const x0 = Math.max(0, Math.min(width - 1, Math.floor(fx)));
+    const y0 = Math.max(0, Math.min(height - 1, Math.floor(fy)));
+    const x1 = Math.min(width - 1, x0 + 1);
+    const y1 = Math.min(height - 1, y0 + 1);
+    const tx = Math.max(0, Math.min(1, fx - x0));
+    const ty = Math.max(0, Math.min(1, fy - y0));
+    const c00 = src[(y0 * width + x0) * 4 + ch];
+    const c10 = src[(y0 * width + x1) * 4 + ch];
+    const c01 = src[(y1 * width + x0) * 4 + ch];
+    const c11 = src[(y1 * width + x1) * 4 + ch];
+    return (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const rNorm = Math.sqrt(dx * dx + dy * dy) / maxR;
+      const r2 = rNorm * rNorm;
+      const warpScale = 1 + k1 * r2;
+      const sx = cx + dx * warpScale;
+      const sy = cy + dy * warpScale;
+      const gain = 1 + vig * r2;
+
+      const i = (y * width + x) * 4;
+      const r = sampleChan(sx + dx * caShift, sy + dy * caShift, 0) * gain;
+      const g = sampleChan(sx, sy, 1) * gain;
+      const b = sampleChan(sx - dx * caShift, sy - dy * caShift, 2) * gain;
+
+      out[i] = Math.max(0, Math.min(255, Math.round(r)));
+      out[i + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      out[i + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      out[i + 3] = src[i + 3];
     }
   }
 

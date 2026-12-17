@@ -10,10 +10,12 @@ import {
   Plus,
   Radio,
   Square,
+  Terminal,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { FILTER_SCRIPT_PRESETS, validateFilterScript } from '../services/filterScriptSandbox';
 
 export const ChannelsPanel: React.FC = () => {
   const {
@@ -114,6 +116,99 @@ export const ChannelsPanel: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* CMYK Ink Plates & AM Halftone Screen */}
+      <div className="border-t border-zinc-200 dark:border-zinc-800 pt-3 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            CMYK Ink Plates &amp; Halftone
+          </span>
+          {(channelVisibility.cmykPlate && channelVisibility.cmykPlate !== 'all') && (
+            <button
+              type="button"
+              onClick={() => setChannelVisibility({ ...channelVisibility, cmykPlate: 'all' })}
+              className="text-[10px] text-amber-500 hover:underline font-medium"
+            >
+              Reset CMYK
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-5 gap-1">
+          {(
+            [
+              { id: 'all', label: 'CMYK', dot: 'bg-gradient-to-tr from-cyan-400 via-pink-500 to-yellow-400' },
+              { id: 'c', label: 'C', dot: 'bg-cyan-400' },
+              { id: 'm', label: 'M', dot: 'bg-pink-500' },
+              { id: 'y', label: 'Y', dot: 'bg-yellow-400' },
+              { id: 'k', label: 'K', dot: 'bg-zinc-900 dark:bg-zinc-200' },
+            ] as const
+          ).map((plate) => {
+            const active = (channelVisibility.cmykPlate ?? 'all') === plate.id;
+            return (
+              <button
+                key={plate.id}
+                type="button"
+                aria-label={`Isolate ${plate.label} Plate`}
+                onClick={() =>
+                  setChannelVisibility({
+                    ...channelVisibility,
+                    cmykPlate: plate.id,
+                  })
+                }
+                className={`py-1.5 px-1 rounded-lg border text-[10px] font-semibold flex flex-col items-center gap-1 transition-colors ${
+                  active
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                <span className={`w-2.5 h-2.5 rounded-full ${plate.dot}`} />
+                <span>{plate.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium">AM Halftone Screen</span>
+            <span className="font-mono-nums text-amber-500 font-semibold">
+              {(channelVisibility.halftoneLpi ?? 0) > 0 ? `${channelVisibility.halftoneLpi} LPI` : 'Off'}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Halftone Screen LPI"
+            min={0}
+            max={150}
+            step={5}
+            value={channelVisibility.halftoneLpi ?? 0}
+            onChange={(e) =>
+              setChannelVisibility({
+                ...channelVisibility,
+                halftoneLpi: Number(e.target.value),
+              })
+            }
+            className="w-full studio-slider"
+          />
+          <div className="grid grid-cols-4 gap-1">
+            {[0, 45, 85, 133].map((lpiVal) => (
+              <button
+                key={lpiVal}
+                type="button"
+                onClick={() => setChannelVisibility({ ...channelVisibility, halftoneLpi: lpiVal })}
+                className={`py-0.5 rounded text-[9px] font-mono-nums ${
+                  (channelVisibility.halftoneLpi ?? 0) === lpiVal
+                    ? 'bg-amber-500 text-zinc-950 font-semibold'
+                    : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
+                }`}
+              >
+                {lpiVal === 0 ? 'Off' : `${lpiVal} LPI`}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -394,6 +489,7 @@ export const PathsPanel: React.FC = () => {
 
 export const ActionsPanel: React.FC = () => {
   const {
+    activeDoc,
     actionMacros,
     isRecordingAction,
     recordedSteps,
@@ -404,8 +500,11 @@ export const ActionsPanel: React.FC = () => {
     importAbrOrBrushFile,
     importPatPatternFile,
     importedPatterns,
+    runCustomFilterScript,
   } = useEditor();
   const [macroName, setMacroName] = useState('');
+  const [scriptCode, setScriptCode] = useState<string>(FILTER_SCRIPT_PRESETS[0].code);
+  const scriptValidation = validateFilterScript(scriptCode);
 
   return (
     <div className="flex flex-col h-full overflow-y-auto p-3 space-y-3 text-xs">
@@ -546,6 +645,53 @@ export const ActionsPanel: React.FC = () => {
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Zero-eval Sandboxed Pixel Filter Script Console */}
+      <div className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+            <Terminal className="w-3.5 h-3.5 text-amber-500" /> Filter Script Sandbox
+          </span>
+          <span
+            className={`text-[10px] font-mono-nums font-semibold ${
+              scriptValidation.valid ? 'text-emerald-500' : 'text-rose-400'
+            }`}
+          >
+            {scriptValidation.valid ? `${scriptValidation.statementCount} ops ready` : 'Syntax Error'}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          {FILTER_SCRIPT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => setScriptCode(preset.code)}
+              className="py-1 px-1.5 rounded bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 text-[10px] font-medium truncate text-left"
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+        <textarea
+          aria-label="Filter Script Code"
+          rows={5}
+          value={scriptCode}
+          onChange={(e) => setScriptCode(e.target.value)}
+          spellCheck={false}
+          className="w-full p-2 rounded-lg bg-zinc-950 text-zinc-100 border border-zinc-800 font-mono-nums text-[10px] leading-relaxed focus:outline-none focus:border-amber-500"
+        />
+        {!scriptValidation.valid && scriptValidation.error && (
+          <div className="text-[10px] text-rose-400 font-mono-nums">{scriptValidation.error}</div>
+        )}
+        <button
+          type="button"
+          disabled={!activeDoc || !scriptValidation.valid}
+          onClick={() => void runCustomFilterScript(scriptCode, 'Sandboxed Filter Script')}
+          className="w-full py-1.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] flex items-center justify-center gap-1.5 disabled:opacity-40"
+        >
+          <Play className="w-3 h-3" /> Run Pixel Script
+        </button>
       </div>
     </div>
   );

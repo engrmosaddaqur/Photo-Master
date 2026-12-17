@@ -21,9 +21,11 @@ import {
   computeGamutWarningOverlayBuffer,
 } from '../services/proFormats';
 import {
+  applyAmHalftoneScreenBuffer,
   applyCustomIccProfileToBuffer,
   applyFloatLinearGradingBuffer,
   computeTacHeatmapOverlayBuffer,
+  isolateCmykPlateBuffer,
 } from '../services/colorManagement';
 import {
   applySmartFiltersBuffer,
@@ -916,7 +918,12 @@ export async function renderDocumentToCanvas(
     // Apply True 16/32-bit Float Linear Dithered Pass OR Channel Visibility OR Soft Proof OR CMYK Gamut/TAC Warning
     const needsBitDepthFloatPass = (options.bitDepth ?? 8) >= 16;
     const needsChannelMask =
-      channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
+      channelVisibility &&
+      (!channelVisibility.r ||
+        !channelVisibility.g ||
+        !channelVisibility.b ||
+        (channelVisibility.cmykPlate && channelVisibility.cmykPlate !== 'all') ||
+        (channelVisibility.halftoneLpi ?? 0) > 0);
     const needsProof = proofProfile && proofProfile !== 'srgb';
     const hasCustomIcc = Boolean(options.customIccProfile);
 
@@ -965,25 +972,33 @@ export async function renderDocumentToCanvas(
       }
 
       if (needsChannelMask && channelVisibility) {
-        const onlyR = channelVisibility.r && !channelVisibility.g && !channelVisibility.b;
-        const onlyG = !channelVisibility.r && channelVisibility.g && !channelVisibility.b;
-        const onlyB = !channelVisibility.r && !channelVisibility.g && channelVisibility.b;
+        if (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b) {
+          const onlyR = channelVisibility.r && !channelVisibility.g && !channelVisibility.b;
+          const onlyG = !channelVisibility.r && channelVisibility.g && !channelVisibility.b;
+          const onlyB = !channelVisibility.r && !channelVisibility.g && channelVisibility.b;
 
-        for (let i = 0; i < d.length; i += 4) {
-          if (onlyR) {
-            d[i + 1] = d[i];
-            d[i + 2] = d[i];
-          } else if (onlyG) {
-            d[i] = d[i + 1];
-            d[i + 2] = d[i + 1];
-          } else if (onlyB) {
-            d[i] = d[i + 2];
-            d[i + 1] = d[i + 2];
-          } else {
-            if (!channelVisibility.r) d[i] = 0;
-            if (!channelVisibility.g) d[i + 1] = 0;
-            if (!channelVisibility.b) d[i + 2] = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (onlyR) {
+              d[i + 1] = d[i];
+              d[i + 2] = d[i];
+            } else if (onlyG) {
+              d[i] = d[i + 1];
+              d[i + 2] = d[i + 1];
+            } else if (onlyB) {
+              d[i] = d[i + 2];
+              d[i + 1] = d[i + 2];
+            } else {
+              if (!channelVisibility.r) d[i] = 0;
+              if (!channelVisibility.g) d[i + 1] = 0;
+              if (!channelVisibility.b) d[i + 2] = 0;
+            }
           }
+        }
+        if (channelVisibility.cmykPlate && channelVisibility.cmykPlate !== 'all') {
+          isolateCmykPlateBuffer(d, channelVisibility.cmykPlate);
+        }
+        if ((channelVisibility.halftoneLpi ?? 0) > 0) {
+          applyAmHalftoneScreenBuffer(d, renderW, renderH, channelVisibility.halftoneLpi);
         }
       }
       workCtx.putImageData(imgData, 0, 0);

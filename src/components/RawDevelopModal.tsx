@@ -8,6 +8,7 @@ import {
   extractRawFilePreviewAndMetadata,
   RawDevelopSettings,
 } from '../services/proFormats';
+import { CfaDemosaicKind, LENSFUN_PROFILE_CATALOG } from '../services/rawDecoder';
 import { loadImageElement } from '../services/samplePhotos';
 
 export const RawDevelopModal: React.FC = () => {
@@ -28,7 +29,12 @@ export const RawDevelopModal: React.FC = () => {
 
   useEffect(() => {
     if (!rawDevelopModalOpen || !pendingRawImport) return;
-    setSettings(DEFAULT_RAW_DEVELOP_SETTINGS);
+    const initSettings: RawDevelopSettings = {
+      ...DEFAULT_RAW_DEVELOP_SETTINGS,
+      cfaMode: pendingRawImport.cfaKind ?? 'auto',
+      lensfunProfileId: pendingRawImport.matchedLensfunId ?? 'none',
+    };
+    setSettings(initSettings);
     let cancelled = false;
 
     (async () => {
@@ -47,7 +53,7 @@ export const RawDevelopModal: React.FC = () => {
         ctx.drawImage(img, 0, 0, pw, ph);
         const data = ctx.getImageData(0, 0, pw, ph).data;
         srcCacheRef.current = { width: pw, height: ph, pixels: new Uint8ClampedArray(data) };
-        renderPreview(DEFAULT_RAW_DEVELOP_SETTINGS);
+        renderPreview(initSettings);
       } catch {
         // Ignore preview decode failures
       }
@@ -226,6 +232,48 @@ export const RawDevelopModal: React.FC = () => {
                   />
                 </label>
               ))}
+
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-zinc-500">Sensor CFA Demosaic Matrix</span>
+                  <select
+                    aria-label="Sensor CFA Demosaic Matrix"
+                    value={settings.cfaMode ?? 'auto'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        cfaMode: e.target.value as 'auto' | CfaDemosaicKind,
+                      }))
+                    }
+                    className="w-full px-2 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                  >
+                    <option value="auto">Auto (IFD / File Hint)</option>
+                    <option value="bayer-rggb">Bayer RGGB (Malvar 5×5)</option>
+                    <option value="bayer-bggr">Bayer BGGR</option>
+                    <option value="xtrans-6x6">Fujifilm X-Trans 6×6</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-zinc-500">
+                    Lensfun Optical Profile {pendingRawImport?.lensModel ? `(${pendingRawImport.lensModel})` : ''}
+                  </span>
+                  <select
+                    aria-label="Lensfun Optical Profile"
+                    value={settings.lensfunProfileId ?? 'none'}
+                    onChange={(e) =>
+                      setSettings((prev) => ({ ...prev, lensfunProfileId: e.target.value }))
+                    }
+                    className="w-full px-2 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                  >
+                    <option value="none">Disabled (Unaltered Geometry)</option>
+                    {LENSFUN_PROFILE_CATALOG.map((prof) => (
+                      <option key={prof.id} value={prof.id}>
+                        {prof.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
               <button
                 type="button"

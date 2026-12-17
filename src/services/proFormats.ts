@@ -1,5 +1,14 @@
 import { BlendMode, LayerItem, PhotoDocument, ProofProfile } from '../types/editor';
-import { demosaicBayerRawPreview, parseRawContainerMetadata } from './rawDecoder';
+import {
+  applyLensfunOpticsToBuffer,
+  CfaDemosaicKind,
+  demosaicBayerRawPreview,
+  demosaicXTrans6x6,
+  LENSFUN_PROFILE_CATALOG,
+  matchLensfunProfile,
+  parseDngSensorIfd,
+  unpackPackedBayerSamples,
+} from './rawDecoder';
 import { applyCmykSwopProof, applyProPhotoRgbProof } from './colorManagement';
 
 export type PrintIccProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'prophoto-rgb' | 'cmyk-fogra39' | 'cmyk-swop';
@@ -12,6 +21,8 @@ export interface RawDevelopSettings {
   shadows: number; // -100..+100
   clarity: number; // 0..100
   blacks: number; // -100..+100
+  cfaMode?: 'auto' | CfaDemosaicKind;
+  lensfunProfileId?: string;
 }
 
 export const DEFAULT_RAW_DEVELOP_SETTINGS: RawDevelopSettings = {
@@ -22,11 +33,16 @@ export const DEFAULT_RAW_DEVELOP_SETTINGS: RawDevelopSettings = {
   shadows: 20,
   clarity: 15,
   blacks: 0,
+  cfaMode: 'auto',
+  lensfunProfileId: 'none',
 };
 
 export interface ExtractedRawPayload {
   fileName: string;
   cameraMakeModel: string;
+  lensModel?: string;
+  matchedLensfunId?: string;
+  cfaKind?: CfaDemosaicKind;
   formatLabel: string;
   previewDataUrl: string;
   width: number;
@@ -1019,9 +1035,11 @@ export async function extractRawFilePreviewAndMetadata(
 ): Promise<ExtractedRawPayload> {
   const bytes = new Uint8Array(buffer);
   const ext = getFileExtensionLower(fileName).toUpperCase();
-  const parsedRaw = parseRawContainerMetadata(bytes, fileName);
+  const sensorInfo = parseDngSensorIfd(bytes, fileName);
+  const parsedRaw = sensorInfo.metadata;
   const makeModelFromIfd = [parsedRaw.make, parsedRaw.model].filter(Boolean).join(' ').trim();
   const cameraMakeModel = makeModelFromIfd || readAsciiCameraHint(bytes);
+  const matchedLens = matchLensfunProfile(cameraMakeModel, parsedRaw.lensModel);
   const bitDepthLabel = `${parsedRaw.bitsPerSample || 14}-bit Linear Sensor`;
 
   // 1. Prefer explicit TIFF IFD JPEG preview offset if valid, else scan for largest embedded JPEG
@@ -1055,6 +1073,9 @@ export async function extractRawFilePreviewAndMetadata(
       return {
         fileName,
         cameraMakeModel,
+        lensModel: parsedRaw.lensModel,
+        matchedLensfunId: matchedLens.id,
+        cfaKind: sensorInfo.cfaKind,
         formatLabel: `Camera RAW (${ext})`,
         previewDataUrl: dataUrl,
         width: parsedRaw.width > 0 ? parsedRaw.width : dims.w,
@@ -1062,37 +1083,59 @@ export async function extractRawFilePreviewAndMetadata(
         bitDepthLabel,
       };
     } catch {
-      // Fall through to bilinear Bayer sensor demosaic preview below
+      // Fall through to bilinear Bayer / X-Trans sensor demosaic preview below
     }
   }
 
-  // 2. Real Bilinear Bayer CFA Demosaicing when uncompressed strip data exists in TIFF/DNG IFD
+  // 2. Real Sensor CFA Demosaicing (Bayer or Fuji X-Trans 6x6) when uncompressed strip exists in TIFF/DNG IFD
   if (
+    sensorInfo.hasLinearSensorStrip &&
     parsedRaw.stripOffset &&
     parsedRaw.width >= 16 &&
     parsedRaw.height >= 16 &&
-    parsedRaw.compression !== 7 &&
-    parsedRaw.width * parsedRaw.height <= 4_200_000 &&
-    parsedRaw.stripOffset < bytes.length
+    parsedRaw.width * parsedRaw.height <= 4_200_000
   ) {
-    const demosaiced = demosaicBayerRawPreview(
-      bytes,
-      parsedRaw.stripOffset,
-      parsedRaw.width,
-      parsedRaw.height,
-      parsedRaw.bitsPerSample || 8,
-      parsedRaw.littleEndian,
-      parsedRaw.cfaPattern,
-      parsedRaw.asShotNeutral ?? [1.15, 1.0, 1.12]
-    );
+    let demosaiced: Uint8ClampedArray;
+    if (sensorInfo.cfaKind === 'xtrans-6x6') {
+      const bits: 10 | 12 | 14 | 16 = parsedRaw.bitsPerSample > 8 ? 16 : 12;
+      const samples = unpackPackedBayerSamples(
+        bytes,
+        parsedRaw.stripOffset,
+        parsedRaw.width * parsedRaw.height,
+        bits,
+        !parsedRaw.littleEndian
+      );
+      demosaiced = demosaicXTrans6x6(
+        samples,
+        parsedRaw.width,
+        parsedRaw.height,
+        parsedRaw.asShotNeutral ?? [1.15, 1.0, 1.12]
+      );
+    } else {
+      demosaiced = demosaicBayerRawPreview(
+        bytes,
+        parsedRaw.stripOffset,
+        parsedRaw.width,
+        parsedRaw.height,
+        parsedRaw.bitsPerSample || 8,
+        parsedRaw.littleEndian,
+        parsedRaw.cfaPattern,
+        parsedRaw.asShotNeutral ?? [1.15, 1.0, 1.12]
+      );
+    }
     return {
       fileName,
       cameraMakeModel,
+      lensModel: parsedRaw.lensModel,
+      matchedLensfunId: matchedLens.id,
+      cfaKind: sensorInfo.cfaKind,
       formatLabel: `Camera RAW (${ext || 'DNG'})`,
       previewDataUrl: rgbaPixelsToDataUrl(demosaiced, parsedRaw.width, parsedRaw.height),
       width: parsedRaw.width,
       height: parsedRaw.height,
-      bitDepthLabel: `${parsedRaw.bitsPerSample || 14}-bit Bayer Demosaic`,
+      bitDepthLabel: `${parsedRaw.bitsPerSample || 14}-bit ${
+        sensorInfo.cfaKind === 'xtrans-6x6' ? 'X-Trans 6×6' : 'Bayer'
+      } Demosaic`,
     };
   }
 
@@ -1118,6 +1161,9 @@ export async function extractRawFilePreviewAndMetadata(
   return {
     fileName,
     cameraMakeModel,
+    lensModel: parsedRaw.lensModel,
+    matchedLensfunId: matchedLens.id,
+    cfaKind: sensorInfo.cfaKind,
     formatLabel: `Camera RAW (${ext || 'DNG'})`,
     previewDataUrl: rgbaPixelsToDataUrl(rgba, pw, ph),
     width: parsedRaw.width > 0 ? parsedRaw.width : pw,
@@ -1190,6 +1236,12 @@ export function developRawPixels(
       out[i + 1] = Math.max(0, Math.min(255, Math.round(g * 255)));
       out[i + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
       out[i + 3] = src[i + 3];
+    }
+  }
+  if (settings.lensfunProfileId && settings.lensfunProfileId !== 'none') {
+    const profile = LENSFUN_PROFILE_CATALOG.find((p) => p.id === settings.lensfunProfileId);
+    if (profile) {
+      return applyLensfunOpticsToBuffer(out, width, height, profile);
     }
   }
   return out;

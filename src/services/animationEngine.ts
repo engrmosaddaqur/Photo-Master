@@ -24,9 +24,42 @@ export const MOTION_PRESETS: Array<{ id: MotionPresetId; label: string; hint: st
   { id: 'spin-360', label: 'Spin 360°', hint: 'Full continuous rotation' },
 ];
 
-export function applyEasing(t: number, mode: AnimationEasing = 'ease-in-out'): number {
+export function solveCubicBezierEasing(
+  t: number,
+  x1 = 0.25,
+  y1 = 0.1,
+  x2 = 0.25,
+  y2 = 1.0
+): number {
+  const target = Math.max(0, Math.min(1, t));
+  if (target === 0 || target === 1) return target;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  let u = target;
+  for (let i = 0; i < 6; i++) {
+    const xEst = ((ax * u + bx) * u + cx) * u - target;
+    const dx = (3 * ax * u + 2 * bx) * u + cx;
+    if (Math.abs(xEst) < 1e-5 || Math.abs(dx) < 1e-6) break;
+    u = Math.max(0, Math.min(1, u - xEst / dx));
+  }
+  return Math.max(-0.35, Math.min(1.35, ((ay * u + by) * u + cy) * u));
+}
+
+export function applyEasing(
+  t: number,
+  mode: AnimationEasing = 'ease-in-out',
+  bezier?: [number, number, number, number]
+): number {
   const c = Math.max(0, Math.min(1, t));
   if (mode === 'linear') return c;
+  if (mode === 'bezier') {
+    const [x1, y1, x2, y2] = bezier ?? [0.16, 1, 0.3, 1];
+    return solveCubicBezierEasing(c, x1, y1, x2, y2);
+  }
   if (mode === 'ease-in') return c * c * c;
   if (mode === 'ease-out') return 1 - Math.pow(1 - c, 3);
   if (mode === 'bounce') {
@@ -45,6 +78,25 @@ export function applyEasing(t: number, mode: AnimationEasing = 'ease-in-out'): n
     return n1 * k * k + 0.984375;
   }
   return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+}
+
+function applyAnimatedSmartFilters(layer: LayerItem, blurAmount?: number): LayerItem {
+  if (blurAmount === undefined || blurAmount <= 0.1) return layer;
+  const existing = layer.smartFilters ?? [];
+  const other = existing.filter((sf) => sf.kind !== 'gaussian-blur');
+  return {
+    ...layer,
+    smartFilters: [
+      ...other,
+      {
+        id: `${layer.id}_anim_blur`,
+        kind: 'gaussian-blur',
+        name: 'Gaussian Blur',
+        enabled: true,
+        amount: Math.max(0, Math.min(25, Number(blurAmount.toFixed(2)))),
+      },
+    ],
+  };
 }
 
 function applyScaleToLayer(layer: LayerItem, scaleFactor: number): LayerItem {
@@ -81,31 +133,37 @@ export function evaluateLayerAtFrame(
 
   if (f <= sorted[0].frame) {
     const k = sorted[0];
-    return applyScaleToLayer(
-      {
-        ...layer,
-        x: k.x ?? layer.x,
-        y: k.y ?? layer.y,
-        opacity: k.opacity ?? layer.opacity,
-        rotation: k.rotation ?? layer.rotation,
-        visible: k.visible ?? layer.visible,
-      },
-      k.scale ?? 1
+    return applyAnimatedSmartFilters(
+      applyScaleToLayer(
+        {
+          ...layer,
+          x: k.x ?? layer.x,
+          y: k.y ?? layer.y,
+          opacity: k.opacity ?? layer.opacity,
+          rotation: k.rotation ?? layer.rotation,
+          visible: k.visible ?? layer.visible,
+        },
+        k.scale ?? 1
+      ),
+      k.blurAmount
     );
   }
 
   const last = sorted[sorted.length - 1];
   if (f >= last.frame) {
-    return applyScaleToLayer(
-      {
-        ...layer,
-        x: last.x ?? layer.x,
-        y: last.y ?? layer.y,
-        opacity: last.opacity ?? layer.opacity,
-        rotation: last.rotation ?? layer.rotation,
-        visible: last.visible ?? layer.visible,
-      },
-      last.scale ?? 1
+    return applyAnimatedSmartFilters(
+      applyScaleToLayer(
+        {
+          ...layer,
+          x: last.x ?? layer.x,
+          y: last.y ?? layer.y,
+          opacity: last.opacity ?? layer.opacity,
+          rotation: last.rotation ?? layer.rotation,
+          visible: last.visible ?? layer.visible,
+        },
+        last.scale ?? 1
+      ),
+      last.blurAmount
     );
   }
 
@@ -121,7 +179,7 @@ export function evaluateLayerAtFrame(
 
   const span = Math.max(1, next.frame - prev.frame);
   const rawT = (f - prev.frame) / span;
-  const t = applyEasing(rawT, next.easing ?? prev.easing ?? 'ease-in-out');
+  const t = applyEasing(rawT, next.easing ?? prev.easing ?? 'ease-in-out', next.bezier ?? prev.bezier);
 
   const lerp = (a: number | undefined, b: number | undefined, fallback: number) => {
     const v0 = a ?? fallback;
@@ -130,16 +188,23 @@ export function evaluateLayerAtFrame(
   };
 
   const scaleVal = lerp(prev.scale, next.scale, 1);
-  return applyScaleToLayer(
-    {
-      ...layer,
-      x: lerp(prev.x, next.x, layer.x ?? 0),
-      y: lerp(prev.y, next.y, layer.y ?? 0),
-      opacity: Math.max(0, Math.min(100, Math.round(lerp(prev.opacity, next.opacity, layer.opacity)))),
-      rotation: lerp(prev.rotation, next.rotation, layer.rotation ?? 0),
-      visible: prev.visible ?? layer.visible,
-    },
-    scaleVal
+  const blurVal =
+    prev.blurAmount !== undefined || next.blurAmount !== undefined
+      ? lerp(prev.blurAmount, next.blurAmount, 0)
+      : undefined;
+  return applyAnimatedSmartFilters(
+    applyScaleToLayer(
+      {
+        ...layer,
+        x: lerp(prev.x, next.x, layer.x ?? 0),
+        y: lerp(prev.y, next.y, layer.y ?? 0),
+        opacity: Math.max(0, Math.min(100, Math.round(lerp(prev.opacity, next.opacity, layer.opacity)))),
+        rotation: lerp(prev.rotation, next.rotation, layer.rotation ?? 0),
+        visible: prev.visible ?? layer.visible,
+      },
+      scaleVal
+    ),
+    blurVal
   );
 }
 
@@ -461,4 +526,220 @@ export function encodeFramesToGif89a(
   }
 
   return new Blob([out.buffer], { type: 'image/gif' });
+}
+
+// ---------- PURE-TS BINARY FULL-COLOR ANIMATED PNG (APNG) & VIDEO ENCODER ----------
+
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Bytes(buf: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function adler32Bytes(buf: Uint8Array): number {
+  let a = 1;
+  let b = 0;
+  for (let i = 0; i < buf.length; i++) {
+    a = (a + buf[i]) % 65521;
+    b = (b + a) % 65521;
+  }
+  return ((b << 16) | a) >>> 0;
+}
+
+function makePngChunk(type: string, data: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length, false);
+  chunk[4] = type.charCodeAt(0);
+  chunk[5] = type.charCodeAt(1);
+  chunk[6] = type.charCodeAt(2);
+  chunk[7] = type.charCodeAt(3);
+  chunk.set(data, 8);
+  const crc = crc32Bytes(chunk.subarray(4, 8 + data.length));
+  view.setUint32(8 + data.length, crc, false);
+  return chunk;
+}
+
+function encodeRawRgbaToZlibStored(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array {
+  const rowStride = w * 4;
+  const rawScanlines = new Uint8Array((rowStride + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const dstOff = y * (rowStride + 1);
+    rawScanlines[dstOff] = 0; // Filter type 0 (None)
+    const srcOff = y * rowStride;
+    rawScanlines.set(rgba.subarray(srcOff, srcOff + rowStride), dstOff + 1);
+  }
+
+  const maxBlock = 65535;
+  const blockCount = Math.max(1, Math.ceil(rawScanlines.length / maxBlock));
+  const out = new Uint8Array(2 + rawScanlines.length + blockCount * 5 + 4);
+  out[0] = 0x78; // CMF
+  out[1] = 0x01; // FLG (no compression)
+  let pos = 2;
+  let offset = 0;
+  for (let bi = 0; bi < blockCount; bi++) {
+    const len = Math.min(maxBlock, rawScanlines.length - offset);
+    const isFinal = offset + len >= rawScanlines.length ? 1 : 0;
+    out[pos++] = isFinal;
+    out[pos++] = len & 0xff;
+    out[pos++] = (len >>> 8) & 0xff;
+    const nlen = (~len) & 0xffff;
+    out[pos++] = nlen & 0xff;
+    out[pos++] = (nlen >>> 8) & 0xff;
+    out.set(rawScanlines.subarray(offset, offset + len), pos);
+    pos += len;
+    offset += len;
+  }
+  const adler = adler32Bytes(rawScanlines);
+  const view = new DataView(out.buffer);
+  view.setUint32(pos, adler, false);
+  return out;
+}
+
+/**
+ * Encodes 32-bit RGBA frames into a true lossless full-color Animated PNG (APNG) Blob.
+ */
+export function encodeFramesToApng(
+  frames: Array<{ rgba: Uint8ClampedArray; delayMs?: number }>,
+  width: number,
+  height: number,
+  loop = true
+): Blob {
+  const w = Math.max(1, Math.min(4096, Math.round(width)));
+  const h = Math.max(1, Math.min(4096, Math.round(height)));
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, w, false);
+  ihdrView.setUint32(4, h, false);
+  ihdr[8] = 8; // Bit depth
+  ihdr[9] = 6; // RGBA color type
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const actl = new Uint8Array(8);
+  const actlView = new DataView(actl.buffer);
+  actlView.setUint32(0, Math.max(1, frames.length), false);
+  actlView.setUint32(4, loop ? 0 : 1, false); // 0 = infinite loop
+
+  const chunks: Uint8Array[] = [sig, makePngChunk('IHDR', ihdr), makePngChunk('acTL', actl)];
+  let seq = 0;
+
+  frames.forEach((frame, idx) => {
+    const fctl = new Uint8Array(26);
+    const fv = new DataView(fctl.buffer);
+    fv.setUint32(0, seq++, false);
+    fv.setUint32(4, w, false);
+    fv.setUint32(8, h, false);
+    fv.setUint32(12, 0, false);
+    fv.setUint32(16, 0, false);
+    const delayMs = Math.max(16, Math.min(5000, Math.round(frame.delayMs ?? 42)));
+    fv.setUint16(20, delayMs, false);
+    fv.setUint16(22, 1000, false);
+    fctl[24] = 0; // dispose_op none
+    fctl[25] = 0; // blend_op source
+    chunks.push(makePngChunk('fcTL', fctl));
+
+    const zlibPayload = encodeRawRgbaToZlibStored(frame.rgba, w, h);
+    if (idx === 0) {
+      chunks.push(makePngChunk('IDAT', zlibPayload));
+    } else {
+      const fdat = new Uint8Array(4 + zlibPayload.length);
+      new DataView(fdat.buffer).setUint32(0, seq++, false);
+      fdat.set(zlibPayload, 4);
+      chunks.push(makePngChunk('fdAT', fdat));
+    }
+  });
+
+  chunks.push(makePngChunk('IEND', new Uint8Array(0)));
+  const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+  const out = new Uint8Array(totalLen);
+  let cursor = 0;
+  for (const c of chunks) {
+    out.set(c, cursor);
+    cursor += c.length;
+  }
+  return new Blob([out.buffer], { type: 'image/png' });
+}
+
+/**
+ * Encodes 24-bit full-color animation frames into WebM/MP4 via browser MediaRecorder
+ * when available, cleanly falling back to lossless APNG in headless runtimes.
+ */
+export async function encodeFramesToVideoBlob(
+  frames: Array<{ rgba: Uint8ClampedArray; delayMs?: number }>,
+  width: number,
+  height: number,
+  preferredFormat: 'webm' | 'mp4' = 'webm',
+  fps = 24
+): Promise<{ blob: Blob; actualMime: string }> {
+  if (
+    typeof document === 'undefined' ||
+    typeof MediaRecorder === 'undefined' ||
+    typeof HTMLCanvasElement.prototype.captureStream !== 'function'
+  ) {
+    const fallback = encodeFramesToApng(
+      frames.map((f) => ({ rgba: f.rgba, delayMs: Math.round(1000 / Math.max(1, fps)) })),
+      width,
+      height,
+      true
+    );
+    return { blob: fallback, actualMime: 'image/png' };
+  }
+
+  const mimeCandidates =
+    preferredFormat === 'mp4'
+      ? ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+      : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+  const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? 'video/webm';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(16, Math.round(width));
+  canvas.height = Math.max(16, Math.round(height));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    const fallback = encodeFramesToApng(frames, canvas.width, canvas.height, true);
+    return { blob: fallback, actualMime: 'image/png' };
+  }
+
+  const stream = canvas.captureStream(Math.max(1, Math.min(60, fps)));
+  const recorder = new MediaRecorder(stream, {
+    mimeType: mime,
+    videoBitsPerSecond: 6_000_000,
+  });
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  const donePromise = new Promise<Blob>((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mime }));
+  });
+
+  recorder.start();
+  const frameIntervalMs = Math.max(16, Math.round(1000 / Math.max(1, fps)));
+  for (const frame of frames) {
+    const imgData = new ImageData(new Uint8ClampedArray(frame.rgba), canvas.width, canvas.height);
+    ctx.putImageData(imgData, 0, 0);
+    await new Promise((r) => setTimeout(r, frame.delayMs ?? frameIntervalMs));
+  }
+  recorder.stop();
+  const blob = await donePromise;
+  return { blob, actualMime: mime };
 }

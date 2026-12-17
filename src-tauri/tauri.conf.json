@@ -38,9 +38,9 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["pmaster"],
-        "name": "PHOTO MASTER Project",
-        "description": "PHOTO MASTER Layered Photo Studio Project",
+        "ext": ["pmaster", "pmdroplet"],
+        "name": "PHOTO MASTER Project & Droplet",
+        "description": "PHOTO MASTER Layered Studio Project or Batch Droplet",
         "mimeType": "application/vnd.photomaster.project"
       },
       {

@@ -627,6 +627,8 @@ export interface ChannelVisibility {
   r: boolean;
   g: boolean;
   b: boolean;
+  cmykPlate?: 'all' | 'c' | 'm' | 'y' | 'k';
+  halftoneLpi?: number;
 }
 
 export interface CropRect {
@@ -709,7 +711,7 @@ export interface PhotoDocument {
   animation?: DocumentAnimationConfig;
 }
 
-export type AnimationEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bounce';
+export type AnimationEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bounce' | 'bezier';
 
 export type MotionPresetId =
   | 'fade-in'
@@ -727,8 +729,10 @@ export interface AnimationKeyframe {
   scale?: number; // multiplier 0.1..3.0 (default 1)
   opacity?: number;
   rotation?: number;
+  blurAmount?: number; // animatable Gaussian Blur Smart Filter px (0..25)
   visible?: boolean;
   easing?: AnimationEasing;
+  bezier?: [number, number, number, number]; // cubic-bezier(x1, y1, x2, y2)
 }
 
 export interface AnimationTrack {

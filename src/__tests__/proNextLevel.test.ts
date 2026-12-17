@@ -40,6 +40,45 @@ import {
   extractCoalescedStylusSamples,
   extractStylusBrushSample,
 } from '../services/stylusHardware';
+import {
+  applyWebGpuComputeFilterBuffer,
+  getWgslGradeShaderSource,
+  probeGpuComputeCapabilities,
+  setWebGpuPreferred,
+} from '../preset-engine/webgpuEngine';
+import {
+  applyDepthMapBokehBuffer,
+  getInstalledLocalModels,
+  installLocalNeuralModel,
+  refineHairEdgeMattingBuffer,
+  removeLocalNeuralModel,
+} from '../services/localNeuralModels';
+import {
+  applyAmHalftoneScreenBuffer,
+  isolateCmykPlateBuffer,
+  rgbToLab,
+} from '../services/colorManagement';
+import {
+  applyLensfunOpticsToBuffer,
+  demosaicXTrans6x6,
+  matchLensfunProfile,
+  parseDngSensorIfd,
+} from '../services/rawDecoder';
+import {
+  encodeFramesToApng,
+  solveCubicBezierEasing,
+} from '../services/animationEngine';
+import {
+  FILTER_SCRIPT_PRESETS,
+  parseBatchDroplet,
+  runSafePixelScriptBuffer,
+  serializeBatchDroplet,
+  validateFilterScript,
+} from '../services/filterScriptSandbox';
+import {
+  detectNativeHostKind,
+  hasNativeDesktopFs,
+} from '../services/nativeBridge';
 import { LayerItem } from '../types/editor';
 
 function makeTestRgba(w: number, h: number, r = 180, g = 135, b = 110): Uint8ClampedArray {
@@ -380,5 +419,180 @@ describe('Next-Level Photoshop Core Engines', () => {
     );
     expect(onionLayers.some((l) => l.id === 'txt-anim__onion_prev')).toBe(true);
     expect(onionLayers.some((l) => l.id === 'txt-anim__onion_next')).toBe(true);
+  });
+
+  it('compiles WGSL compute shaders and executes WebGPU/CPU fallback pixel grading', async () => {
+    const wgsl = getWgslGradeShaderSource();
+    expect(wgsl).toContain('@compute @workgroup_size(16, 16)');
+    expect(wgsl).toContain('exposureMul');
+
+    setWebGpuPreferred(true);
+    const caps = await probeGpuComputeCapabilities();
+    expect(['webgpu', 'webgl2', 'cpu']).toContain(caps.backend);
+
+    const src = makeTestRgba(8, 8, 120, 100, 90);
+    const result = await applyWebGpuComputeFilterBuffer(src, 8, 8, {
+      exposureEv: 0.75,
+      contrast: 15,
+      warmth: 20,
+      saturation: 25,
+      vignette: 30,
+    });
+    expect(result.pixels.length).toBe(src.length);
+    // Warm positive exposure shifts center red higher than original 120
+    expect(result.pixels[(4 * 8 + 4) * 4]).toBeGreaterThan(120);
+  });
+
+  it('caches local neural model weights and runs Monocular Depth Bokeh & Hair-Edge Matting', async () => {
+    const installed = await installLocalNeuralModel('depth-portrait-bokeh-q8');
+    expect(installed).toBe(true);
+    expect(getInstalledLocalModels()).toContain('depth-portrait-bokeh-q8');
+
+    const w = 16;
+    const h = 16;
+    const portrait = makeTestRgba(w, h, 40, 90, 180);
+    // Warm high-detail subject patch at focal center
+    for (let y = 5; y <= 9; y++) {
+      for (let x = 5; x <= 9; x++) {
+        const i = (y * w + x) * 4;
+        portrait[i] = 220;
+        portrait[i + 1] = 172;
+        portrait[i + 2] = 148;
+      }
+    }
+    const bokeh = applyDepthMapBokehBuffer(portrait, w, h, {
+      focalX: 0.5,
+      focalY: 0.45,
+      focalRadius: 0.28,
+      apertureStrength: 80,
+      highlightBloom: 40,
+    });
+    expect(bokeh.pixels.length).toBe(portrait.length);
+    expect(bokeh.depthMap.length).toBe(w * h);
+
+    // Semi-transparent edge fringe pixel adjacent to opaque core
+    const matteSrc = makeTestRgba(8, 8, 220, 180, 150);
+    const edgeIdx = (3 * 8 + 2) * 4;
+    matteSrc[edgeIdx] = 20;
+    matteSrc[edgeIdx + 1] = 250;
+    matteSrc[edgeIdx + 2] = 20;
+    matteSrc[edgeIdx + 3] = 110;
+    const refined = refineHairEdgeMattingBuffer(matteSrc, 8, 8, 0.5, 90);
+    expect(refined[edgeIdx + 1]).toBeLessThan(matteSrc[edgeIdx + 1]);
+
+    await removeLocalNeuralModel('depth-portrait-bokeh-q8');
+    expect(getInstalledLocalModels()).not.toContain('depth-portrait-bokeh-q8');
+  });
+
+  it('evaluates Cubic-Bezier easing curves, blurAmount keyframes, and encodes full-color APNG', async () => {
+    const mid = solveCubicBezierEasing(0.5, 0.16, 1, 0.3, 1);
+    expect(mid).toBeGreaterThan(0.6);
+
+    const imgLayer: LayerItem = {
+      id: 'hero-layer',
+      name: 'Hero Photo',
+      type: 'image',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'source-over',
+    };
+    const animated = evaluateLayerAtFrame(
+      imgLayer,
+      [
+        { frame: 0, opacity: 100, blurAmount: 0, easing: 'linear' },
+        { frame: 10, opacity: 100, blurAmount: 12, easing: 'bezier', bezier: [0.16, 1, 0.3, 1] },
+      ],
+      5
+    );
+    const blurSf = animated.smartFilters?.find((sf) => sf.kind === 'gaussian-blur');
+    expect(blurSf).toBeTruthy();
+    expect(blurSf?.amount).toBeGreaterThan(6);
+
+    const f1 = makeTestRgba(4, 4, 240, 80, 40);
+    const f2 = makeTestRgba(4, 4, 40, 140, 240);
+    const apng = encodeFramesToApng(
+      [
+        { rgba: f1, delayMs: 50 },
+        { rgba: f2, delayMs: 50 },
+      ],
+      4,
+      4,
+      true
+    );
+    expect(apng.type).toBe('image/png');
+    const bytes = new Uint8Array(await apng.arrayBuffer());
+    // PNG signature check + acTL / fcTL / IDAT / fdAT / IEND chunks
+    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ascii = Array.from(bytes, (b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.')).join('');
+    expect(ascii).toContain('IHDR');
+    expect(ascii).toContain('acTL');
+    expect(ascii).toContain('fcTL');
+    expect(ascii).toContain('IDAT');
+    expect(ascii).toContain('fdAT');
+    expect(ascii).toContain('IEND');
+  });
+
+  it('parses DNG IFD sensors, demosaics Fuji X-Trans 6x6 CFA, and applies Lensfun optics', () => {
+    const rafSensor = parseDngSensorIfd(new Uint8Array(64), 'street-photo.raf');
+    expect(rafSensor.cfaKind).toBe('xtrans-6x6');
+
+    const linear = new Float32Array(12 * 12).fill(0.45);
+    const xtransRgba = demosaicXTrans6x6(linear, 12, 12);
+    expect(xtransRgba.length).toBe(12 * 12 * 4);
+    expect(xtransRgba[0]).toBeGreaterThan(100);
+
+    const lens = matchLensfunProfile('FUJIFILM X-T5', 'XF 16-55mm f/2.8 R LM WR');
+    expect(lens.id).toBe('fuji-xf-16-55-wr');
+
+    const src = makeTestRgba(12, 12, 100, 120, 140);
+    const corrected = applyLensfunOpticsToBuffer(src, 12, 12, lens);
+    expect(corrected.length).toBe(src.length);
+    // Corner vignette lift brightens corner pixels vs center
+    expect(corrected[0]).toBeGreaterThanOrEqual(src[0]);
+  });
+
+  it('isolates CMYK ink plates, simulates AM Halftone LPI screen, and measures CIE L*a*b*', () => {
+    const labWhite = rgbToLab(255, 255, 255);
+    expect(labWhite.l).toBeCloseTo(100, 0);
+
+    const magentaBuf = makeTestRgba(8, 8, 220, 40, 140);
+    isolateCmykPlateBuffer(magentaBuf, 'c');
+    expect(magentaBuf[0]).toBeGreaterThan(150);
+
+    const screenBuf = makeTestRgba(16, 16, 180, 110, 80);
+    applyAmHalftoneScreenBuffer(screenBuf, 16, 16, 65);
+    // Periodic AM screen produces tonal variation across pixels from flat input
+    expect(screenBuf[0]).not.toBe(screenBuf[16]);
+  });
+
+  it('executes zero-eval sandboxed filter scripts, rejects unsafe identifiers, and round-trips .pmdroplet', () => {
+    const okCheck = validateFilterScript(FILTER_SCRIPT_PRESETS[0].code);
+    expect(okCheck.valid).toBe(true);
+
+    const badWindow = validateFilterScript('r = window.alert(1);');
+    expect(badWindow.valid).toBe(false);
+    const badFetch = validateFilterScript('r = fetch(0);');
+    expect(badFetch.valid).toBe(false);
+
+    const px = makeTestRgba(4, 4, 180, 120, 90);
+    const out = runSafePixelScriptBuffer(px, 4, 4, FILTER_SCRIPT_PRESETS[2].code);
+    expect(out.length).toBe(px.length);
+    // Cyanotype pushes blue higher than red
+    expect(out[2]).toBeGreaterThan(out[0]);
+
+    const dropletJson = serializeBatchDroplet('Editorial Film', {
+      mode: 'preset',
+      presetIntensity: 88,
+      exportFormat: 'webp',
+      dpi: 300,
+    });
+    const parsed = parseBatchDroplet(dropletJson);
+    expect(parsed.name).toBe('Editorial Film');
+    expect(parsed.config.exportFormat).toBe('webp');
+    expect(parsed.config.presetIntensity).toBe(88);
+
+    expect(detectNativeHostKind()).toBe('web');
+    expect(hasNativeDesktopFs()).toBe(false);
   });
 });

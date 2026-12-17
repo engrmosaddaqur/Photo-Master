@@ -71,9 +71,13 @@ export const ExportModal: React.FC = () => {
     }
   }, [dimPresetId, activeDoc]);
 
+  const isAnimatedFormat =
+    format === 'gif' || format === 'apng' || format === 'webm' || format === 'mp4';
+
   useEffect(() => {
     if (!exportModalOpen || !activeDoc) return;
     const pixels = (customWidth || activeDoc.width) * (customHeight || activeDoc.height);
+    const frameFactor = isAnimatedFormat ? Math.max(1, Math.round(gifFrames * 0.32)) : 1;
     const bytesPerPixel =
       format === 'hdr' || format === 'exr'
         ? 4
@@ -81,13 +85,17 @@ export const ExportModal: React.FC = () => {
           ? 6
           : format === 'bmp' || format === 'tiff' || format === 'psd'
             ? 3
-            : format === 'png' || format === 'gif'
-              ? 1.4
-              : format === 'svg' || format === 'dxf' || format === 'pdf' || format === 'pdfx1a'
-                ? 0.45
-                : (quality / 100) * 0.48;
-    setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel) / 1024)));
-  }, [exportModalOpen, activeDoc, customWidth, customHeight, format, quality]);
+            : format === 'apng'
+              ? 1.9
+              : format === 'png' || format === 'gif'
+                ? 1.4
+                : format === 'webm' || format === 'mp4'
+                  ? 0.25
+                  : format === 'svg' || format === 'dxf' || format === 'pdf' || format === 'pdfx1a'
+                    ? 0.45
+                    : (quality / 100) * 0.48;
+    setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel * frameFactor) / 1024)));
+  }, [exportModalOpen, activeDoc, customWidth, customHeight, format, quality, isAnimatedFormat, gifFrames]);
 
   if (!exportModalOpen || !activeDoc) return null;
 
@@ -117,9 +125,9 @@ export const ExportModal: React.FC = () => {
         dpi,
         artboardId: selectedArtboardId || undefined,
         preserveExif,
-        animationFps: format === 'gif' ? gifFps : undefined,
-        animationFrames: format === 'gif' ? gifFrames : undefined,
-        animationLoop: format === 'gif' ? gifLoop : undefined,
+        animationFps: isAnimatedFormat ? gifFps : undefined,
+        animationFrames: isAnimatedFormat ? gifFrames : undefined,
+        animationLoop: isAnimatedFormat ? gifLoop : undefined,
         watermark: watermarkEnabled
           ? {
               enabled: true,
@@ -177,7 +185,7 @@ export const ExportModal: React.FC = () => {
               File Format
             </label>
             <div className="grid grid-cols-5 gap-1.5">
-              {(['jpeg', 'png', 'webp', 'tiff', 'tiff16', 'bmp', 'pdf', 'pdfx1a', 'psd', 'svg', 'dxf', 'hdr', 'exr', 'gif'] as ExportFormat[]).map((f) => (
+              {(['jpeg', 'png', 'webp', 'tiff', 'tiff16', 'bmp', 'pdf', 'pdfx1a', 'psd', 'svg', 'dxf', 'hdr', 'exr', 'gif', 'apng', 'webm', 'mp4'] as ExportFormat[]).map((f) => (
                 <button
                   type="button"
                   key={f}
@@ -381,12 +389,20 @@ export const ExportModal: React.FC = () => {
                 />
               </label>
             )}
-            {format === 'gif' && (
+            {isAnimatedFormat && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-500">
                     <Film className="w-3.5 h-3.5" />
-                    <span>Animated GIF89a Settings</span>
+                    <span>
+                      {format === 'apng'
+                        ? 'Full-Color APNG Animation Settings'
+                        : format === 'webm'
+                          ? 'WebM Video Loop Settings'
+                          : format === 'mp4'
+                            ? 'MP4 Motion Video Settings'
+                            : 'Animated GIF89a Settings'}
+                    </span>
                   </div>
                   <span className="text-[10px] font-mono-nums text-zinc-500">
                     {(activeDoc.animation?.tracks.length ?? 0)} track(s)
@@ -451,7 +467,7 @@ export const ExportModal: React.FC = () => {
           </div>
 
           {/* Print & Color Prep */}
-          {format !== 'psd' && format !== 'svg' && format !== 'gif' && (
+          {format !== 'psd' && format !== 'svg' && !isAnimatedFormat && (
             <div className="p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
               <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
                 Print & Color Space Prep
