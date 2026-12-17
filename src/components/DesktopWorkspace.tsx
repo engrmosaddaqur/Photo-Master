@@ -22,6 +22,7 @@ import {
   Droplet,
   Droplets,
   Eraser,
+  ExternalLink,
   Eye,
   Feather,
   Film,
@@ -29,6 +30,7 @@ import {
   FlipHorizontal,
   FolderOpen,
   Grid,
+  GripVertical,
   Hand,
   Hash,
   HeartHandshake,
@@ -38,6 +40,7 @@ import {
   Italic,
   Lasso,
   Layers,
+  LayoutGrid,
   Magnet,
   Maximize2,
   Minus,
@@ -48,6 +51,8 @@ import {
   PaintBucket,
   PaintRoller,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   PenTool,
@@ -76,10 +81,12 @@ import {
   StickyNote,
   Sun,
   SunMedium,
+  Trash2,
   Triangle,
   Type,
   Underline,
   Undo2,
+  Upload,
   Wand2,
   Waves,
   Wind,
@@ -125,6 +132,18 @@ import {
   ToolId,
 } from '../types/editor';
 import { PHOTOSHOP_BLEND_MODES } from '../services/blendEngine';
+import {
+  ALL_STUDIO_PANELS,
+  computeDockDropZone,
+  getPanelLabel,
+  LEFT_DOCK_SNAP_STOPS,
+  PanelDockZone,
+  parseWorkspacePresetPackage,
+  RIGHT_DOCK_SNAP_STOPS,
+  serializeWorkspacePresetPackage,
+  snapDockDimension,
+  SPLIT_RATIO_SNAP_STOPS,
+} from '../services/workspaceLayout';
 
 const BRUSH_BLEND_GROUPS = Array.from(new Set(PHOTOSHOP_BLEND_MODES.map((m) => m.group)));
 
@@ -508,12 +527,37 @@ export const DesktopWorkspace: React.FC = () => {
     setRightPanelTab,
     secondaryRightPanelTab,
     setSecondaryRightPanelTab,
+    leftDockTab,
+    setLeftDockTab,
+    rightDockTabs,
+    leftDockTabs,
+    rightDockWidth,
+    setRightDockWidth,
+    leftDockWidth,
+    setLeftDockWidth,
+    rightSplitRatio,
+    setRightSplitRatio,
     rightPanelCollapsed,
     setRightPanelCollapsed,
+    twoColumnToolbar,
+    setTwoColumnToolbar,
+    floatingPanels,
+    magneticSnapEnabled,
+    setMagneticSnapEnabled,
+    dockPanelToZone,
+    moveFloatingPanel,
+    resizeFloatingPanel,
+    toggleFloatingPanelMinimize,
+    closeFloatingPanel,
+    reorderDockTabs,
+    reorderDocuments,
     savedLayouts,
     savedWorkspacePreset,
     loadWorkspaceLayout,
     saveWorkspaceLayout,
+    deleteWorkspaceLayout,
+    importWorkspacePresetObject,
+    resetActiveWorkspaceLayout,
     showBottomFilmstrip,
     setShowBottomFilmstrip,
     showLeftToolbar,
@@ -555,13 +599,27 @@ export const DesktopWorkspace: React.FC = () => {
   const [dynamicsAnchor, setDynamicsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [brushDynamicsOpen, setBrushDynamicsOpen] = useState(false);
   const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, string>>({});
-  const [twoColumnToolbar, setTwoColumnToolbar] = useState(false);
-  const [activeWorkspaceName, setActiveWorkspaceName] = useState<'Essentials' | 'Photography' | 'Compositing' | 'Retouch'>('Essentials');
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
+  const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState('');
+  const [draggingPanelTab, setDraggingPanelTab] = useState<RightPanelTab | null>(null);
+  const [hoveredDockZone, setHoveredDockZone] = useState<Exclude<PanelDockZone, 'floating'> | null>(null);
+  const [draggingDocId, setDraggingDocId] = useState<string | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
+  const [activeFloatingOp, setActiveFloatingOp] = useState<
+    | { kind: 'drag'; panelId: RightPanelTab; offsetX: number; offsetY: number }
+    | { kind: 'resize'; panelId: RightPanelTab; startX: number; startY: number; startW: number; startH: number }
+    | null
+  >(null);
+  const [resizingEdge, setResizingEdge] = useState<'left-dock' | 'right-dock' | 'right-split' | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const placeLayerInputRef = useRef<HTMLInputElement | null>(null);
   const abrInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceImportInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
+  const rightDockBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleCancelCommand = (e: Event) => {
@@ -583,6 +641,10 @@ export const DesktopWorkspace: React.FC = () => {
         setSnapPopoverOpen(false);
         detail?.cancelled?.push('Snap Options');
       }
+      if (workspaceManagerOpen) {
+        setWorkspaceManagerOpen(false);
+        detail?.cancelled?.push('Workspace Manager');
+      }
       if (showTemplatesDrawer) {
         setShowTemplatesDrawer(false);
         detail?.cancelled?.push('Templates');
@@ -590,10 +652,10 @@ export const DesktopWorkspace: React.FC = () => {
     };
     window.addEventListener('photomaster-cancel-command', handleCancelCommand);
     return () => window.removeEventListener('photomaster-cancel-command', handleCancelCommand);
-  }, [brushDynamicsOpen, openFlyout, openMenu, showTemplatesDrawer]);
+  }, [brushDynamicsOpen, openFlyout, openMenu, showTemplatesDrawer, snapPopoverOpen, workspaceManagerOpen]);
 
   useEffect(() => {
-    if (!openMenu && !openFlyout && !brushDynamicsOpen && !showTemplatesDrawer) return;
+    if (!openMenu && !openFlyout && !brushDynamicsOpen && !showTemplatesDrawer && !workspaceManagerOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenMenu(null);
@@ -601,6 +663,7 @@ export const DesktopWorkspace: React.FC = () => {
         setOpenFlyout(null);
         setBrushDynamicsOpen(false);
         setShowTemplatesDrawer(false);
+        setWorkspaceManagerOpen(false);
       }
     };
     const handleWindowClick = () => {
@@ -641,29 +704,167 @@ export const DesktopWorkspace: React.FC = () => {
 
   const selectedLayer = activeDoc?.layers.find((l) => l.id === activeDoc.selectedLayerId) ?? null;
 
-  const applyStudioWorkspacePreset = (preset: 'Essentials' | 'Photography' | 'Compositing' | 'Retouch') => {
-    setActiveWorkspaceName(preset);
-    setRightPanelCollapsed(false);
-    setShowLeftToolbar(true);
-    if (preset === 'Essentials') {
-      setRightPanelTab('layers');
-      setSecondaryRightPanelTab('properties');
-      setShowBottomFilmstrip(false);
-    } else if (preset === 'Photography') {
-      setRightPanelTab('adjustments');
-      setSecondaryRightPanelTab('presets');
-      setShowBottomFilmstrip(true);
-    } else if (preset === 'Compositing') {
-      setRightPanelTab('layers');
-      setSecondaryRightPanelTab('channels');
-      setShowBottomFilmstrip(false);
-    } else if (preset === 'Retouch') {
-      setRightPanelTab('layers');
-      setSecondaryRightPanelTab('history');
-      setShowBottomFilmstrip(false);
+  const handleWorkspacePresetSelect = (presetName: string) => {
+    loadWorkspaceLayout(presetName);
+    if (presetName === 'Retouch') {
       setActiveTool('healing');
     }
-    showToast(`Workspace: ${preset}`);
+  };
+
+  useEffect(() => {
+    if (!activeFloatingOp && !resizingEdge) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+
+      if (resizingEdge === 'left-dock') {
+        const toolbarW = showLeftToolbar ? (twoColumnToolbar ? 70 : 40) : 0;
+        const rawW = e.clientX - toolbarW;
+        const snapped = snapDockDimension(rawW, 240, 460, LEFT_DOCK_SNAP_STOPS, 12, magneticSnapEnabled);
+        setLeftDockWidth(snapped.value);
+        setSnapGuides({
+          x: snapped.snappedStop !== null ? toolbarW + snapped.snappedStop : null,
+          y: null,
+        });
+        return;
+      }
+
+      if (resizingEdge === 'right-dock') {
+        const railW = 36;
+        const rawW = vw - railW - e.clientX;
+        const snapped = snapDockDimension(rawW, 256, 520, RIGHT_DOCK_SNAP_STOPS, 12, magneticSnapEnabled);
+        setRightDockWidth(snapped.value);
+        setSnapGuides({
+          x: snapped.snappedStop !== null ? vw - railW - snapped.snappedStop : null,
+          y: null,
+        });
+        return;
+      }
+
+      if (resizingEdge === 'right-split' && rightDockBodyRef.current) {
+        const rect = rightDockBodyRef.current.getBoundingClientRect();
+        if (rect.height > 80) {
+          const rawRatio = (e.clientY - rect.top) / rect.height;
+          const snapped = snapDockDimension(rawRatio, 0.24, 0.76, SPLIT_RATIO_SNAP_STOPS, 0.035, magneticSnapEnabled);
+          setRightSplitRatio(snapped.value);
+          setSnapGuides({
+            x: null,
+            y: snapped.snappedStop !== null ? Math.round(rect.top + rect.height * snapped.snappedStop) : null,
+          });
+        }
+        return;
+      }
+
+      if (activeFloatingOp?.kind === 'drag') {
+        const toolbarInset = showLeftToolbar ? (twoColumnToolbar ? 76 : 46) : 8;
+        const nextX = e.clientX - activeFloatingOp.offsetX;
+        const nextY = e.clientY - activeFloatingOp.offsetY;
+        const res = moveFloatingPanel(activeFloatingOp.panelId, nextX, nextY, {
+          width: vw,
+          height: vh,
+          leftInset: toolbarInset,
+          rightInset: rightPanelCollapsed ? 42 : rightDockWidth + 42,
+          topInset: 44,
+          bottomInset: 30,
+        });
+        setSnapGuides({ x: res.snappedXGuide, y: res.snappedYGuide });
+        const zone = computeDockDropZone(e.clientX, e.clientY, {
+          viewportWidth: vw,
+          viewportHeight: vh,
+          leftDockEdgeX: toolbarInset + (leftDockTabs.length > 0 ? leftDockWidth : 24),
+          rightDockStartX: vw - 36 - (rightPanelCollapsed ? 16 : rightDockWidth),
+          topBarBottomY: 64,
+          footerTopY: vh - 36,
+        });
+        setHoveredDockZone(zone);
+      } else if (activeFloatingOp?.kind === 'resize') {
+        const dx = e.clientX - activeFloatingOp.startX;
+        const dy = e.clientY - activeFloatingOp.startY;
+        resizeFloatingPanel(
+          activeFloatingOp.panelId,
+          activeFloatingOp.startW + dx,
+          activeFloatingOp.startH + dy
+        );
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (activeFloatingOp?.kind === 'drag') {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+        const toolbarInset = showLeftToolbar ? (twoColumnToolbar ? 76 : 46) : 8;
+        const dropZone = computeDockDropZone(e.clientX, e.clientY, {
+          viewportWidth: vw,
+          viewportHeight: vh,
+          leftDockEdgeX: toolbarInset + (leftDockTabs.length > 0 ? leftDockWidth : 24),
+          rightDockStartX: vw - 36 - (rightPanelCollapsed ? 16 : rightDockWidth),
+          topBarBottomY: 64,
+          footerTopY: vh - 36,
+        });
+        if (dropZone) {
+          dockPanelToZone(activeFloatingOp.panelId, dropZone);
+        }
+      }
+      setActiveFloatingOp(null);
+      setResizingEdge(null);
+      setHoveredDockZone(null);
+      setSnapGuides({ x: null, y: null });
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [
+    activeFloatingOp,
+    dockPanelToZone,
+    leftDockTabs.length,
+    leftDockWidth,
+    magneticSnapEnabled,
+    moveFloatingPanel,
+    resizingEdge,
+    resizeFloatingPanel,
+    rightDockWidth,
+    rightPanelCollapsed,
+    setLeftDockWidth,
+    setRightDockWidth,
+    setRightSplitRatio,
+    showLeftToolbar,
+    twoColumnToolbar,
+  ]);
+
+  const renderStudioPanelBody = (tab: RightPanelTab) => {
+    switch (tab) {
+      case 'presets':
+        return <PresetsPanel />;
+      case 'ai-assistant':
+        return <AiAssistantPanel />;
+      case 'adjustments':
+        return <AdjustmentsPanel />;
+      case 'layers':
+        return <LayersPanel />;
+      case 'channels':
+        return <ChannelsPanel />;
+      case 'paths':
+        return <PathsPanel />;
+      case 'actions':
+        return <ActionsPanel />;
+      case 'timeline':
+        return <TimelinePanel />;
+      case 'properties':
+        return <PropertiesPanel />;
+      case 'history':
+        return <HistoryPanel />;
+      case 'color':
+        return <ColorPanel />;
+      case 'navigator':
+        return <NavigatorPanel />;
+      default:
+        return null;
+    }
   };
 
   const toggleFullscreenWindow = () => {
@@ -854,17 +1055,52 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Paths', checked: rightPanelTab === 'paths', action: () => { setRightPanelCollapsed(false); setRightPanelTab('paths'); close(); } },
         { label: 'Actions', checked: rightPanelTab === 'actions', action: () => { setRightPanelCollapsed(false); setRightPanelTab('actions'); close(); } },
         { label: 'Timeline (Motion)', checked: rightPanelTab === 'timeline', action: () => { setRightPanelCollapsed(false); setRightPanelTab('timeline'); close(); } },
+        {
+          label: 'Magnetic Panel Snapping',
+          dividerBefore: true,
+          checked: magneticSnapEnabled,
+          action: () => {
+            setMagneticSnapEnabled(!magneticSnapEnabled);
+            close();
+          },
+        },
+        ...(floatingPanels.length > 0
+          ? [
+              {
+                label: `Dock All Floating Panels (${floatingPanels.length})`,
+                action: () => {
+                  floatingPanels.forEach((fp) => dockPanelToZone(fp.id, 'right-dock'));
+                  close();
+                },
+              },
+            ]
+          : []),
         ...savedLayouts.map((l, idx) => ({
           label: `Workspace: ${l.name}`,
           dividerBefore: idx === 0,
-          action: () => { loadWorkspaceLayout(l.name); close(); },
+          checked: savedWorkspacePreset === l.name,
+          action: () => {
+            handleWorkspacePresetSelect(l.name);
+            close();
+          },
         })),
         {
           label: 'Save Current Layout...',
           dividerBefore: true,
           action: () => {
-            const name = window.prompt('Workspace layout name', savedWorkspacePreset);
-            if (name) saveWorkspaceLayout(name);
+            setNewWorkspaceName(
+              savedWorkspacePreset && savedWorkspacePreset !== 'Custom Workspace'
+                ? `${savedWorkspacePreset} Custom`
+                : 'My Studio Layout'
+            );
+            setWorkspaceManagerOpen(true);
+            close();
+          },
+        },
+        {
+          label: 'Reset Active Workspace',
+          action: () => {
+            resetActiveWorkspaceLayout();
             close();
           },
         }
@@ -999,23 +1235,183 @@ export const DesktopWorkspace: React.FC = () => {
             </button>
           </div>
 
-          {/* Photoshop Workspace Switcher */}
-          <select
-            aria-label="Workspace Preset"
-            value={activeWorkspaceName}
-            onChange={(e) =>
-              applyStudioWorkspacePreset(
-                e.target.value as 'Essentials' | 'Photography' | 'Compositing' | 'Retouch'
-              )
-            }
-            title="Switch Photoshop Workspace Layout"
-            className="px-1.5 py-0.5 rounded-xs bg-zinc-100 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3d3d43] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 focus:outline-none"
-          >
-            <option value="Essentials">Workspace: Essentials</option>
-            <option value="Photography">Workspace: Photography</option>
-            <option value="Compositing">Workspace: Compositing</option>
-            <option value="Retouch">Workspace: Retouch</option>
-          </select>
+          {/* Photoshop Workspace Switcher + Preset Manager */}
+          <div className="relative flex items-center gap-0.5">
+            <select
+              aria-label="Workspace Preset"
+              value={savedLayouts.some((l) => l.name === savedWorkspacePreset) ? savedWorkspacePreset : 'Essentials'}
+              onChange={(e) => handleWorkspacePresetSelect(e.target.value)}
+              title="Switch Photoshop Workspace Layout"
+              className="px-1.5 py-0.5 rounded-xs bg-zinc-100 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3d3d43] text-[11px] font-medium text-zinc-700 dark:text-zinc-200 focus:outline-none max-w-[168px]"
+            >
+              {savedLayouts.map((l) => (
+                <option key={l.name} value={l.name}>
+                  Workspace: {l.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              aria-label="Manage Workspace Presets"
+              aria-expanded={workspaceManagerOpen}
+              onClick={() => {
+                setNewWorkspaceName(
+                  savedWorkspacePreset && savedWorkspacePreset !== 'Custom Workspace'
+                    ? `${savedWorkspacePreset} Custom`
+                    : 'My Studio Layout'
+                );
+                setWorkspaceManagerOpen((v) => !v);
+              }}
+              title="Save, Snap & Manage Workspace Layout Presets"
+              className={`p-1 rounded-xs border text-[11px] transition-colors ${
+                workspaceManagerOpen
+                  ? 'bg-sky-500 text-white border-sky-500'
+                  : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-300 dark:border-[#3d3d43] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              <LayoutGrid className="w-3 h-3" />
+            </button>
+
+            {workspaceManagerOpen && (
+              <div
+                role="dialog"
+                aria-label="Workspace Presets Manager"
+                onClick={(e) => e.stopPropagation()}
+                className="fixed right-10 top-9 z-[130] w-72 rounded-md bg-white dark:bg-[#232326] border border-zinc-300 dark:border-[#3d3d43] shadow-2xl p-3 space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between border-b border-zinc-200 dark:border-[#35353a] pb-1.5">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                    Workspace Presets &amp; Docking
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Close Workspace Presets Manager"
+                    onClick={() => setWorkspaceManagerOpen(false)}
+                    className="text-zinc-400 hover:text-zinc-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = newWorkspaceName.trim();
+                    if (!clean) return;
+                    saveWorkspaceLayout(clean);
+                    setNewWorkspaceName('');
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    aria-label="Workspace preset name"
+                    value={newWorkspaceName}
+                    onChange={(e) => setNewWorkspaceName(e.target.value)}
+                    placeholder="New layout name..."
+                    className="flex-1 min-w-0 px-2 py-1 rounded-xs bg-zinc-100 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3d3d43] text-[11px]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-semibold shrink-0"
+                  >
+                    Save
+                  </button>
+                </form>
+
+                <div className="flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={magneticSnapEnabled}
+                    onClick={() => setMagneticSnapEnabled(!magneticSnapEnabled)}
+                    className={`flex-1 px-2 py-1 rounded-xs border text-[11px] font-medium flex items-center justify-between ${
+                      magneticSnapEnabled
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-zinc-100 dark:bg-[#1b1b1e] border-zinc-300 dark:border-[#3d3d43] text-zinc-500'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1">
+                      <Magnet className="w-3 h-3" /> Magnetic Snap
+                    </span>
+                    <span>{magneticSnapEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resetActiveWorkspaceLayout()}
+                    className="px-2 py-1 rounded-xs border border-zinc-300 dark:border-[#3d3d43] bg-zinc-100 dark:bg-[#1b1b1e] hover:border-amber-500 text-[11px]"
+                    title="Reset Active Preset to Default Docking"
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                <div className="space-y-1 max-h-44 overflow-y-auto pr-0.5">
+                  {savedLayouts.map((preset) => {
+                    const isActive = savedWorkspacePreset === preset.name;
+                    return (
+                      <div
+                        key={preset.name}
+                        className={`flex items-center justify-between gap-1 px-2 py-1 rounded-xs border ${
+                          isActive
+                            ? 'bg-sky-500/10 border-sky-500/50'
+                            : 'bg-zinc-50 dark:bg-[#1c1c1f] border-zinc-200 dark:border-[#333338]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleWorkspacePresetSelect(preset.name)}
+                          className="flex-1 text-left truncate text-[11px] font-medium hover:text-sky-500"
+                        >
+                          {preset.name}
+                        </button>
+                        {!preset.isBuiltin && (
+                          <button
+                            type="button"
+                            aria-label={`Delete workspace ${preset.name}`}
+                            onClick={() => deleteWorkspaceLayout(preset.name)}
+                            className="p-0.5 text-zinc-400 hover:text-rose-500"
+                            title={`Delete ${preset.name}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-1.5 border-t border-zinc-200 dark:border-[#35353a] flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeObj =
+                        savedLayouts.find((l) => l.name === savedWorkspacePreset) ?? savedLayouts[0];
+                      if (!activeObj) return;
+                      const json = serializeWorkspacePresetPackage(activeObj);
+                      const blob = new Blob([json], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${activeObj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pmworkspace`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      showToast(`Exported ${activeObj.name}.pmworkspace`);
+                    }}
+                    className="flex-1 py-1 px-2 rounded-xs bg-zinc-100 dark:bg-[#1b1b1e] border border-zinc-300 dark:border-[#3d3d43] hover:border-sky-500 text-[10px] font-medium flex items-center justify-center gap-1"
+                  >
+                    <Download className="w-3 h-3" /> Export .pmworkspace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => workspaceImportInputRef.current?.click()}
+                    className="flex-1 py-1 px-2 rounded-xs bg-zinc-100 dark:bg-[#1b1b1e] border border-zinc-300 dark:border-[#3d3d43] hover:border-sky-500 text-[10px] font-medium flex items-center justify-center gap-1"
+                  >
+                    <Upload className="w-3 h-3" /> Import
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           <PWAInstallButton compact />
 
@@ -2742,7 +3138,10 @@ export const DesktopWorkspace: React.FC = () => {
       {!activeDoc || showHomeScreen ? (
         <HomeScreen onOpenFileDialog={() => fileInputRef.current?.click()} />
       ) : (
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+      <div
+        ref={workspaceContainerRef}
+        className="flex-1 flex min-h-0 overflow-hidden relative"
+      >
         {screenMode === 'fullscreen' && (
           <button
             type="button"
@@ -2766,7 +3165,7 @@ export const DesktopWorkspace: React.FC = () => {
             <div className="w-full h-5 border-b border-zinc-200 dark:border-[#333338] flex items-center justify-center px-1 mb-0.5">
               <button
                 type="button"
-                onClick={() => setTwoColumnToolbar((v) => !v)}
+                onClick={() => setTwoColumnToolbar(!twoColumnToolbar)}
                 title={twoColumnToolbar ? 'Switch to 1-Column Toolbar' : 'Switch to 2-Column Toolbar'}
                 className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 p-0.5 rounded-xs"
               >
@@ -3036,6 +3435,111 @@ export const DesktopWorkspace: React.FC = () => {
           </aside>
         )}
 
+        {/* LEFT DOCKABLE STUDIO PANELS */}
+        {screenMode !== 'fullscreen' && leftDockTabs.length > 0 && leftDockTab && (
+          <div className="flex shrink-0 relative">
+            <aside
+              aria-label="Left Studio Dock"
+              style={{ width: `${leftDockWidth}px` }}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('application/x-pm-panel')) {
+                  e.preventDefault();
+                  setHoveredDockZone('left-dock');
+                }
+              }}
+              onDragLeave={() => setHoveredDockZone((z) => (z === 'left-dock' ? null : z))}
+              onDrop={(e) => {
+                const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                if (panel) {
+                  e.preventDefault();
+                  dockPanelToZone(panel, 'left-dock');
+                }
+                setDraggingPanelTab(null);
+                setHoveredDockZone(null);
+              }}
+              className={`border-r border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] flex flex-col shrink-0 transition-colors ${
+                hoveredDockZone === 'left-dock' ? 'ring-2 ring-inset ring-sky-500' : ''
+              }`}
+            >
+              <div className="flex items-center border-b border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] px-1 pt-1 gap-0.5 shrink-0">
+                <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
+                  {leftDockTabs.map((tabId) => (
+                    <button
+                      key={tabId}
+                      type="button"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('application/x-pm-panel', tabId);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggingPanelTab(tabId);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingPanelTab(null);
+                        setHoveredDockZone(null);
+                      }}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.stopPropagation();
+                        const src = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                        if (src) {
+                          if (leftDockTabs.includes(src)) {
+                            reorderDockTabs('left-dock', src, tabId);
+                          } else {
+                            dockPanelToZone(src, 'left-dock');
+                          }
+                        }
+                        setDraggingPanelTab(null);
+                        setHoveredDockZone(null);
+                      }}
+                      onClick={() => setLeftDockTab(tabId)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
+                        leftDockTab === tabId
+                          ? 'border-sky-500 text-zinc-900 dark:text-white bg-white dark:bg-[#232326]'
+                          : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {getPanelLabel(tabId)}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Float Left Dock Panel"
+                  onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'floating')}
+                  title="Float Active Left Panel"
+                  className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Move Left Panel to Right Dock"
+                  onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'right-dock')}
+                  title="Dock Back to Right Studio"
+                  className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
+                >
+                  <PanelRightOpen className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {renderStudioPanelBody(leftDockTab)}
+              </div>
+            </aside>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize Left Dock"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setResizingEdge('left-dock');
+              }}
+              onDoubleClick={() => setLeftDockWidth(288)}
+              title="Drag to Resize Left Dock (Double-click resets)"
+              className="w-1 cursor-col-resize bg-transparent hover:bg-sky-500/60 transition-colors shrink-0 z-20"
+            />
+          </div>
+        )}
+
         {/* CENTER DOCUMENT TABS + CANVAS + OPTIONAL TEMPLATE DRAWER */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-zinc-200 dark:bg-[#1c1c1e]">
           {smartObjectSession && (
@@ -3062,15 +3566,52 @@ export const DesktopWorkspace: React.FC = () => {
               </div>
             </div>
           )}
-          {/* Photoshop Document Tab Bar */}
-          <div className="h-7 px-1.5 flex items-center gap-0.5 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-100 dark:bg-[#1e1e21] overflow-x-auto shrink-0 select-none">
+          {/* Photoshop Document Tab Bar (supports drag-reorder + OS file drop) */}
+          <div
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault();
+              }
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer.files?.length) {
+                e.preventDefault();
+                void importImageFiles(e.dataTransfer.files);
+              }
+            }}
+            className="h-7 px-1.5 flex items-center gap-0.5 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-100 dark:bg-[#1e1e21] overflow-x-auto shrink-0 select-none"
+          >
             {documents.map((doc) => {
               const isActive = doc.id === activeDoc?.id;
               return (
                 <div
                   key={doc.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-pm-doc', doc.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    setDraggingDocId(doc.id);
+                  }}
+                  onDragEnd={() => setDraggingDocId(null)}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-pm-doc') || draggingDocId) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const srcId = e.dataTransfer.getData('application/x-pm-doc') || draggingDocId;
+                    if (srcId && srcId !== doc.id) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      reorderDocuments(srcId, doc.id);
+                    }
+                    setDraggingDocId(null);
+                  }}
                   onClick={() => setActiveDocId(doc.id)}
-                  className={`h-6 px-2.5 rounded-t-xs flex items-center gap-1.5 text-[11px] cursor-pointer shrink-0 border-t border-x ${
+                  title="Click to focus or drag to reorder document tabs"
+                  className={`h-6 px-2.5 rounded-t-xs flex items-center gap-1.5 text-[11px] cursor-pointer shrink-0 border-t border-x transition-opacity ${
+                    draggingDocId === doc.id ? 'opacity-50' : ''
+                  } ${
                     isActive
                       ? 'bg-zinc-200 dark:bg-[#2a2a2e] text-zinc-900 dark:text-zinc-100 font-medium border-zinc-300 dark:border-[#3c3c42]'
                       : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/50 dark:hover:bg-[#26262a]'
@@ -3225,150 +3766,239 @@ export const DesktopWorkspace: React.FC = () => {
 
         {/* RIGHT DOCKABLE PHOTOSHOP STUDIO PANELS + VERTICAL PANEL ICON RAIL */}
         {screenMode !== 'fullscreen' && (
-          <div className="flex shrink-0">
+          <div className="flex shrink-0 relative">
             {!rightPanelCollapsed && (
-              <aside className="w-80 border-l border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] flex flex-col shrink-0">
-                {/* Panel Switch Tabs + Dock Controls */}
-                <div className="flex items-center border-b border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] px-1 pt-1 gap-0.5 shrink-0">
-                  <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
-                    {([
-                      ['layers', 'Layers'],
-                      ['adjustments', 'Adjust'],
-                      ['presets', 'Presets'],
-                      ['properties', 'Props'],
-                      ['channels', 'Channels'],
-                      ['paths', 'Paths'],
-                      ['actions', 'Actions'],
-                      ['timeline', 'Timeline'],
-                      ['history', 'History'],
-                      ['color', 'Color'],
-                      ['navigator', 'Nav'],
-                      ['ai-assistant', 'AI'],
-                    ] as Array<[RightPanelTab, string]>).map(([tabId, label]) => (
-                      <button
-                        key={tabId}
-                        onClick={() => setRightPanelTab(tabId)}
-                        className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
-                          rightPanelTab === tabId
-                            ? 'border-sky-500 text-zinc-900 dark:text-white bg-white dark:bg-[#232326]'
-                            : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSecondaryRightPanelTab(secondaryRightPanelTab ? null : 'channels')}
-                    title={secondaryRightPanelTab ? 'Close Split Pane' : 'Split Vertical Dock Pane'}
-                    className={`p-1 rounded-xs mb-0.5 shrink-0 ${
-                      secondaryRightPanelTab
-                        ? 'text-sky-500 bg-sky-500/10'
-                        : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    <Columns2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRightPanelCollapsed(true)}
-                    title="Collapse Studio Dock to Icon Rail"
-                    className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
-                  >
-                    <PanelRightClose className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* Real-time RGB Histogram */}
-                <RgbHistogram />
-
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <div className={`${secondaryRightPanelTab ? 'h-1/2 border-b border-zinc-200 dark:border-[#383838]' : 'flex-1'} min-h-0 overflow-hidden`}>
-                    {rightPanelTab === 'presets' && <PresetsPanel />}
-                    {rightPanelTab === 'ai-assistant' && <AiAssistantPanel />}
-                    {rightPanelTab === 'adjustments' && <AdjustmentsPanel />}
-                    {rightPanelTab === 'layers' && <LayersPanel />}
-                    {rightPanelTab === 'channels' && <ChannelsPanel />}
-                    {rightPanelTab === 'paths' && <PathsPanel />}
-                    {rightPanelTab === 'actions' && <ActionsPanel />}
-                    {rightPanelTab === 'timeline' && <TimelinePanel />}
-                    {rightPanelTab === 'properties' && <PropertiesPanel />}
-                    {rightPanelTab === 'history' && <HistoryPanel />}
-                    {rightPanelTab === 'color' && <ColorPanel />}
-                    {rightPanelTab === 'navigator' && <NavigatorPanel />}
-                  </div>
-
-                  {secondaryRightPanelTab && (
-                    <div className="h-1/2 min-h-0 flex flex-col overflow-hidden bg-zinc-50/40 dark:bg-[#1e1e21]">
-                      <div className="px-2 py-1 border-b border-zinc-200 dark:border-[#35353a] flex items-center justify-between text-[10px] shrink-0">
-                        <select
-                          value={secondaryRightPanelTab}
-                          onChange={(e) => setSecondaryRightPanelTab(e.target.value as RightPanelTab)}
-                          className="px-1.5 py-0.5 rounded-xs bg-zinc-100 dark:bg-[#2a2a2e] border border-zinc-200 dark:border-[#3d3d43] text-[10px] font-semibold"
-                        >
-                          <option value="properties">Properties</option>
-                          <option value="channels">Channels</option>
-                          <option value="paths">Paths</option>
-                          <option value="actions">Actions</option>
-                          <option value="timeline">Timeline</option>
-                          <option value="layers">Layers</option>
-                          <option value="presets">Presets</option>
-                          <option value="history">History</option>
-                          <option value="navigator">Navigator</option>
-                        </select>
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize Right Dock"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    setResizingEdge('right-dock');
+                  }}
+                  onDoubleClick={() => setRightDockWidth(320)}
+                  title="Drag to Resize Right Studio Dock (Double-click snaps to 320px)"
+                  className="w-1 cursor-col-resize bg-transparent hover:bg-sky-500/60 transition-colors shrink-0 z-20"
+                />
+                <aside
+                  aria-label="Right Studio Dock"
+                  style={{ width: `${rightDockWidth}px` }}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-pm-panel')) {
+                      e.preventDefault();
+                      setHoveredDockZone('right-dock');
+                    }
+                  }}
+                  onDragLeave={() => setHoveredDockZone((z) => (z === 'right-dock' ? null : z))}
+                  onDrop={(e) => {
+                    const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                    if (panel) {
+                      e.preventDefault();
+                      dockPanelToZone(panel, 'right-dock');
+                    }
+                    setDraggingPanelTab(null);
+                    setHoveredDockZone(null);
+                  }}
+                  className={`border-l border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] flex flex-col shrink-0 transition-colors ${
+                    hoveredDockZone === 'right-dock' ? 'ring-2 ring-inset ring-sky-500' : ''
+                  }`}
+                >
+                  {/* Panel Switch Tabs + Dock Controls */}
+                  <div className="flex items-center border-b border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] px-1 pt-1 gap-0.5 shrink-0">
+                    <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
+                      {rightDockTabs.map((tabId) => (
                         <button
+                          key={tabId}
                           type="button"
-                          onClick={() => setSecondaryRightPanelTab(null)}
-                          className="text-zinc-400 hover:text-rose-500"
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('application/x-pm-panel', tabId);
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDraggingPanelTab(tabId);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingPanelTab(null);
+                            setHoveredDockZone(null);
+                          }}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.stopPropagation();
+                            const src = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                            if (src) {
+                              if (rightDockTabs.includes(src)) {
+                                reorderDockTabs('right-dock', src, tabId);
+                              } else {
+                                dockPanelToZone(src, 'right-dock');
+                              }
+                            }
+                            setDraggingPanelTab(null);
+                            setHoveredDockZone(null);
+                          }}
+                          onClick={() => setRightPanelTab(tabId)}
+                          className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
+                            rightPanelTab === tabId
+                              ? 'border-sky-500 text-zinc-900 dark:text-white bg-white dark:bg-[#232326]'
+                              : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
                         >
-                          Close Split
+                          {getPanelLabel(tabId)}
                         </button>
-                      </div>
-                      <div className="flex-1 min-h-0 overflow-hidden">
-                        {secondaryRightPanelTab === 'presets' && <PresetsPanel />}
-                        {secondaryRightPanelTab === 'ai-assistant' && <AiAssistantPanel />}
-                        {secondaryRightPanelTab === 'adjustments' && <AdjustmentsPanel />}
-                        {secondaryRightPanelTab === 'layers' && <LayersPanel />}
-                        {secondaryRightPanelTab === 'channels' && <ChannelsPanel />}
-                        {secondaryRightPanelTab === 'paths' && <PathsPanel />}
-                        {secondaryRightPanelTab === 'actions' && <ActionsPanel />}
-                        {secondaryRightPanelTab === 'timeline' && <TimelinePanel />}
-                        {secondaryRightPanelTab === 'properties' && <PropertiesPanel />}
-                        {secondaryRightPanelTab === 'history' && <HistoryPanel />}
-                        {secondaryRightPanelTab === 'color' && <ColorPanel />}
-                        {secondaryRightPanelTab === 'navigator' && <NavigatorPanel />}
-                      </div>
+                      ))}
                     </div>
-                  )}
-                </div>
-
-                {activeDoc && (
-                  <div className="px-2.5 py-1.5 border-t border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] flex items-center justify-between gap-2 shrink-0">
-                    <span className="text-[11px] text-zinc-500 truncate">
-                      {activeDoc.activePresetId ||
-                      activeDoc.crop ||
-                      Object.keys(activeDoc.manualAdjustments).length > 0
-                        ? 'Non-destructive edits active'
-                        : 'Original image state'}
-                    </span>
                     <button
                       type="button"
-                      onClick={resetAllEdits}
-                      disabled={
-                        !activeDoc.activePresetId &&
-                        !activeDoc.crop &&
-                        Object.keys(activeDoc.manualAdjustments).length === 0
-                      }
-                      title="Revert all adjustments, preset, and crop to the original photo without clearing history"
-                      className="px-2 py-1 rounded-xs bg-zinc-200 dark:bg-[#323237] hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-semibold flex items-center gap-1 transition-colors disabled:opacity-40 whitespace-nowrap"
+                      aria-label="Dock Active Panel to Left Dock"
+                      onClick={() => dockPanelToZone(rightPanelTab, 'left-dock')}
+                      title="Dock Active Panel to Left Studio"
+                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
                     >
-                      <RotateCcw className="w-3 h-3" />
-                      Reset All
+                      <PanelLeftOpen className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Float Active Panel"
+                      onClick={() => dockPanelToZone(rightPanelTab, 'floating')}
+                      title="Pop Out Active Panel as Floating Window"
+                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSecondaryRightPanelTab(secondaryRightPanelTab ? null : 'channels')}
+                      title={secondaryRightPanelTab ? 'Close Split Pane' : 'Split Vertical Dock Pane'}
+                      className={`p-1 rounded-xs mb-0.5 shrink-0 ${
+                        secondaryRightPanelTab
+                          ? 'text-sky-500 bg-sky-500/10'
+                          : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      <Columns2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightPanelCollapsed(true)}
+                      title="Collapse Studio Dock to Icon Rail"
+                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
+                    >
+                      <PanelRightClose className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                )}
-              </aside>
+
+                  {/* Real-time RGB Histogram */}
+                  <RgbHistogram />
+
+                  <div ref={rightDockBodyRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                    <div
+                      style={secondaryRightPanelTab ? { height: `${Math.round(rightSplitRatio * 100)}%` } : undefined}
+                      className={`${secondaryRightPanelTab ? 'shrink-0' : 'flex-1'} min-h-0 overflow-hidden`}
+                    >
+                      {renderStudioPanelBody(rightPanelTab)}
+                    </div>
+
+                    {secondaryRightPanelTab && (
+                      <>
+                        <div
+                          role="separator"
+                          aria-orientation="horizontal"
+                          aria-label="Resize Split Dock"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            setResizingEdge('right-split');
+                          }}
+                          onDoubleClick={() => setRightSplitRatio(0.5)}
+                          title="Drag to Adjust Split Ratio (Double-click snaps 50/50)"
+                          className="h-1 cursor-row-resize bg-zinc-200 dark:bg-[#383838] hover:bg-sky-500 transition-colors shrink-0"
+                        />
+                        <div
+                          onDragOver={(e) => {
+                            if (e.dataTransfer.types.includes('application/x-pm-panel')) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setHoveredDockZone('right-secondary');
+                            }
+                          }}
+                          onDrop={(e) => {
+                            const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                            if (panel) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              dockPanelToZone(panel, 'right-secondary');
+                            }
+                            setDraggingPanelTab(null);
+                            setHoveredDockZone(null);
+                          }}
+                          className={`flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50/40 dark:bg-[#1e1e21] ${
+                            hoveredDockZone === 'right-secondary' ? 'ring-2 ring-inset ring-sky-500' : ''
+                          }`}
+                        >
+                          <div className="px-2 py-1 border-b border-zinc-200 dark:border-[#35353a] flex items-center justify-between text-[10px] shrink-0">
+                            <select
+                              aria-label="Split Dock Panel"
+                              value={secondaryRightPanelTab}
+                              onChange={(e) => setSecondaryRightPanelTab(e.target.value as RightPanelTab)}
+                              className="px-1.5 py-0.5 rounded-xs bg-zinc-100 dark:bg-[#2a2a2e] border border-zinc-200 dark:border-[#3d3d43] text-[10px] font-semibold"
+                            >
+                              {ALL_STUDIO_PANELS.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => dockPanelToZone(secondaryRightPanelTab, 'floating')}
+                                title="Float Split Panel"
+                                className="text-zinc-400 hover:text-sky-500"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSecondaryRightPanelTab(null)}
+                                className="text-zinc-400 hover:text-rose-500"
+                              >
+                                Close Split
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex-1 min-h-0 overflow-hidden">
+                            {renderStudioPanelBody(secondaryRightPanelTab)}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {activeDoc && (
+                    <div className="px-2.5 py-1.5 border-t border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] flex items-center justify-between gap-2 shrink-0">
+                      <span className="text-[11px] text-zinc-500 truncate">
+                        {activeDoc.activePresetId ||
+                        activeDoc.crop ||
+                        Object.keys(activeDoc.manualAdjustments).length > 0
+                          ? 'Non-destructive edits active'
+                          : 'Original image state'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetAllEdits}
+                        disabled={
+                          !activeDoc.activePresetId &&
+                          !activeDoc.crop &&
+                          Object.keys(activeDoc.manualAdjustments).length === 0
+                        }
+                        title="Revert all adjustments, preset, and crop to the original photo without clearing history"
+                        className="px-2 py-1 rounded-xs bg-zinc-200 dark:bg-[#323237] hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-semibold flex items-center gap-1 transition-colors disabled:opacity-40 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset All
+                      </button>
+                    </div>
+                  )}
+                </aside>
+              </>
             )}
 
             {/* Slim Photoshop Right Vertical Panel Icon Rail */}
@@ -3425,6 +4055,167 @@ export const DesktopWorkspace: React.FC = () => {
             </aside>
           </div>
         )}
+
+        {/* DOCK DROP TARGET OVERLAYS DURING PANEL DRAG */}
+        {(draggingPanelTab || activeFloatingOp?.kind === 'drag') && screenMode !== 'fullscreen' && (
+          <>
+            {leftDockTabs.length === 0 && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoveredDockZone('left-dock');
+                }}
+                onDrop={(e) => {
+                  const p = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                  if (p) {
+                    e.preventDefault();
+                    dockPanelToZone(p, 'left-dock');
+                  }
+                  setDraggingPanelTab(null);
+                  setHoveredDockZone(null);
+                }}
+                className={`absolute top-2 bottom-2 left-12 w-24 rounded-md border-2 border-dashed flex items-center justify-center text-[11px] font-semibold z-40 pointer-events-auto transition-colors ${
+                  hoveredDockZone === 'left-dock'
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                    : 'border-sky-500/40 bg-sky-500/5 text-sky-400/80'
+                }`}
+              >
+                Dock Left
+              </div>
+            )}
+            <div
+              className={`absolute top-2 right-12 w-24 h-20 rounded-md border-2 border-dashed flex items-center justify-center text-[11px] font-semibold z-40 pointer-events-none transition-colors ${
+                hoveredDockZone === 'right-dock'
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                  : 'border-sky-500/35 bg-sky-500/5 text-sky-400/75'
+              }`}
+            >
+              Dock Right
+            </div>
+            <div
+              className={`absolute bottom-2 right-12 w-24 h-20 rounded-md border-2 border-dashed flex items-center justify-center text-[11px] font-semibold z-40 pointer-events-none transition-colors ${
+                hoveredDockZone === 'right-secondary'
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                  : 'border-sky-500/35 bg-sky-500/5 text-sky-400/75'
+              }`}
+            >
+              Dock Split
+            </div>
+          </>
+        )}
+
+        {/* FLOATING DRAGGABLE & MAGNETICALLY SNAPPING PANEL WINDOWS */}
+        {screenMode !== 'fullscreen' &&
+          floatingPanels.map((fp) => (
+            <section
+              key={fp.id}
+              aria-label={`Floating ${getPanelLabel(fp.id)} Panel`}
+              style={{
+                left: `${fp.x}px`,
+                top: `${fp.y}px`,
+                width: `${fp.width}px`,
+                height: fp.minimized ? '34px' : `${fp.height}px`,
+              }}
+              className="fixed z-40 rounded-md border border-zinc-300 dark:border-[#3d3d44] bg-white dark:bg-[#232326] shadow-2xl flex flex-col overflow-hidden"
+            >
+              <header
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  e.preventDefault();
+                  setActiveFloatingOp({
+                    kind: 'drag',
+                    panelId: fp.id,
+                    offsetX: e.clientX - fp.x,
+                    offsetY: e.clientY - fp.y,
+                  });
+                }}
+                className="h-8 px-2 bg-zinc-100 dark:bg-[#1e1e21] border-b border-zinc-200 dark:border-[#35353a] flex items-center justify-between gap-1.5 cursor-move select-none shrink-0"
+              >
+                <div className="flex items-center gap-1 min-w-0">
+                  <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <span className="text-[11px] font-semibold truncate">{getPanelLabel(fp.id)}</span>
+                </div>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Dock ${getPanelLabel(fp.id)} Left`}
+                    onClick={() => dockPanelToZone(fp.id, 'left-dock')}
+                    title="Dock to Left Studio"
+                    className="p-1 rounded-xs text-zinc-500 hover:text-sky-500"
+                  >
+                    <PanelLeftOpen className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Dock ${getPanelLabel(fp.id)} Right`}
+                    onClick={() => dockPanelToZone(fp.id, 'right-dock')}
+                    title="Dock to Right Studio"
+                    className="p-1 rounded-xs text-zinc-500 hover:text-sky-500"
+                  >
+                    <PanelRightOpen className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Minimize ${getPanelLabel(fp.id)}`}
+                    onClick={() => toggleFloatingPanelMinimize(fp.id)}
+                    title={fp.minimized ? 'Expand Panel' : 'Minimize Panel'}
+                    className="p-1 rounded-xs text-zinc-500 hover:text-zinc-200"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close ${getPanelLabel(fp.id)}`}
+                    onClick={() => closeFloatingPanel(fp.id)}
+                    title="Close Floating Panel"
+                    className="p-1 rounded-xs text-zinc-500 hover:text-rose-500"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </header>
+              {!fp.minimized && (
+                <div className="flex-1 min-h-0 overflow-hidden relative">
+                  {renderStudioPanelBody(fp.id)}
+                  <div
+                    role="separator"
+                    aria-label={`Resize ${getPanelLabel(fp.id)}`}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setActiveFloatingOp({
+                        kind: 'resize',
+                        panelId: fp.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        startW: fp.width,
+                        startH: fp.height,
+                      });
+                    }}
+                    className="absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize flex items-end justify-end p-0.5 text-zinc-400 hover:text-sky-500"
+                  >
+                    <span className="w-1.5 h-1.5 border-r-2 border-b-2 border-current" />
+                  </div>
+                </div>
+              )}
+            </section>
+          ))}
+
+        {/* MAGNETIC SNAP ALIGNMENT HAIRLINES */}
+        {snapGuides.x !== null && (
+          <div
+            aria-hidden="true"
+            style={{ left: `${snapGuides.x}px` }}
+            className="fixed top-0 bottom-0 w-px bg-sky-400/90 pointer-events-none z-[110]"
+          />
+        )}
+        {snapGuides.y !== null && (
+          <div
+            aria-hidden="true"
+            style={{ top: `${snapGuides.y}px` }}
+            className="fixed left-0 right-0 h-px bg-sky-400/90 pointer-events-none z-[110]"
+          />
+        )}
       </div>
       )}
 
@@ -3447,7 +4238,14 @@ export const DesktopWorkspace: React.FC = () => {
               return (
                 <button
                   key={p.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-pm-preset', p.id);
+                    e.dataTransfer.setData('text/plain', p.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
                   onClick={() => applyPreset(p.id, 100)}
+                  title="Click or drag onto canvas to apply preset"
                   className={`flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xs border shrink-0 transition-colors ${
                     isSel
                       ? 'border-sky-500 bg-sky-500/10 text-zinc-900 dark:text-zinc-100'
@@ -3611,6 +4409,25 @@ export const DesktopWorkspace: React.FC = () => {
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) await importAbrOrBrushFile(f);
+          e.target.value = '';
+        }}
+        className="hidden"
+      />
+      <input
+        ref={workspaceImportInputRef}
+        type="file"
+        accept=".pmworkspace,.json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            try {
+              const text = await f.text();
+              const parsed = parseWorkspacePresetPackage(text);
+              importWorkspacePresetObject(parsed);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Invalid workspace layout file');
+            }
+          }
           e.target.value = '';
         }}
         className="hidden"

@@ -120,6 +120,8 @@ export const LayersPanel: React.FC = () => {
     runFrequencySeparation,
     setRightPanelTab,
     setRightPanelCollapsed,
+    setBrushColor,
+    showToast,
   } = useEditor();
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -133,6 +135,7 @@ export const LayersPanel: React.FC = () => {
   const [newCompName, setNewCompName] = useState('');
   const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
   const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
+  const [isTrashDropOver, setIsTrashDropOver] = useState(false);
   const [isFileDropOver, setIsFileDropOver] = useState(false);
   const [inlineRenameId, setInlineRenameId] = useState<string | null>(null);
   const [inlineRenameText, setInlineRenameText] = useState('');
@@ -1032,7 +1035,8 @@ export const LayersPanel: React.FC = () => {
                   e.dataTransfer.setData('text/plain', layer.id);
                 }}
                 onDragOver={(e) => {
-                  if (!draggedLayerId || draggedLayerId === layer.id) return;
+                  const hasColor = e.dataTransfer.types.includes('application/x-pm-color');
+                  if (!hasColor && (!draggedLayerId || draggedLayerId === layer.id)) return;
                   e.preventDefault();
                   setDragOverLayerId(layer.id);
                 }}
@@ -1041,6 +1045,32 @@ export const LayersPanel: React.FC = () => {
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
+                  const droppedColor = e.dataTransfer.getData('application/x-pm-color');
+                  if (/^#[0-9a-f]{6}$/i.test(droppedColor)) {
+                    e.stopPropagation();
+                    if (layer.type === 'shape') {
+                      updateLayerProps(layer.id, { fillColor: droppedColor }, true);
+                      showToast(`Filled "${layer.name}" with ${droppedColor}`);
+                    } else if (layer.type === 'text') {
+                      updateLayerProps(layer.id, { textColor: droppedColor }, true);
+                      showToast(`Colored "${layer.name}" with ${droppedColor}`);
+                    } else {
+                      updateLayerProps(
+                        layer.id,
+                        {
+                          effects: {
+                            ...layer.effects,
+                            colorOverlay: { enabled: true, color: droppedColor, opacity: 65 },
+                          },
+                        },
+                        true
+                      );
+                      setBrushColor(droppedColor);
+                      showToast(`Applied ${droppedColor} overlay to "${layer.name}"`);
+                    }
+                    setDragOverLayerId(null);
+                    return;
+                  }
                   const srcId = draggedLayerId || e.dataTransfer.getData('text/plain');
                   if (srcId && srcId !== layer.id) {
                     reorderLayer(srcId, layer.id);
@@ -1051,6 +1081,7 @@ export const LayersPanel: React.FC = () => {
                 onDragEnd={() => {
                   setDraggedLayerId(null);
                   setDragOverLayerId(null);
+                  setIsTrashDropOver(false);
                 }}
                 onClick={(e) =>
                   toggleSelectLayerMulti(
@@ -1325,10 +1356,33 @@ export const LayersPanel: React.FC = () => {
           </div>
           <button
             type="button"
+            aria-label="Delete Selected Layer"
             onClick={() => selectedLayer && deleteLayer(selectedLayer.id)}
+            onDragOver={(e) => {
+              if (activeDoc.layers.length > 1) {
+                e.preventDefault();
+                setIsTrashDropOver(true);
+              }
+            }}
+            onDragLeave={() => setIsTrashDropOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsTrashDropOver(false);
+              const srcId = draggedLayerId || e.dataTransfer.getData('text/plain');
+              setDraggedLayerId(null);
+              if (srcId && activeDoc.layers.length > 1 && activeDoc.layers.some((l) => l.id === srcId)) {
+                deleteLayer(srcId);
+                showToast('Deleted layer via drop');
+              }
+            }}
             disabled={activeDoc.layers.length <= 1}
-            title="Delete Selected Layer"
-            className="p-1 rounded-sm hover:bg-rose-500/15 hover:text-rose-500 text-zinc-500 disabled:opacity-25"
+            title="Click or drop layer here to delete"
+            className={`p-1 rounded-sm transition-colors disabled:opacity-25 ${
+              isTrashDropOver
+                ? 'bg-rose-500 text-white scale-110'
+                : 'hover:bg-rose-500/15 hover:text-rose-500 text-zinc-500'
+            }`}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>

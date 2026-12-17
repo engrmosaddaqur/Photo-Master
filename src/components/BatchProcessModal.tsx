@@ -138,6 +138,7 @@ export const BatchProcessModal: React.FC = () => {
   const [uploadedItems, setUploadedItems] = useState<BatchSourceItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
+  const [isQueueDragOver, setIsQueueDragOver] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [queueSearch, setQueueSearch] = useState('');
   const [activeTab, setActiveTab] = useState<BatchControlTab>('preset');
@@ -793,8 +794,47 @@ export const BatchProcessModal: React.FC = () => {
 
         {/* Main Workspace Split */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-          {/* LEFT PANE: Queue / Live Preview / Processed Results */}
-          <div className="lg:col-span-7 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col min-h-0 overflow-hidden">
+          {/* LEFT PANE: Queue / Live Preview / Processed Results (Drag & Drop Files or .pmdroplet) */}
+          <div
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault();
+                setIsQueueDragOver(true);
+              }
+            }}
+            onDragLeave={() => setIsQueueDragOver(false)}
+            onDrop={async (e) => {
+              setIsQueueDragOver(false);
+              const dropped = Array.from(e.dataTransfer.files ?? []);
+              if (dropped.length === 0) return;
+              e.preventDefault();
+              const droplets = dropped.filter((f) => /\.pmdroplet$/i.test(f.name));
+              const nonDroplets = dropped.filter((f) => !/\.pmdroplet$/i.test(f.name));
+              for (const df of droplets) {
+                try {
+                  const text = await df.text();
+                  const parsed = parseBatchDroplet(text);
+                  const saved = saveCustomBatchRecipe({
+                    name: parsed.name,
+                    description: parsed.description,
+                    config: parsed.config,
+                  });
+                  setCustomRecipes(loadSavedBatchRecipes());
+                  applyRecipe(saved);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Invalid .pmdroplet file');
+                }
+              }
+              if (nonDroplets.length > 0) {
+                const dt = new DataTransfer();
+                nonDroplets.forEach((f) => dt.items.add(f));
+                await handleAddFiles(dt.files);
+              }
+            }}
+            className={`lg:col-span-7 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col min-h-0 overflow-hidden relative ${
+              isQueueDragOver ? 'ring-2 ring-inset ring-amber-500 bg-amber-500/5' : ''
+            }`}
+          >
             {results.length > 0 ? (
               <>
                 <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between bg-zinc-50 dark:bg-zinc-900/60 shrink-0">

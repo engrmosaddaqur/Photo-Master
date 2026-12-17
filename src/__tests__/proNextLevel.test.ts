@@ -79,6 +79,17 @@ import {
   detectNativeHostKind,
   hasNativeDesktopFs,
 } from '../services/nativeBridge';
+import {
+  BUILTIN_WORKSPACE_LAYOUTS,
+  computeDockDropZone,
+  normalizeWorkspaceLayout,
+  parseWorkspacePresetPackage,
+  reorderPanelTabList,
+  RIGHT_DOCK_SNAP_STOPS,
+  serializeWorkspacePresetPackage,
+  snapDockDimension,
+  snapFloatingPanelPosition,
+} from '../services/workspaceLayout';
 import { LayerItem } from '../types/editor';
 
 function makeTestRgba(w: number, h: number, r = 180, g = 135, b = 110): Uint8ClampedArray {
@@ -594,5 +605,66 @@ describe('Next-Level Photoshop Core Engines', () => {
 
     expect(detectNativeHostKind()).toBe('web');
     expect(hasNativeDesktopFs()).toBe(false);
+  });
+
+  it('computes magnetic dock snapping, panel-to-panel floating snaps, dock drop zones & .pmworkspace serialization', () => {
+    // Dock dimension magnetic stops vs disabled snap
+    const snappedDock = snapDockDimension(314, 256, 520, RIGHT_DOCK_SNAP_STOPS, 12, true);
+    expect(snappedDock.value).toBe(320);
+    expect(snappedDock.snappedStop).toBe(320);
+    const freeDock = snapDockDimension(314, 256, 520, RIGHT_DOCK_SNAP_STOPS, 12, false);
+    expect(freeDock.value).toBe(314);
+    expect(freeDock.snappedStop).toBeNull();
+
+    // Floating panel edge & peer panel magnetic snapping
+    const vp = { width: 1280, height: 800, leftInset: 44, rightInset: 360, topInset: 48, bottomInset: 28 };
+    const edgeSnap = snapFloatingPanelPosition(
+      { id: 'history', x: 50, y: 54, width: 300, height: 380 },
+      vp,
+      [],
+      true,
+      14
+    );
+    expect(edgeSnap.x).toBe(44);
+    expect(edgeSnap.y).toBe(48);
+    expect(edgeSnap.snappedXGuide).toBe(44);
+
+    const peerSnap = snapFloatingPanelPosition(
+      { id: 'color', x: 405, y: 126, width: 280, height: 320 },
+      vp,
+      [{ id: 'layers', x: 100, y: 120, width: 300, height: 360 }],
+      true,
+      14
+    );
+    expect(peerSnap.x).toBe(404); // 100 + 300 + 4 magnetic gap
+    expect(peerSnap.y).toBe(120); // top-aligned to peer
+
+    // Dock drop zones
+    const bounds = {
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      leftDockEdgeX: 48,
+      rightDockStartX: 920,
+      topBarBottomY: 64,
+      footerTopY: 760,
+    };
+    expect(computeDockDropZone(80, 300, bounds)).toBe('left-dock');
+    expect(computeDockDropZone(980, 200, bounds)).toBe('right-dock');
+    expect(computeDockDropZone(980, 560, bounds)).toBe('right-secondary');
+    expect(computeDockDropZone(500, 300, bounds)).toBeNull();
+
+    // Tab reorder
+    expect(reorderPanelTabList(['layers', 'adjustments', 'presets'], 'presets', 'layers')).toEqual([
+      'presets',
+      'layers',
+      'adjustments',
+    ]);
+
+    // .pmworkspace round-trip
+    const pkg = serializeWorkspacePresetPackage(BUILTIN_WORKSPACE_LAYOUTS[4]);
+    const restored = parseWorkspacePresetPackage(pkg);
+    expect(restored.name).toBe('Color & Prepress');
+    expect(restored.leftDockTabs).toContain('color');
+    expect(normalizeWorkspaceLayout({ name: 'Legacy V1', rightPanelTab: 'history' }).rightDockWidth).toBe(320);
   });
 });

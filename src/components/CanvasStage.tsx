@@ -185,6 +185,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     setActiveDocId,
     activePreset,
     allPresets,
+    applyPreset,
     activeTool,
     brushSize,
     brushColor,
@@ -4350,6 +4351,35 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOverFile(false);
+
+    const droppedPresetId = e.dataTransfer.getData('application/x-pm-preset');
+    if (droppedPresetId) {
+      const foundPreset = allPresets.find((p) => p.id === droppedPresetId);
+      if (foundPreset) {
+        applyPreset(foundPreset.id, 100);
+        showToast(`Applied "${foundPreset.name}" via drop`);
+        return;
+      }
+    }
+
+    const droppedColor = e.dataTransfer.getData('application/x-pm-color');
+    if (/^#[0-9a-f]{6}$/i.test(droppedColor) && activeDoc) {
+      const selLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
+      if (selLayer?.type === 'shape') {
+        updateLayerProps(selLayer.id, { fillColor: droppedColor }, true);
+        showToast(`Filled "${selLayer.name}" with ${droppedColor}`);
+      } else if (selLayer?.type === 'text') {
+        updateLayerProps(selLayer.id, { textColor: droppedColor }, true);
+        showToast(`Colored "${selLayer.name}" with ${droppedColor}`);
+      } else if (selection) {
+        await fillSelectionArea(droppedColor);
+      } else {
+        setBrushColor(droppedColor);
+        showToast(`Foreground color set to ${droppedColor}`);
+      }
+      return;
+    }
+
     if (e.dataTransfer.files?.length) {
       await importImageFiles(e.dataTransfer.files);
     }

@@ -186,6 +186,17 @@ import {
 } from '../services/localNeuralModels';
 import { runSafePixelScriptBuffer } from '../services/filterScriptSandbox';
 import { hasNativeDesktopFs, readNativeLaunchFiles } from '../services/nativeBridge';
+import {
+  BUILTIN_WORKSPACE_LAYOUTS,
+  DEFAULT_RIGHT_DOCK_TABS,
+  FloatingPanelState,
+  getPanelLabel,
+  normalizeWorkspaceLayout,
+  PanelDockZone,
+  reorderPanelTabList,
+  snapFloatingPanelPosition,
+  WorkspaceLayoutPreset,
+} from '../services/workspaceLayout';
 
 export interface CustomIccProfileState {
   name: string;
@@ -586,12 +597,37 @@ interface EditorContextValue {
   setRightPanelTab: (tab: RightPanelTab) => void;
   secondaryRightPanelTab: RightPanelTab | null;
   setSecondaryRightPanelTab: (tab: RightPanelTab | null) => void;
+  leftDockTab: RightPanelTab | null;
+  setLeftDockTab: (tab: RightPanelTab | null) => void;
+  rightDockTabs: RightPanelTab[];
+  leftDockTabs: RightPanelTab[];
+  rightDockWidth: number;
+  setRightDockWidth: (w: number) => void;
+  leftDockWidth: number;
+  setLeftDockWidth: (w: number) => void;
+  rightSplitRatio: number;
+  setRightSplitRatio: (ratio: number) => void;
   rightPanelCollapsed: boolean;
   setRightPanelCollapsed: (v: boolean) => void;
+  twoColumnToolbar: boolean;
+  setTwoColumnToolbar: (v: boolean) => void;
+  floatingPanels: FloatingPanelState[];
+  magneticSnapEnabled: boolean;
+  setMagneticSnapEnabled: (v: boolean) => void;
+  dockPanelToZone: (panelId: RightPanelTab, zone: PanelDockZone, coords?: { x: number; y: number }) => void;
+  moveFloatingPanel: (panelId: RightPanelTab, x: number, y: number, viewport?: { width: number; height: number; leftInset?: number; rightInset?: number; topInset?: number; bottomInset?: number }) => { snappedXGuide: number | null; snappedYGuide: number | null };
+  resizeFloatingPanel: (panelId: RightPanelTab, width: number, height: number) => void;
+  toggleFloatingPanelMinimize: (panelId: RightPanelTab) => void;
+  closeFloatingPanel: (panelId: RightPanelTab) => void;
+  reorderDockTabs: (zone: 'left-dock' | 'right-dock', sourceTab: RightPanelTab, targetTab: RightPanelTab) => void;
+  reorderDocuments: (sourceDocId: string, targetDocId: string) => void;
   savedWorkspacePreset: string;
   saveWorkspaceLayout: (name: string) => void;
-  savedLayouts: Array<{ name: string; rightPanelTab: RightPanelTab; showBottomFilmstrip: boolean; showLeftToolbar: boolean }>;
+  savedLayouts: WorkspaceLayoutPreset[];
   loadWorkspaceLayout: (name: string) => void;
+  deleteWorkspaceLayout: (name: string) => void;
+  importWorkspacePresetObject: (preset: WorkspaceLayoutPreset) => void;
+  resetActiveWorkspaceLayout: () => void;
   showBottomFilmstrip: boolean;
   setShowBottomFilmstrip: (v: boolean) => void;
   showLeftToolbar: boolean;
@@ -884,20 +920,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('presets');
   const [secondaryRightPanelTab, setSecondaryRightPanelTab] = useState<RightPanelTab | null>(null);
+  const [leftDockTab, setLeftDockTab] = useState<RightPanelTab | null>(null);
+  const [rightDockTabs, setRightDockTabs] = useState<RightPanelTab[]>(DEFAULT_RIGHT_DOCK_TABS);
+  const [leftDockTabs, setLeftDockTabs] = useState<RightPanelTab[]>([]);
+  const [rightDockWidth, setRightDockWidth] = useState<number>(320);
+  const [leftDockWidth, setLeftDockWidth] = useState<number>(288);
+  const [rightSplitRatio, setRightSplitRatio] = useState<number>(0.5);
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState<boolean>(false);
+  const [twoColumnToolbar, setTwoColumnToolbar] = useState<boolean>(false);
+  const [floatingPanels, setFloatingPanels] = useState<FloatingPanelState[]>([]);
+  const [magneticSnapEnabled, setMagneticSnapEnabled] = useState<boolean>(true);
   const [showBottomFilmstrip, setShowBottomFilmstrip] = useState<boolean>(true);
   const [showLeftToolbar, setShowLeftToolbar] = useState<boolean>(true);
   const [showHomeScreen, setShowHomeScreen] = useState<boolean>(false);
-  const [savedWorkspacePreset, setSavedWorkspacePreset] = useState<string>('Preset Studio');
-  const [savedLayouts, setSavedLayouts] = useState<
-    Array<{ name: string; rightPanelTab: RightPanelTab; showBottomFilmstrip: boolean; showLeftToolbar: boolean }>
-  >(() =>
-    loadLocalMeta('workspace_layouts', [
-      { name: 'Preset Studio', rightPanelTab: 'presets', showBottomFilmstrip: true, showLeftToolbar: true },
-      { name: 'Pro Retouch', rightPanelTab: 'layers', showBottomFilmstrip: false, showLeftToolbar: true },
-      { name: 'Minimalist Preview', rightPanelTab: 'presets', showBottomFilmstrip: true, showLeftToolbar: false },
-    ])
-  );
+  const [savedWorkspacePreset, setSavedWorkspacePreset] = useState<string>('Essentials');
+  const [savedLayouts, setSavedLayouts] = useState<WorkspaceLayoutPreset[]>(() => {
+    const stored = loadLocalMeta<Array<Partial<WorkspaceLayoutPreset> & { name: string }>>('workspace_layouts', []);
+    const customOnly = Array.isArray(stored)
+      ? stored
+          .filter((s) => s && s.name && !BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === s.name))
+          .map((s) => normalizeWorkspaceLayout({ ...s, isBuiltin: false }))
+      : [];
+    return [...BUILTIN_WORKSPACE_LAYOUTS, ...customOnly];
+  });
 
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [printModalOpen, setPrintModalOpen] = useState<boolean>(false);
@@ -1746,6 +1791,20 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveDocId(nextId);
     }
     setDocuments(next);
+  }, []);
+
+  const reorderDocuments = useCallback((sourceDocId: string, targetDocId: string) => {
+    if (sourceDocId === targetDocId) return;
+    setDocuments((prev) => {
+      const from = prev.findIndex((d) => d.id === sourceDocId);
+      const to = prev.findIndex((d) => d.id === targetDocId);
+      if (from === -1 || to === -1 || from === to) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      documentsRef.current = next;
+      return next;
+    });
   }, []);
 
   const openProjectRecord = useCallback((project: PhotoDocument) => {
@@ -6436,31 +6495,243 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [activeDoc?.originalDataUrl, showToast]
   );
 
+  const dockPanelToZone = useCallback(
+    (panelId: RightPanelTab, zone: PanelDockZone, coords?: { x: number; y: number }) => {
+      if (zone === 'floating') {
+        setFloatingPanels((prev) => {
+          const exists = prev.find((p) => p.id === panelId);
+          if (exists) {
+            return prev.map((p) =>
+              p.id === panelId
+                ? { ...p, x: coords?.x ?? p.x, y: coords?.y ?? p.y, minimized: false }
+                : p
+            );
+          }
+          const offsetIdx = prev.length;
+          return [
+            ...prev,
+            {
+              id: panelId,
+              x: Math.round(coords?.x ?? Math.max(96, 180 + offsetIdx * 28)),
+              y: Math.round(coords?.y ?? Math.max(88, 110 + offsetIdx * 28)),
+              width: 312,
+              height: 410,
+              minimized: false,
+            },
+          ];
+        });
+        setLeftDockTabs((prev) => {
+          const next = prev.filter((id) => id !== panelId);
+          if (leftDockTab === panelId) {
+            setLeftDockTab(next[0] ?? null);
+          }
+          return next;
+        });
+        if (secondaryRightPanelTab === panelId) {
+          setSecondaryRightPanelTab(null);
+        }
+        if (rightPanelTab === panelId) {
+          const fallback = rightDockTabs.find((t) => t !== panelId) ?? 'layers';
+          setRightPanelTab(fallback);
+        }
+        showToast(`Floated ${getPanelLabel(panelId)} panel`);
+        return;
+      }
+
+      // Docking back removes from floating list
+      setFloatingPanels((prev) => prev.filter((p) => p.id !== panelId));
+
+      if (zone === 'left-dock') {
+        setLeftDockTabs((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+        setLeftDockTab(panelId);
+        if (secondaryRightPanelTab === panelId) setSecondaryRightPanelTab(null);
+        showToast(`Docked ${getPanelLabel(panelId)} on Left`);
+        return;
+      }
+
+      if (zone === 'right-secondary') {
+        setLeftDockTabs((prev) => {
+          const next = prev.filter((id) => id !== panelId);
+          if (leftDockTab === panelId) setLeftDockTab(next[0] ?? null);
+          return next;
+        });
+        setRightDockTabs((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+        setSecondaryRightPanelTab(panelId);
+        setRightPanelCollapsed(false);
+        showToast(`Docked ${getPanelLabel(panelId)} in Split Pane`);
+        return;
+      }
+
+      // Default: 'right-dock'
+      setLeftDockTabs((prev) => {
+        const next = prev.filter((id) => id !== panelId);
+        if (leftDockTab === panelId) setLeftDockTab(next[0] ?? null);
+        return next;
+      });
+      setRightDockTabs((prev) => (prev.includes(panelId) ? prev : [panelId, ...prev]));
+      setRightPanelTab(panelId);
+      setRightPanelCollapsed(false);
+      showToast(`Docked ${getPanelLabel(panelId)} on Right`);
+    },
+    [leftDockTab, rightDockTabs, rightPanelTab, secondaryRightPanelTab, showToast]
+  );
+
+  const moveFloatingPanel = useCallback(
+    (
+      panelId: RightPanelTab,
+      x: number,
+      y: number,
+      viewport?: {
+        width: number;
+        height: number;
+        leftInset?: number;
+        rightInset?: number;
+        topInset?: number;
+        bottomInset?: number;
+      }
+    ) => {
+      let snappedXGuide: number | null = null;
+      let snappedYGuide: number | null = null;
+      const vp = viewport ?? {
+        width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+        height: typeof window !== 'undefined' ? window.innerHeight : 800,
+      };
+      setFloatingPanels((prev) => {
+        const target = prev.find((p) => p.id === panelId);
+        if (!target) return prev;
+        const snapped = snapFloatingPanelPosition(
+          { id: panelId, x, y, width: target.width, height: target.minimized ? 36 : target.height },
+          vp,
+          prev,
+          magneticSnapEnabled
+        );
+        snappedXGuide = snapped.snappedXGuide;
+        snappedYGuide = snapped.snappedYGuide;
+        return prev.map((p) => (p.id === panelId ? { ...p, x: snapped.x, y: snapped.y } : p));
+      });
+      return { snappedXGuide, snappedYGuide };
+    },
+    [magneticSnapEnabled]
+  );
+
+  const resizeFloatingPanel = useCallback((panelId: RightPanelTab, width: number, height: number) => {
+    setFloatingPanels((prev) =>
+      prev.map((p) =>
+        p.id === panelId
+          ? {
+              ...p,
+              width: Math.max(240, Math.min(520, Math.round(width))),
+              height: Math.max(220, Math.min(760, Math.round(height))),
+              minimized: false,
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const toggleFloatingPanelMinimize = useCallback((panelId: RightPanelTab) => {
+    setFloatingPanels((prev) =>
+      prev.map((p) => (p.id === panelId ? { ...p, minimized: !p.minimized } : p))
+    );
+  }, []);
+
+  const closeFloatingPanel = useCallback((panelId: RightPanelTab) => {
+    setFloatingPanels((prev) => prev.filter((p) => p.id !== panelId));
+    setRightDockTabs((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+  }, []);
+
+  const reorderDockTabs = useCallback(
+    (zone: 'left-dock' | 'right-dock', sourceTab: RightPanelTab, targetTab: RightPanelTab) => {
+      if (zone === 'left-dock') {
+        setLeftDockTabs((prev) => reorderPanelTabList(prev, sourceTab, targetTab));
+      } else {
+        setRightDockTabs((prev) => reorderPanelTabList(prev, sourceTab, targetTab));
+      }
+    },
+    []
+  );
+
+  const applyWorkspaceLayoutObject = useCallback(
+    (found: WorkspaceLayoutPreset, announce = true) => {
+      setRightPanelTab(found.rightPanelTab);
+      setSecondaryRightPanelTab(found.secondaryRightPanelTab);
+      setLeftDockTab(found.leftDockTab);
+      setRightDockTabs(found.rightDockTabs);
+      setLeftDockTabs(found.leftDockTabs);
+      setRightDockWidth(found.rightDockWidth);
+      setLeftDockWidth(found.leftDockWidth);
+      setRightSplitRatio(found.rightSplitRatio);
+      setRightPanelCollapsed(found.rightPanelCollapsed);
+      setShowBottomFilmstrip(found.showBottomFilmstrip);
+      setShowLeftToolbar(found.showLeftToolbar);
+      setTwoColumnToolbar(found.twoColumnToolbar);
+      setFloatingPanels(found.floatingPanels);
+      setMagneticSnapEnabled(found.magneticSnapEnabled);
+      setSavedWorkspacePreset(found.name);
+      if (announce) {
+        showToast(`Workspace: ${found.name}`);
+      }
+    },
+    [showToast]
+  );
+
   const saveWorkspaceLayout = useCallback(
     (name: string) => {
       const clean = name.trim() || 'Custom Workspace';
+      const isBuiltinName = BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === clean);
+      const snapshot = normalizeWorkspaceLayout({
+        name: clean,
+        isBuiltin: isBuiltinName,
+        rightPanelTab,
+        secondaryRightPanelTab,
+        leftDockTab,
+        rightDockTabs,
+        leftDockTabs,
+        rightDockWidth,
+        leftDockWidth,
+        rightSplitRatio,
+        rightPanelCollapsed,
+        showBottomFilmstrip,
+        showLeftToolbar,
+        twoColumnToolbar,
+        floatingPanels,
+        magneticSnapEnabled,
+      });
       setSavedLayouts((prev) => {
-        const next = [
-          ...prev.filter((l) => l.name !== clean),
-          { name: clean, rightPanelTab, showBottomFilmstrip, showLeftToolbar },
-        ];
-        saveMetaValue('workspace_layouts', next);
+        const next = [...prev.filter((l) => l.name !== clean), snapshot];
+        const customOnly = next.filter((l) => !BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === l.name));
+        saveMetaValue('workspace_layouts', customOnly);
         return next;
       });
       setSavedWorkspacePreset(clean);
       showToast(`Saved workspace "${clean}"`);
     },
-    [rightPanelTab, showBottomFilmstrip, showLeftToolbar, showToast]
+    [
+      floatingPanels,
+      leftDockTab,
+      leftDockTabs,
+      leftDockWidth,
+      magneticSnapEnabled,
+      rightDockTabs,
+      rightDockWidth,
+      rightPanelCollapsed,
+      rightPanelTab,
+      rightSplitRatio,
+      secondaryRightPanelTab,
+      showBottomFilmstrip,
+      showLeftToolbar,
+      showToast,
+      twoColumnToolbar,
+    ]
   );
 
   const loadWorkspaceLayout = useCallback(
     (name: string) => {
-      const found = savedLayouts.find((l) => l.name === name);
+      const found =
+        savedLayouts.find((l) => l.name === name) ??
+        BUILTIN_WORKSPACE_LAYOUTS.find((l) => l.name === name);
       if (!found) return;
-      setRightPanelTab(found.rightPanelTab);
-      setShowBottomFilmstrip(found.showBottomFilmstrip);
-      setShowLeftToolbar(found.showLeftToolbar);
-      setSavedWorkspacePreset(found.name);
+      applyWorkspaceLayoutObject(found, true);
       recordGlobalHistory({
         label: `Settings: Workspace (${found.name})`,
         kind: 'settings',
@@ -6471,8 +6742,46 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       });
     },
-    [recordGlobalHistory, savedLayouts]
+    [applyWorkspaceLayoutObject, recordGlobalHistory, savedLayouts]
   );
+
+  const deleteWorkspaceLayout = useCallback(
+    (name: string) => {
+      if (BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === name)) return;
+      setSavedLayouts((prev) => {
+        const next = prev.filter((l) => l.name !== name);
+        const customOnly = next.filter((l) => !BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === l.name));
+        saveMetaValue('workspace_layouts', customOnly);
+        return next;
+      });
+      if (savedWorkspacePreset === name) {
+        applyWorkspaceLayoutObject(BUILTIN_WORKSPACE_LAYOUTS[0], false);
+      }
+      showToast(`Deleted workspace "${name}"`);
+    },
+    [applyWorkspaceLayoutObject, savedWorkspacePreset, showToast]
+  );
+
+  const importWorkspacePresetObject = useCallback(
+    (preset: WorkspaceLayoutPreset) => {
+      const normalized = normalizeWorkspaceLayout({ ...preset, isBuiltin: false });
+      setSavedLayouts((prev) => {
+        const next = [...prev.filter((l) => l.name !== normalized.name), normalized];
+        const customOnly = next.filter((l) => !BUILTIN_WORKSPACE_LAYOUTS.some((b) => b.name === l.name));
+        saveMetaValue('workspace_layouts', customOnly);
+        return next;
+      });
+      applyWorkspaceLayoutObject(normalized, true);
+    },
+    [applyWorkspaceLayoutObject]
+  );
+
+  const resetActiveWorkspaceLayout = useCallback(() => {
+    const builtin =
+      BUILTIN_WORKSPACE_LAYOUTS.find((b) => b.name === savedWorkspacePreset) ??
+      BUILTIN_WORKSPACE_LAYOUTS[0];
+    applyWorkspaceLayoutObject(builtin, true);
+  }, [applyWorkspaceLayoutObject, savedWorkspacePreset]);
 
   const openBatchModal = useCallback(
     (preselectedIds: string[] = [], extraItems: BatchSourceItem[] = []) => {
@@ -6839,12 +7148,37 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setRightPanelTab,
     secondaryRightPanelTab,
     setSecondaryRightPanelTab,
+    leftDockTab,
+    setLeftDockTab,
+    rightDockTabs,
+    leftDockTabs,
+    rightDockWidth,
+    setRightDockWidth,
+    leftDockWidth,
+    setLeftDockWidth,
+    rightSplitRatio,
+    setRightSplitRatio,
     rightPanelCollapsed,
     setRightPanelCollapsed,
+    twoColumnToolbar,
+    setTwoColumnToolbar,
+    floatingPanels,
+    magneticSnapEnabled,
+    setMagneticSnapEnabled,
+    dockPanelToZone,
+    moveFloatingPanel,
+    resizeFloatingPanel,
+    toggleFloatingPanelMinimize,
+    closeFloatingPanel,
+    reorderDockTabs,
+    reorderDocuments,
     savedWorkspacePreset,
     saveWorkspaceLayout,
     savedLayouts,
     loadWorkspaceLayout,
+    deleteWorkspaceLayout,
+    importWorkspacePresetObject,
+    resetActiveWorkspaceLayout,
     showBottomFilmstrip,
     setShowBottomFilmstrip: setShowBottomFilmstripTracked,
     showLeftToolbar,

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AlertTriangle, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { rgbToHsbCmyk } from '../services/pixelTools';
@@ -711,11 +711,32 @@ const SWATCHES = [
 export const ColorPanel: React.FC = () => {
   const { brushColor, setBrushColor, sampledColor } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
+  const [customSwatches, setCustomSwatches] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('photomaster_custom_swatches');
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const addCustomSwatch = (hex: string) => {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+    setCustomSwatches((prev) => {
+      const next = Array.from(new Set([hex.toLowerCase(), ...prev])).slice(0, 12);
+      try {
+        localStorage.setItem('photomaster_custom_swatches', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   return (
     <div className="p-3 space-y-4 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Color & Swatches</span>
+        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Color &amp; Swatches</span>
         {readout.outOfCmykGamut && (
           <span
             title="Out of coated CMYK print gamut — may shift in print"
@@ -726,7 +747,26 @@ export const ColorPanel: React.FC = () => {
         )}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/x-pm-color', brushColor);
+          e.dataTransfer.setData('text/plain', brushColor);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('application/x-pm-color')) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const hex = e.dataTransfer.getData('application/x-pm-color');
+          if (/^#[0-9a-f]{6}$/i.test(hex)) {
+            e.preventDefault();
+            setBrushColor(hex);
+          }
+        }}
+        title="Drag onto any layer or canvas shape/text to apply color"
+        className="flex items-center gap-3 cursor-grab active:cursor-grabbing"
+      >
         <input
           type="color"
           value={brushColor}
@@ -734,7 +774,7 @@ export const ColorPanel: React.FC = () => {
           className="w-12 h-12 rounded-lg cursor-pointer bg-transparent"
         />
         <div>
-          <div className="text-[11px] text-zinc-500">Active Brush / Fill</div>
+          <div className="text-[11px] text-zinc-500">Active Brush / Fill (Drag)</div>
           <div className="font-mono-nums text-sm font-semibold uppercase">{brushColor}</div>
         </div>
       </div>
@@ -766,6 +806,12 @@ export const ColorPanel: React.FC = () => {
           <span>Sampled Pixel</span>
         </div>
         <button
+          type="button"
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/x-pm-color', sampledColor);
+            e.dataTransfer.setData('text/plain', sampledColor);
+          }}
           onClick={() => setBrushColor(sampledColor)}
           className="flex items-center gap-1.5 font-mono-nums text-[11px] hover:text-amber-500"
         >
@@ -775,17 +821,36 @@ export const ColorPanel: React.FC = () => {
       </div>
 
       <div>
-        <div className="text-[11px] text-zinc-500 mb-2">Studio Swatches</div>
+        <div className="flex items-center justify-between text-[11px] text-zinc-500 mb-2">
+          <span>Studio Swatches (Drag to Layer / Canvas)</span>
+          <button
+            type="button"
+            onClick={() => addCustomSwatch(brushColor)}
+            className="text-[10px] text-sky-500 hover:underline font-medium"
+          >
+            + Save Current
+          </button>
+        </div>
         <div className="grid grid-cols-6 gap-1.5">
-          {SWATCHES.map((hex) => (
+          {[...SWATCHES, ...customSwatches].map((hex) => (
             <button
               key={hex}
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-pm-color', hex);
+                e.dataTransfer.setData('text/plain', hex);
+                e.dataTransfer.effectAllowed = 'copy';
+              }}
               onClick={() => setBrushColor(hex)}
-              className={`h-6 rounded border ${
-                brushColor.toLowerCase() === hex ? 'border-amber-500 scale-105' : 'border-zinc-300 dark:border-zinc-700'
+              className={`h-6 rounded border cursor-grab active:cursor-grabbing ${
+                brushColor.toLowerCase() === hex.toLowerCase()
+                  ? 'border-amber-500 scale-105'
+                  : 'border-zinc-300 dark:border-zinc-700'
               }`}
               style={{ backgroundColor: hex }}
-              title={hex}
+              title={`${hex} · Click to select or drag onto layer/canvas`}
+              aria-label={`Color Swatch ${hex}`}
             />
           ))}
         </div>

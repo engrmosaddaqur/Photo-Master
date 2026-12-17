@@ -205,6 +205,12 @@ export const PresetsPanel: React.FC = () => {
                 return (
                   <button
                     key={p.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-pm-preset', p.id);
+                      e.dataTransfer.setData('text/plain', p.id);
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onClick={() => applyPreset(p.id, rec.suggestedIntensity)}
                     className={`w-full text-left p-2 rounded-lg border transition-colors flex items-center gap-2.5 ${
                       isActive
@@ -447,8 +453,31 @@ export const PresetsPanel: React.FC = () => {
         )}
       </div>
 
-      {/* Preset Grid */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      {/* Preset Grid (accepts .pmpreset / .cube drops & supports dragging presets onto Canvas) */}
+      <div
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+        }}
+        onDrop={async (e) => {
+          const files = Array.from(e.dataTransfer.files ?? []);
+          if (files.length === 0) return;
+          e.preventDefault();
+          for (const f of files) {
+            try {
+              const text = await f.text();
+              if (/\.cube$/i.test(f.name)) {
+                importCubeLut(text, f.name);
+                setFilterMode('mine');
+              } else {
+                importPresetsJson(text);
+              }
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Invalid preset or LUT file');
+            }
+          }
+        }}
+        className="flex-1 overflow-y-auto p-3 space-y-2"
+      >
         {filteredPresets.length === 0 ? (
           <div className="text-center py-6 px-3 space-y-3 text-zinc-500">
             <div>
@@ -482,12 +511,19 @@ export const PresetsPanel: React.FC = () => {
               return (
                 <div
                   key={preset.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-pm-preset', preset.id);
+                    e.dataTransfer.setData('text/plain', preset.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
                   onClick={() => applyPreset(preset.id, 100)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') applyPreset(preset.id, 100);
                   }}
+                  title="Click or drag onto Canvas to apply preset"
                   className={`group rounded-xl overflow-hidden border text-left cursor-pointer transition-colors ${
                     isActive
                       ? 'border-amber-500 bg-amber-500/10'

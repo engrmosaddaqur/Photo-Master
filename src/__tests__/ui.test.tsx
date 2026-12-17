@@ -11,7 +11,7 @@ import { PresetsPanel } from '../panels/PresetsPanel';
 import { GlobalShortcuts } from '../components/GlobalShortcuts';
 import { HistoryPanel } from '../panels/HistoryPanel';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
-import { PropertiesPanel } from '../panels/PropertiesHistoryColorPanels';
+import { ColorPanel, PropertiesPanel } from '../panels/PropertiesHistoryColorPanels';
 import { LiquifyModal, NewDocumentModal } from '../components/PhotoshopModals';
 import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
 import { ColorRangeModal, ContentAwareScaleModal, MeshWarpModal } from '../components/ColorRangeWarpModals';
@@ -1709,6 +1709,175 @@ describe('UI Components Integration', () => {
     expect(await screen.findByRole('button', { name: /^APNG$/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^WEBM$/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^MP4$/i })).toBeTruthy();
+  });
+
+  it('supports panel docking left/right/floating, magnetic snap toggle, custom workspace presets, and drag-and-drop studio actions', async () => {
+    const TwoDocHarness: React.FC = () => {
+      const { openCapturedPhoto, documents, setShowHomeScreen } = useEditor();
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={async () => {
+              await openCapturedPhoto('data:image/png;base64,iVBORw0KGgo=', 640, 480, 'first-doc.jpg');
+              await openCapturedPhoto('data:image/png;base64,iVBORw0KGgo=', 640, 480, 'second-doc.jpg');
+              setShowHomeScreen(false);
+            }}
+          >
+            Open Two Docs
+          </button>
+          <span data-testid="doc-order">{documents.map((d) => d.name).join('|')}</span>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <TwoDocHarness />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Two Docs' }));
+    await screen.findByText('first-doc.jpg');
+    await screen.findByText('second-doc.jpg');
+    expect(screen.getByTestId('doc-order').textContent).toBe('first-doc.jpg|second-doc.jpg');
+
+    // Drag second-doc tab onto first-doc tab to reorder
+    const docStore: Record<string, string> = {};
+    const docDt = {
+      dataTransfer: {
+        types: ['application/x-pm-doc'],
+        effectAllowed: 'move',
+        setData: (k: string, v: string) => {
+          docStore[k] = v;
+        },
+        getData: (k: string) => docStore[k] || '',
+      },
+    };
+    const tab2 = screen.getByText('second-doc.jpg').closest('[draggable="true"]')!;
+    const tab1 = screen.getByText('first-doc.jpg').closest('[draggable="true"]')!;
+    fireEvent.dragStart(tab2, docDt);
+    fireEvent.dragOver(tab1, docDt);
+    fireEvent.drop(tab1, docDt);
+    expect(screen.getByTestId('doc-order').textContent).toBe('second-doc.jpg|first-doc.jpg');
+
+    // Switch to Essentials (puts Layers active) then Float active Layers panel, then dock Left
+    fireEvent.change(screen.getByLabelText('Workspace Preset'), { target: { value: 'Essentials' } });
+    fireEvent.click(screen.getByLabelText('Float Active Panel'));
+    expect(await screen.findByLabelText('Floating Layers Panel')).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText('Dock Layers Left'));
+    expect(await screen.findByLabelText('Left Studio Dock')).toBeTruthy();
+    expect(screen.queryByLabelText('Floating Layers Panel')).toBeNull();
+
+    // Save custom workspace preset & toggle magnetic snap via inline manager (no window.prompt)
+    fireEvent.click(screen.getByLabelText('Manage Workspace Presets'));
+    const mgrDialog = await screen.findByRole('dialog', { name: 'Workspace Presets Manager' });
+    const snapBtn = within(mgrDialog).getByRole('button', { name: /Magnetic Snap/i });
+    expect(snapBtn.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(snapBtn);
+    expect(snapBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const nameInput = within(mgrDialog).getByLabelText('Workspace preset name');
+    fireEvent.change(nameInput, { target: { value: 'Studio Left Layers' } });
+    fireEvent.submit(nameInput.closest('form')!);
+
+    const wsSelect = screen.getByLabelText('Workspace Preset') as HTMLSelectElement;
+    expect(wsSelect.value).toBe('Studio Left Layers');
+
+    // Switch back to Essentials (closes Left Studio Dock), then restore custom preset
+    fireEvent.change(wsSelect, { target: { value: 'Essentials' } });
+    expect(screen.queryByLabelText('Left Studio Dock')).toBeNull();
+    fireEvent.change(wsSelect, { target: { value: 'Studio Left Layers' } });
+    expect(await screen.findByLabelText('Left Studio Dock')).toBeTruthy();
+
+    // Delete custom workspace preset
+    fireEvent.click(screen.getByLabelText('Delete workspace Studio Left Layers'));
+    expect(wsSelect.value).toBe('Essentials');
+
+    // Drag a color swatch from ColorPanel onto CanvasStage and drag a preset onto CanvasStage
+    cleanup();
+    const DragDropHarness: React.FC = () => {
+      const { brushColor, activeDoc } = useEditor();
+      return (
+        <div>
+          <span data-testid="fg-hex">{brushColor}</span>
+          <span data-testid="active-preset">{activeDoc?.activePresetId ?? 'none'}</span>
+          <span data-testid="dd-layer-count">{activeDoc?.layers.length ?? 0}</span>
+        </div>
+      );
+    };
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <DragDropHarness />
+        <DesktopWorkspace />
+        <ColorPanel />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    const swatchBtn = screen.getByLabelText('Color Swatch #10b981');
+    const canvasViewport = screen.getByTestId('canvas-stage-viewport');
+    const swatchStore: Record<string, string> = {};
+    const swatchDt = {
+      dataTransfer: {
+        types: ['application/x-pm-color'],
+        effectAllowed: 'copy',
+        setData: (k: string, v: string) => {
+          swatchStore[k] = v;
+        },
+        getData: (k: string) => swatchStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(swatchBtn, swatchDt);
+    fireEvent.drop(canvasViewport, swatchDt);
+    expect(screen.getByTestId('fg-hex').textContent?.toLowerCase()).toBe('#10b981');
+
+    // Drag a preset card from PresetsPanel onto CanvasStage
+    const tealMatches = await screen.findAllByText('Teal & Orange');
+    const cinemaCard = tealMatches[0].closest('[draggable="true"]')!;
+    const presetStore: Record<string, string> = {};
+    const presetDt = {
+      dataTransfer: {
+        types: ['application/x-pm-preset'],
+        effectAllowed: 'copy',
+        setData: (k: string, v: string) => {
+          presetStore[k] = v;
+        },
+        getData: (k: string) => presetStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(cinemaCard, presetDt);
+    fireEvent.drop(canvasViewport, presetDt);
+    expect(screen.getByTestId('active-preset').textContent).not.toBe('none');
+
+    // Switch to Essentials so LayersPanel is open, add a layer, and drop it onto Trash icon to delete
+    fireEvent.change(screen.getByLabelText('Workspace Preset'), { target: { value: 'Essentials' } });
+    fireEvent.click(screen.getByRole('button', { name: /New Layer/i }));
+    const blankLayerTitle = await screen.findByText('Blank Paint Layer');
+    expect(screen.getByTestId('dd-layer-count').textContent).toBe('2');
+
+    const layerRow = blankLayerTitle.closest('[draggable="true"]')!;
+    const trashBtn = screen.getByLabelText('Delete Selected Layer');
+    const layerStore: Record<string, string> = {};
+    const layerDt = {
+      dataTransfer: {
+        types: ['text/plain'],
+        effectAllowed: 'move',
+        setData: (k: string, v: string) => {
+          layerStore[k] = v;
+        },
+        getData: (k: string) => layerStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(layerRow, layerDt);
+    fireEvent.dragOver(trashBtn, layerDt);
+    fireEvent.drop(trashBtn, layerDt);
+    expect(screen.getByTestId('dd-layer-count').textContent).toBe('1');
   });
 });
 
