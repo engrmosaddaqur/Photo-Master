@@ -15,7 +15,8 @@ export type RightPanelTab =
   | 'navigator'
   | 'channels'
   | 'paths'
-  | 'actions';
+  | 'actions'
+  | 'timeline';
 
 export type ComparisonMode = 'none' | 'split' | 'side-by-side' | 'hold' | 'fullscreen';
 
@@ -57,6 +58,7 @@ export interface BrushPresetItem {
   smoothing: number;
   blendMode: BlendMode;
   tipKind?: 'round' | 'chisel' | 'chalk' | 'spatter' | 'watercolor';
+  tipBitmapDataUrl?: string;
   source: 'builtin' | 'abr' | 'custom';
 }
 
@@ -461,7 +463,9 @@ export interface LayerItem {
   textColor?: string;
   fontSize?: number;
   fontFamily?: string;
-  fontWeight?: 'normal' | 'bold';
+  fontWeight?: 'normal' | 'bold' | number;
+  fontWidth?: number; // Variable font stretch % (75..150)
+  fontSlant?: number; // Variable font oblique angle deg (-18..18)
   fontStyle?: 'normal' | 'italic';
   textDecoration?: 'none' | 'underline';
   textTransform?: 'none' | 'uppercase';
@@ -702,6 +706,42 @@ export interface PhotoDocument {
   artboards?: ArtboardItem[];
   activeArtboardId?: string | null;
   layerComps?: LayerCompItem[];
+  animation?: DocumentAnimationConfig;
+}
+
+export type AnimationEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bounce';
+
+export type MotionPresetId =
+  | 'fade-in'
+  | 'slide-in-left'
+  | 'slide-up'
+  | 'ken-burns'
+  | 'pulse-breathe'
+  | 'float-hover'
+  | 'spin-360';
+
+export interface AnimationKeyframe {
+  frame: number;
+  x?: number;
+  y?: number;
+  scale?: number; // multiplier 0.1..3.0 (default 1)
+  opacity?: number;
+  rotation?: number;
+  visible?: boolean;
+  easing?: AnimationEasing;
+}
+
+export interface AnimationTrack {
+  layerId: string;
+  keyframes: AnimationKeyframe[];
+}
+
+export interface DocumentAnimationConfig {
+  fps: 12 | 24 | 30 | 60;
+  totalFrames: number;
+  loop: boolean;
+  onionSkin: boolean;
+  tracks: AnimationTrack[];
 }
 
 export interface CanvasClipboardData {

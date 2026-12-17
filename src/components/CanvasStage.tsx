@@ -68,6 +68,8 @@ import {
 import { DocumentUnit } from '../types/editor';
 import { toCanvas2dBlendMode } from '../services/blendEngine';
 import { readStylusPointerTelemetry } from '../services/universalFileSystem';
+import { buildOnionSkinLayers, evaluateLayersAtFrame } from '../services/animationEngine';
+import { extractCoalescedStylusSamples, extractStylusBrushSample } from '../services/stylusHardware';
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -206,6 +208,10 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     autoSelectLayer,
     proofProfile,
     showGamutWarning,
+    showTacWarning,
+    customIccProfile,
+    activeAnimationFrame,
+    isPlayingAnimation,
     pressureCurve,
     dodgeBurnMode,
     quickMaskMode,
@@ -983,6 +989,12 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     const rafId = window.requestAnimationFrame(() => {
       if (cancelSignal.cancelled || !afterCanvasRef.current) return;
       void (async () => {
+        const evaluatedLayers =
+          activeDoc.animation && activeDoc.animation.tracks.length > 0
+            ? activeDoc.animation.onionSkin && !isPlayingAnimation
+              ? buildOnionSkinLayers(activeDoc.layers, activeDoc.animation, activeAnimationFrame)
+              : evaluateLayersAtFrame(activeDoc.layers, activeDoc.animation, activeAnimationFrame)
+            : activeDoc.layers;
         await renderDocumentToCanvas(afterCanvasRef.current!, {
           originalDataUrl: activeDoc.originalDataUrl,
           width: activeDoc.width,
@@ -990,7 +1002,7 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           activePreset,
           presetIntensity: activeDoc.presetIntensity,
           manualAdjustments: activeDoc.manualAdjustments,
-          layers: activeDoc.layers,
+          layers: evaluatedLayers,
           crop: activeDoc.crop,
           transform: activeDoc.transform,
           savedPaths: activeDoc.savedPaths,
@@ -998,6 +1010,8 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
           channelVisibility,
           proofProfile,
           showGamutWarning,
+          showTacWarning,
+          customIccProfile,
           maxPreviewDim: maxDim,
           applyEdits: true,
           cancelSignal,
@@ -1151,6 +1165,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
     isPreviewDragging,
     proofProfile,
     showGamutWarning,
+    showTacWarning,
+    customIccProfile,
+    activeAnimationFrame,
+    isPlayingAnimation,
+    activeDoc?.animation,
     workspaceArrangement,
   ]);
 
@@ -3239,12 +3258,11 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       activeTool === 'gradient'
     ) {
       const startPt = activeTool === 'gradient' ? resolveToolSnap(nx, ny).snapped : { x: nx, y: ny };
-      const stylus = readStylusPointerTelemetry(e.nativeEvent);
+      const stylus = extractStylusBrushSample(e.nativeEvent);
       eraserTailOverrideRef.current =
         stylus.isEraserTail && (activeTool === 'brush' || activeTool === 'pencil');
       setIsDrawing(true);
-      const pressure = stylus.pressure > 0 ? stylus.pressure : e.pressure && e.pressure > 0 ? e.pressure : 1;
-      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure, tiltX: stylus.tiltX, tiltY: stylus.tiltY }];
+      drawPoints.current = [{ x: startPt.x, y: startPt.y, pressure: stylus.pressure, tiltX: stylus.tiltX, tiltY: stylus.tiltY }];
     }
   };
 
@@ -3875,12 +3893,29 @@ export const CanvasStage: React.FC<{ compact?: boolean }> = ({ compact = false }
       return;
     }
 
-    const pressure = e.pressure && e.pressure > 0 ? e.pressure : 1;
-    const ptToPush =
-      activeTool === 'gradient'
-        ? resolveToolSnap(nx, ny, { anchorOrigin: start }).snapped
-        : { x: nx, y: ny };
-    drawPoints.current.push({ x: ptToPush.x, y: ptToPush.y, pressure, tiltX: e.tiltX ?? 0, tiltY: e.tiltY ?? 0 });
+    const coalescedSamples = extractCoalescedStylusSamples(e.nativeEvent);
+    if (activeTool === 'gradient' || coalescedSamples.length <= 1) {
+      const s = coalescedSamples[coalescedSamples.length - 1] ?? extractStylusBrushSample(e.nativeEvent);
+      const ptToPush =
+        activeTool === 'gradient'
+          ? resolveToolSnap(nx, ny, { anchorOrigin: start }).snapped
+          : { x: nx, y: ny };
+      drawPoints.current.push({ x: ptToPush.x, y: ptToPush.y, pressure: s.pressure, tiltX: s.tiltX, tiltY: s.tiltY });
+    } else {
+      for (const sample of coalescedSamples) {
+        const coords =
+          sample.clientX || sample.clientY
+            ? getNormalizedCoords(sample.clientX, sample.clientY)
+            : { nx, ny };
+        drawPoints.current.push({
+          x: coords.nx,
+          y: coords.ny,
+          pressure: sample.pressure,
+          tiltX: sample.tiltX,
+          tiltY: sample.tiltY,
+        });
+      }
+    }
     // WYSIWYG Live Stroke / Gradient / Vector Preview Overlay
     const overlay = paintOverlayRef.current;
     if (overlay && drawPoints.current.length >= 1) {

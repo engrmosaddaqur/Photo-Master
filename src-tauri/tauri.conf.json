@@ -36,6 +36,29 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["pmaster"],
+        "name": "PHOTO MASTER Project",
+        "description": "PHOTO MASTER Layered Photo Studio Project",
+        "mimeType": "application/vnd.photomaster.project"
+      },
+      {
+        "ext": ["psd", "exr", "hdr", "tif", "tiff"],
+        "name": "Pro Studio Raster Image",
+        "description": "Adobe PSD, OpenEXR, Radiance HDR, or 16-bit TIFF Image"
+      },
+      {
+        "ext": ["dng", "cr2", "nef", "arw", "raf", "orf"],
+        "name": "Camera RAW Negative",
+        "description": "Digital Camera RAW Negative"
+      },
+      {
+        "ext": ["icc", "icm", "abr", "pat"],
+        "name": "PHOTO MASTER Color & Brush Pack",
+        "description": "ICC Color Profile, Adobe Brush (.abr), or Pattern (.pat)"
+      }
+    ],
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,

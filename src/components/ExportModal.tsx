@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileArchive, Printer, X } from 'lucide-react';
+import { Download, FileArchive, Film, Printer, Sparkles, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import {
   ExportFormat,
@@ -14,7 +14,16 @@ import { PrintIccProfile } from '../services/proFormats';
 const TEMPLATE_TOKENS = ['{name}', '{preset}', '{w}', '{h}', '{date}'];
 
 export const ExportModal: React.FC = () => {
-  const { activeDoc, activePreset, exportModalOpen, setExportModalOpen, setPrintModalOpen, exportPmasterFile, showToast } = useEditor();
+  const {
+    activeDoc,
+    activePreset,
+    exportModalOpen,
+    setExportModalOpen,
+    setPrintModalOpen,
+    exportPmasterFile,
+    applyLayerMotionPreset,
+    showToast,
+  } = useEditor();
   const [format, setFormat] = useState<ExportFormat>('jpeg');
   const [quality, setQuality] = useState<number>(92);
   const [dimPresetId, setDimPresetId] = useState<string>('original');
@@ -35,6 +44,9 @@ export const ExportModal: React.FC = () => {
   const [watermarkPosition, setWatermarkPosition] = useState<'bottom-right' | 'bottom-left' | 'center'>('bottom-right');
   const [estimatedSizeKb, setEstimatedSizeKb] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [gifFps, setGifFps] = useState<12 | 24 | 30 | 60>(activeDoc?.animation?.fps ?? 24);
+  const [gifFrames, setGifFrames] = useState<number>(activeDoc?.animation?.totalFrames ?? 24);
+  const [gifLoop, setGifLoop] = useState<boolean>(activeDoc?.animation?.loop ?? true);
 
   useEffect(() => {
     if (!exportModalOpen) return;
@@ -63,15 +75,17 @@ export const ExportModal: React.FC = () => {
     if (!exportModalOpen || !activeDoc) return;
     const pixels = (customWidth || activeDoc.width) * (customHeight || activeDoc.height);
     const bytesPerPixel =
-      format === 'hdr'
+      format === 'hdr' || format === 'exr'
         ? 4
-        : format === 'bmp' || format === 'tiff' || format === 'psd'
-          ? 3
-          : format === 'png'
-            ? 1.4
-            : format === 'svg' || format === 'dxf' || format === 'pdf'
-              ? 0.45
-              : (quality / 100) * 0.48;
+        : format === 'tiff16'
+          ? 6
+          : format === 'bmp' || format === 'tiff' || format === 'psd'
+            ? 3
+            : format === 'png' || format === 'gif'
+              ? 1.4
+              : format === 'svg' || format === 'dxf' || format === 'pdf' || format === 'pdfx1a'
+                ? 0.45
+                : (quality / 100) * 0.48;
     setEstimatedSizeKb(Math.max(12, Math.round((pixels * bytesPerPixel) / 1024)));
   }, [exportModalOpen, activeDoc, customWidth, customHeight, format, quality]);
 
@@ -103,6 +117,9 @@ export const ExportModal: React.FC = () => {
         dpi,
         artboardId: selectedArtboardId || undefined,
         preserveExif,
+        animationFps: format === 'gif' ? gifFps : undefined,
+        animationFrames: format === 'gif' ? gifFrames : undefined,
+        animationLoop: format === 'gif' ? gifLoop : undefined,
         watermark: watermarkEnabled
           ? {
               enabled: true,
@@ -133,7 +150,7 @@ export const ExportModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] studio-modal-enter">
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
           <div>
             <h2 className="text-base font-display font-semibold text-zinc-900 dark:text-zinc-100">
@@ -160,18 +177,24 @@ export const ExportModal: React.FC = () => {
               File Format
             </label>
             <div className="grid grid-cols-5 gap-1.5">
-              {(['jpeg', 'png', 'webp', 'tiff', 'bmp', 'pdf', 'psd', 'svg', 'dxf', 'hdr'] as ExportFormat[]).map((f) => (
+              {(['jpeg', 'png', 'webp', 'tiff', 'tiff16', 'bmp', 'pdf', 'pdfx1a', 'psd', 'svg', 'dxf', 'hdr', 'exr', 'gif'] as ExportFormat[]).map((f) => (
                 <button
                   type="button"
                   key={f}
                   onClick={() => setFormat(f)}
-                  className={`py-2 rounded-lg text-xs font-medium uppercase transition-colors ${
+                  className={`py-2 rounded-lg text-[11px] font-medium uppercase transition-colors ${
                     format === f
                       ? 'bg-amber-500 text-zinc-950 font-semibold'
                       : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                   }`}
                 >
-                  {f === 'jpeg' ? 'JPG' : f.toUpperCase()}
+                  {f === 'jpeg'
+                    ? 'JPG'
+                    : f === 'tiff16'
+                      ? 'TIFF 16'
+                      : f === 'pdfx1a'
+                        ? 'PDF/X-1a'
+                        : f.toUpperCase()}
                 </button>
               ))}
             </div>
@@ -305,7 +328,7 @@ export const ExportModal: React.FC = () => {
           </div>
 
           {/* Quality Slider */}
-          {(format === 'jpeg' || format === 'webp' || format === 'pdf') && (
+          {(format === 'jpeg' || format === 'webp' || format === 'pdf' || format === 'pdfx1a') && (
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-zinc-600 dark:text-zinc-400">Quality</span>
@@ -358,10 +381,77 @@ export const ExportModal: React.FC = () => {
                 />
               </label>
             )}
+            {format === 'gif' && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-500">
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Animated GIF89a Settings</span>
+                  </div>
+                  <span className="text-[10px] font-mono-nums text-zinc-500">
+                    {(activeDoc.animation?.tracks.length ?? 0)} track(s)
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-zinc-500 mb-0.5">FPS</label>
+                    <select
+                      aria-label="GIF Export FPS"
+                      value={gifFps}
+                      onChange={(e) => setGifFps(Number(e.target.value) as 12 | 24 | 30 | 60)}
+                      className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+                    >
+                      <option value={12}>12 fps</option>
+                      <option value={24}>24 fps</option>
+                      <option value={30}>30 fps</option>
+                      <option value={60}>60 fps</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-500 mb-0.5">Frames</label>
+                    <input
+                      type="number"
+                      aria-label="GIF Export Frames"
+                      min={2}
+                      max={48}
+                      value={gifFrames}
+                      onChange={(e) =>
+                        setGifFrames(Math.max(2, Math.min(48, Number(e.target.value) || 24)))
+                      }
+                      className="w-full px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
+                    />
+                  </div>
+                  <label className="flex items-center justify-between px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs cursor-pointer self-end">
+                    <span>Loop</span>
+                    <input
+                      type="checkbox"
+                      aria-label="Loop GIF Forever"
+                      checked={gifLoop}
+                      onChange={(e) => setGifLoop(e.target.checked)}
+                      className="accent-amber-500 w-3.5 h-3.5"
+                    />
+                  </label>
+                </div>
+                {(activeDoc.animation?.tracks.length ?? 0) === 0 && activeDoc.layers[0] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target =
+                        activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId) ??
+                        activeDoc.layers[0];
+                      if (target) applyLayerMotionPreset(target.id, 'ken-burns');
+                    }}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Add Ken Burns Motion to Active Layer
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Print & Color Prep */}
-          {format !== 'psd' && format !== 'svg' && (
+          {format !== 'psd' && format !== 'svg' && format !== 'gif' && (
             <div className="p-3 rounded-xl bg-zinc-100/80 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
               <div className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
                 Print & Color Space Prep

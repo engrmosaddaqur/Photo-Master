@@ -9,6 +9,7 @@ import {
   Crop,
   Download,
   Eraser,
+  Film,
   FolderKanban,
   Hand,
   History as HistoryIcon,
@@ -57,6 +58,7 @@ import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
 import { HistoryPanel } from '../panels/HistoryPanel';
+import { TimelinePanel } from '../panels/TimelinePanel';
 import { AndroidTabId, PresetCategory, ToolId } from '../types/editor';
 
 export const AndroidWorkspace: React.FC = () => {
@@ -120,7 +122,7 @@ export const AndroidWorkspace: React.FC = () => {
   } = useEditor();
 
   const [mobileCat, setMobileCat] = useState<'Favorites' | PresetCategory>('All');
-  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'history' | 'ai'>('none');
+  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'history' | 'ai' | 'animate'>('none');
   const [gallerySelectMode, setGallerySelectMode] = useState(false);
   const [gallerySelectedIds, setGallerySelectedIds] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -476,10 +478,10 @@ export const AndroidWorkspace: React.FC = () => {
           </div>
 
           {/* Adaptive Tool Drawer Triggers */}
-          <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="grid grid-cols-5 gap-1 pt-1 border-t border-zinc-200 dark:border-zinc-800">
             <button
               onClick={() => setDrawerTool(drawerTool === 'adjust' ? 'none' : 'adjust')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
+              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'adjust' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
@@ -487,15 +489,23 @@ export const AndroidWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => setDrawerTool(drawerTool === 'layers' ? 'none' : 'layers')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
+              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'layers' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
               <Layers className="w-3.5 h-3.5" /> Layers
             </button>
             <button
+              onClick={() => setDrawerTool(drawerTool === 'animate' ? 'none' : 'animate')}
+              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
+                drawerTool === 'animate' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" /> Animate
+            </button>
+            <button
               onClick={() => setDrawerTool(drawerTool === 'history' ? 'none' : 'history')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
+              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'history' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
@@ -503,7 +513,7 @@ export const AndroidWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => setDrawerTool(drawerTool === 'ai' ? 'none' : 'ai')}
-              className={`min-h-[44px] rounded-xl text-xs font-medium flex items-center justify-center gap-1 ${
+              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
                 drawerTool === 'ai' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
               }`}
             >
@@ -514,7 +524,7 @@ export const AndroidWorkspace: React.FC = () => {
 
         {/* Adaptive Bottom Sheet Drawer */}
         {drawerTool !== 'none' && (
-          <div className="fixed inset-x-0 bottom-0 z-40 h-[55vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col">
+          <div className="fixed inset-x-0 bottom-0 z-40 h-[55vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col studio-sheet-enter">
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800">
               <span className="text-xs font-semibold capitalize">{drawerTool} Tools</span>
               <button
@@ -527,6 +537,7 @@ export const AndroidWorkspace: React.FC = () => {
             <div className="flex-1 overflow-hidden">
               {drawerTool === 'adjust' && <AdjustmentsPanel />}
               {drawerTool === 'layers' && <LayersPanel />}
+              {drawerTool === 'animate' && <TimelinePanel />}
               {drawerTool === 'history' && <HistoryPanel />}
               {drawerTool === 'ai' && <AiAssistantPanel />}
             </div>

@@ -35,11 +35,22 @@ import {
   hydrateDocumentFromOpfs,
 } from '../services/opfsStorage';
 import {
+  applyIccColorProfileToPixels,
   cmykFogra39ToSrgbPreview,
+  decodeRadianceHdrBuffer,
   encodeDocumentToPsd,
+  encodeRgbaToRadianceHdr,
+  isHdrFilename,
   parsePsdToDocument,
   rgbToCmykFogra39,
 } from '../services/proFormats';
+import {
+  applyCmykSwopProof,
+  applyFloatLinearGradingBuffer,
+  applyProPhotoRgbProof,
+  rgbToCmykSwopV2,
+} from '../services/colorManagement';
+import { estimateTilePyramidGeometry, VirtualTilePyramid } from '../services/tileCanvasEngine';
 import { exportDocumentToDxf, parseDxfEntities } from '../services/vectorCad';
 import { demosaicBayerRawPreview, parseRawContainerMetadata } from '../services/rawDecoder';
 import {
@@ -49,12 +60,19 @@ import {
   toCanvas2dBlendMode,
 } from '../services/blendEngine';
 import {
+  applyFaceAwareLiquifyBuffer,
   applyMeshWarpBuffer,
   applyPuppetWarpBuffer,
+  contentAwareScaleBuffer,
   createDefaultMeshWarpGrid,
   isMeshWarpIdentity,
+  reconstructLiquifyBuffer,
 } from '../services/warpEngine';
-import { detectUniversalRuntime, estimateDocumentFootprintMb } from '../services/universalFileSystem';
+import {
+  detectUniversalRuntime,
+  estimateDocumentFootprintMb,
+  readStylusPointerTelemetry,
+} from '../services/universalFileSystem';
 import { BRAND_EMBLEM_URL, clearDecodedImageCache } from '../services/samplePhotos';
 import { shouldRegisterServiceWorker } from '../hooks/usePWA';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
@@ -170,6 +188,7 @@ import {
   applyLiquifyWarpBuffer,
   BUILTIN_ACTION_MACROS,
   combineSelections,
+  combineVectorPathsBoolean,
   computeAlignedLayerPositions,
   computeCanvasAnchorOffset,
   computeSmartSnapGuides,
@@ -3225,6 +3244,202 @@ describe('Adobe Photoshop Universal Parity: 27 Blend Modes, Blend If, Smart Filt
     expect(estimateDocumentFootprintMb(1024, 1024, 1, 32)).toBe(16);
   });
 });
+
+describe('Next-Tier Photoshop Parity: 32-bit Float/ICC, Sparse 256px Tile Pyramid, Seam Carving, Face Liquify, Bezier Exclude, HDR & Stylus', () => {
+  it('runs 16/32-bit float linear light grading with TPDF dithering and simulates ProPhoto RGB & US SWOP v2 CMYK proofs', () => {
+    const src = makeSyntheticBuffer(16, 16, [120, 85, 60, 255]);
+    const graded32 = applyFloatLinearGradingBuffer(src, 16, 16, {
+      bitDepth: 32,
+      exposureEv: 0.75,
+      highlightCompress: 0.25,
+      shadowLift: 0.1,
+    });
+    expect(graded32).toHaveLength(src.length);
+    // Exposure lift raises luminance cleanly while preserving alpha
+    expect(graded32[0]).toBeGreaterThan(src[0] + 20);
+    expect(graded32[3]).toBe(255);
+
+    const proPhotoBuf = makeSyntheticBuffer(4, 4, [200, 90, 50, 255]);
+    applyProPhotoRgbProof(proPhotoBuf);
+    expect(proPhotoBuf[0]).toBeGreaterThan(200);
+
+    const cmyk = rgbToCmykSwopV2(12, 12, 12);
+    expect(cmyk.c + cmyk.m + cmyk.y + cmyk.k).toBeLessThanOrEqual(2.81);
+
+    const swopBuf = makeSyntheticBuffer(4, 4, [0, 255, 255, 255]);
+    applyCmykSwopProof(swopBuf);
+    // Out-of-gamut electric cyan compresses inside SWOP paper/ink limits
+    expect(swopBuf[2]).toBeLessThan(245);
+
+    const profileBuf = makeSyntheticBuffer(4, 4, [220, 120, 80, 255]);
+    applyIccColorProfileToPixels(profileBuf, 'cmyk-swop');
+    expect(profileBuf[0]).toBeLessThan(240);
+  });
+
+  it('allocates sparse 256px virtual tiles, skips transparent blocks, generates 2x mipmaps & estimates 20k x 20k geometry', () => {
+    const geom = estimateTilePyramidGeometry(20000, 20000);
+    expect(geom.tileSize).toBe(256);
+    expect(geom.cols).toBe(79);
+    expect(geom.rows).toBe(79);
+    expect(geom.mipLevels).toBe(7);
+    expect(geom.recommendedTiledMode).toBe(true);
+
+    const pyr = new VirtualTilePyramid(512, 512, 256);
+    expect(pyr.selectMipLevelForZoom(1.0)).toBe(0);
+    expect(pyr.selectMipLevelForZoom(0.4)).toBeGreaterThanOrEqual(1);
+
+    // Top-left 256x256 opaque, remaining 3 quadrants completely transparent
+    const canvasBuf = makeSyntheticBuffer(512, 512, [0, 0, 0, 0]);
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const p = (y * 512 + x) * 4;
+        canvasBuf[p] = 180;
+        canvasBuf[p + 1] = 110;
+        canvasBuf[p + 2] = 70;
+        canvasBuf[p + 3] = 255;
+      }
+    }
+    pyr.ingestRgbaBuffer(canvasBuf, 512, 512);
+    const stats = pyr.getStats();
+    expect(stats.totalPossibleBaseTiles).toBe(4);
+    // 1 base tile (L0) + 1 downsampled mip tile (L1) = 2 tiles, skipping the 3 transparent quadrants
+    expect(stats.allocatedTiles).toBe(2);
+
+    const sample = pyr.readRegionRgba(10, 10, 2, 2, 0);
+    expect(sample[0]).toBe(180);
+    expect(sample[3]).toBe(255);
+
+    const visible = pyr.getVisibleTiles({ x: 0, y: 0, width: 0.45, height: 0.45 }, 0);
+    expect(visible).toEqual([{ mipLevel: 0, tx: 0, ty: 0 }]);
+  });
+
+  it('performs Content-Aware Scale seam carving (shrink & expand), Liquify Reconstruct brush & Face-Aware Liquify', () => {
+    const w = 24;
+    const h = 16;
+    const scene = makeSyntheticBuffer(w, h, [40, 80, 130, 255]);
+    // Put a high-contrast skin-toned subject pillar in the middle (x: 9..14)
+    for (let y = 2; y < 14; y++) {
+      for (let x = 9; x < 15; x++) {
+        const p = (y * w + x) * 4;
+        scene[p] = 215;
+        scene[p + 1] = 148;
+        scene[p + 2] = 112;
+      }
+    }
+
+    const shrunk = contentAwareScaleBuffer(scene, w, h, 18, 16, true);
+    expect(shrunk.width).toBe(18);
+    expect(shrunk.height).toBe(16);
+    // Skin-toned subject pixels survive seam removal intact
+    let skinCount = 0;
+    for (let i = 0; i < shrunk.pixels.length; i += 4) {
+      if (shrunk.pixels[i] > 190 && shrunk.pixels[i + 2] < 130) skinCount++;
+    }
+    expect(skinCount).toBeGreaterThanOrEqual(60);
+
+    const expanded = contentAwareScaleBuffer(scene, w, h, 30, 18, true);
+    expect(expanded.width).toBe(30);
+    expect(expanded.height).toBe(18);
+
+    // Liquify Reconstruct blends warped buffer back toward orig inside radius
+    const orig = makeSyntheticBuffer(16, 16, [50, 100, 150, 255]);
+    const warped = makeSyntheticBuffer(16, 16, [210, 40, 40, 255]);
+    const reconstructed = reconstructLiquifyBuffer(warped, orig, 16, 16, 0.5, 0.5, 0.35, 1.0);
+    const centerP = (8 * 16 + 8) * 4;
+    expect(reconstructed[centerP]).toBeLessThan(warped[centerP]);
+    expect(reconstructed[0]).toBe(210); // outside radius untouched
+
+    // Face-Aware Liquify shifts texture around eye/jaw zones when active
+    const faceCheck = new Uint8ClampedArray(32 * 32 * 4);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const p = (y * 32 + x) * 4;
+        faceCheck[p] = (x * 8) & 255;
+        faceCheck[p + 1] = (y * 8) & 255;
+        faceCheck[p + 2] = 128;
+        faceCheck[p + 3] = 255;
+      }
+    }
+    const faceOut = applyFaceAwareLiquifyBuffer(faceCheck, 32, 32, {
+      eyeSize: 80,
+      smile: 65,
+      jawline: -50,
+    });
+    expect(faceOut).toHaveLength(faceCheck.length);
+    let diffPixels = 0;
+    for (let i = 0; i < faceCheck.length; i += 4) {
+      if (faceOut[i] !== faceCheck[i] || faceOut[i + 1] !== faceCheck[i + 1]) diffPixels++;
+    }
+    expect(diffPixels).toBeGreaterThan(20);
+  });
+
+  it('computes Bezier Exclude (XOR) path boolean, Radiance 32-bit .hdr RGBE round-trip, PSD pmMD metadata & stylus eraser telemetry', async () => {
+    const rectA = [
+      { x: 0.1, y: 0.2 },
+      { x: 0.6, y: 0.2 },
+      { x: 0.6, y: 0.7 },
+      { x: 0.1, y: 0.7 },
+    ];
+    const rectB = [
+      { x: 0.4, y: 0.2 },
+      { x: 0.9, y: 0.2 },
+      { x: 0.9, y: 0.7 },
+      { x: 0.4, y: 0.7 },
+    ];
+    const excluded = combineVectorPathsBoolean(rectA, rectB, 'exclude', 100);
+    expect(excluded.length).toBeGreaterThanOrEqual(4);
+
+    expect(isHdrFilename('sunset.hdr')).toBe(true);
+    expect(isHdrFilename('studio.rgbe')).toBe(true);
+    const hdrSrc = makeSyntheticBuffer(8, 8, [210, 140, 90, 255]);
+    const hdrBlob = encodeRgbaToRadianceHdr(hdrSrc, 8, 8);
+    const hdrDecoded = decodeRadianceHdrBuffer(await hdrBlob.arrayBuffer());
+    expect(hdrDecoded.width).toBe(8);
+    expect(hdrDecoded.height).toBe(8);
+    expect(hdrDecoded.previewDataUrl.startsWith('data:image/bmp;base64,')).toBe(true);
+
+    // PSD pmMD round-trip preserves layer effects (drop shadow) and live text metadata
+    const w = 6;
+    const h = 6;
+    const flat = makeSyntheticBuffer(w, h, [100, 120, 140, 255]);
+    const psdBlob = encodeDocumentToPsd(w, h, flat, [
+      {
+        name: 'Hero Headline',
+        visible: true,
+        opacity: 92,
+        blendMode: 'screen',
+        effects: {
+          dropShadow: { enabled: true, offsetX: 4, offsetY: 6, blur: 10, color: '#000000', opacity: 75 },
+        },
+        textMeta: {
+          content: 'MASTER TITLE',
+          fontFamily: 'Outfit',
+          fontSize: 72,
+          color: '#fef08a',
+        },
+        width: w,
+        height: h,
+        pixels: flat,
+      },
+    ]);
+    const parsedPsd = await parsePsdToDocument(await psdBlob.arrayBuffer(), 'deep-meta.psd');
+    expect(parsedPsd.layers[0].type).toBe('text');
+    expect(parsedPsd.layers[0].textContent).toBe('MASTER TITLE');
+    expect(parsedPsd.layers[0].effects?.dropShadow?.enabled).toBe(true);
+    expect(parsedPsd.layers[0].effects?.dropShadow?.blur).toBe(10);
+
+    // Hardware Stylus Eraser Tail detection (Windows Ink / Wintab / Android Stylus)
+    const tipTel = readStylusPointerTelemetry({ pointerType: 'pen', buttons: 1, pressure: 0.6, tiltX: 12, tiltY: -4 });
+    expect(tipTel.isPen).toBe(true);
+    expect(tipTel.isEraserTail).toBe(false);
+
+    const eraserTel1 = readStylusPointerTelemetry({ pointerType: 'pen', buttons: 32, pressure: 0.8 });
+    expect(eraserTel1.isEraserTail).toBe(true);
+    const eraserTel2 = readStylusPointerTelemetry({ pointerType: 'pen', button: 5, pressure: 0.5 });
+    expect(eraserTel2.isEraserTail).toBe(true);
+  });
+});
+
 
 
 

@@ -14,6 +14,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Film,
   Folder,
   FolderPlus,
   GripVertical,
@@ -117,6 +118,8 @@ export const LayersPanel: React.FC = () => {
     addAdjustmentLayerPreset,
     setSelectAndMaskModalOpen,
     runFrequencySeparation,
+    setRightPanelTab,
+    setRightPanelCollapsed,
   } = useEditor();
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -345,6 +348,17 @@ export const LayersPanel: React.FC = () => {
             className="px-2 py-1 rounded-sm bg-sky-500/15 hover:bg-sky-500 hover:text-white border border-sky-500/40 text-sky-600 dark:text-sky-400 font-semibold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
             <ImagePlus className="w-3 h-3" /> Stack Images
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelCollapsed(false);
+              setRightPanelTab('timeline');
+            }}
+            title="Open Motion Timeline to animate selected layer"
+            className="px-2 py-1 rounded-sm bg-amber-500/15 hover:bg-amber-500 hover:text-zinc-950 border border-amber-500/40 text-amber-600 dark:text-amber-400 font-semibold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Film className="w-3 h-3" /> Animate
           </button>
         </div>
 

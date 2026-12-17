@@ -5,7 +5,19 @@ import { rgbToHsbCmyk } from '../services/pixelTools';
 import { estimateTilePyramidGeometry } from '../services/tileCanvasEngine';
 
 export const PropertiesPanel: React.FC = () => {
-  const { activeDoc, activePreset, updateLayerProps, invertLayerMask } = useEditor();
+  const {
+    activeDoc,
+    activePreset,
+    updateLayerProps,
+    invertLayerMask,
+    showTacWarning,
+    setShowTacWarning,
+    customIccProfile,
+    setCustomIccProfile,
+    importIccProfileFile,
+    customFonts,
+    importCustomFontFile,
+  } = useEditor();
   if (!activeDoc) return null;
 
   const selectedLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId);
@@ -39,6 +51,47 @@ export const PropertiesPanel: React.FC = () => {
           <div className="flex justify-between">
             <span>Layers</span>
             <span className="font-mono-nums">{activeDoc.layers.length}</span>
+          </div>
+        </div>
+
+        {/* Prepress Ink Limit & Custom ICC LUT */}
+        <div className="mt-3 pt-2.5 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="font-semibold text-[11px] text-zinc-800 dark:text-zinc-200">
+            Prepress Proofing &amp; ICC LUT
+          </div>
+          <label className="flex items-center justify-between cursor-pointer text-[11px] text-zinc-600 dark:text-zinc-300">
+            <span>TAC 300% Ink-Limit Heatmap</span>
+            <input
+              type="checkbox"
+              aria-label="TAC 300% Ink-Limit Heatmap"
+              checked={showTacWarning}
+              onChange={(e) => setShowTacWarning(e.target.checked)}
+              className="accent-amber-500 w-3.5 h-3.5"
+            />
+          </label>
+          <div className="flex items-center gap-1.5">
+            <label className="flex-1 py-1.5 px-2 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-zinc-200 dark:border-zinc-700 text-center text-[11px] font-medium cursor-pointer truncate">
+              {customIccProfile ? `ICC: ${customIccProfile.name}` : 'Load .ICC / .ICM LUT…'}
+              <input
+                type="file"
+                accept=".icc,.icm"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void importIccProfileFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {customIccProfile && (
+              <button
+                type="button"
+                onClick={() => setCustomIccProfile(null)}
+                className="px-2 py-1.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-rose-500 hover:text-white text-[10px]"
+              >
+                Clear
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -177,12 +230,36 @@ export const PropertiesPanel: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-zinc-500 mb-1">Font Family</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-zinc-500">Font Family</label>
+                  <label className="text-[10px] text-amber-500 hover:underline cursor-pointer font-medium">
+                    + Load .TTF/.OTF
+                    <input
+                      type="file"
+                      accept=".ttf,.otf,.woff,.woff2"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          void importCustomFontFile(f).then((res) => {
+                            updateLayerProps(selectedLayer.id, { fontFamily: res.familyName }, true);
+                          });
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
                 <select
                   value={selectedLayer.fontFamily ?? 'Plus Jakarta Sans'}
                   onChange={(e) => updateLayerProps(selectedLayer.id, { fontFamily: e.target.value }, true)}
                   className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
                 >
+                  {customFonts.map((cf) => (
+                    <option key={cf.familyName} value={cf.familyName}>
+                      {cf.familyName} (Custom)
+                    </option>
+                  ))}
                   <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
                   <option value="DM Sans">DM Sans</option>
                   <option value="Outfit">Outfit Display</option>
@@ -407,6 +484,65 @@ export const PropertiesPanel: React.FC = () => {
                     value={selectedLayer.textWarpAmount ?? 50}
                     onChange={(e) =>
                       updateLayerProps(selectedLayer.id, { textWarpAmount: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+              </div>
+              {/* Variable Font Axes */}
+              <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+                <div>
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">
+                    Weight ({typeof selectedLayer.fontWeight === 'number' ? selectedLayer.fontWeight : selectedLayer.fontWeight === 'bold' ? 700 : 400})
+                  </label>
+                  <input
+                    aria-label="Variable Font Weight"
+                    type="range"
+                    min={100}
+                    max={900}
+                    step={50}
+                    value={
+                      typeof selectedLayer.fontWeight === 'number'
+                        ? selectedLayer.fontWeight
+                        : selectedLayer.fontWeight === 'bold'
+                          ? 700
+                          : 400
+                    }
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { fontWeight: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">
+                    Width ({selectedLayer.fontWidth ?? 100}%)
+                  </label>
+                  <input
+                    aria-label="Variable Font Width"
+                    type="range"
+                    min={50}
+                    max={150}
+                    step={5}
+                    value={selectedLayer.fontWidth ?? 100}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { fontWidth: Number(e.target.value) })
+                    }
+                    className="w-full studio-slider"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-500 mb-0.5">
+                    Slant ({selectedLayer.fontSlant ?? 0}°)
+                  </label>
+                  <input
+                    aria-label="Variable Font Slant"
+                    type="range"
+                    min={-20}
+                    max={20}
+                    value={selectedLayer.fontSlant ?? 0}
+                    onChange={(e) =>
+                      updateLayerProps(selectedLayer.id, { fontSlant: Number(e.target.value) })
                     }
                     className="w-full studio-slider"
                   />

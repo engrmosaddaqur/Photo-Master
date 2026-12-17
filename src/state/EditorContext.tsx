@@ -9,6 +9,7 @@ import {
   AiResolutionAnalysis,
   AlignLayerMode,
   AndroidTabId,
+  AnimationKeyframe,
   AppLanguage,
   ArtboardItem,
   AutoCropSuggestion,
@@ -22,6 +23,7 @@ import {
   ColorBitDepth,
   ComparisonMode,
   CropRect,
+  DocumentAnimationConfig,
   DocumentUnit,
   EyedropperSampleSize,
   GradientColorMode,
@@ -30,6 +32,7 @@ import {
   LayerCompItem,
   LayerEffects,
   LayerItem,
+  MotionPresetId,
   PatternStampPreset,
   PenToolMode,
   PhotoDocument,
@@ -86,6 +89,7 @@ import {
   RESOLUTION_ENHANCE_PRESETS,
 } from '../services/pixelTools';
 import {
+  exportDocumentBlob,
   exportLayerAsTransparentPng,
   parsePmasterProject,
   parsePresetPackage,
@@ -131,12 +135,17 @@ import {
 import {
   ExtractedRawPayload,
   RawDevelopSettings,
+  decodeOpenExrBuffer,
   decodeRadianceHdrBuffer,
+  decodeTiffBuffer,
   extractRawFilePreviewAndMetadata,
+  isExrFilename,
   isHdrFilename,
   isPsdFilename,
   isRawCameraFilename,
   isSvgFilename,
+  isTiffFilename,
+  parseIccProfileBinary,
   parsePsdToDocument,
   parseSvgToLayers,
   rgbaPixelsToDataUrl,
@@ -151,6 +160,33 @@ import {
   parseWorkspaceSyncPackage,
   serializeWorkspaceSyncPackage,
 } from '../services/workspaceSync';
+import {
+  applyPortraitNeuralRetouchBuffer,
+  generativeExpandCanvasBuffer,
+  generativeFillPatchBuffer,
+  PortraitNeuralOptions,
+  OldPhotoRestoreOptions,
+  restoreOldPhotoBuffer,
+} from '../services/neuralRetouch';
+import {
+  loadCustomFontAsset,
+  LoadedFontAsset,
+  parseAbrBrushBinary,
+  parsePatPatternBinary,
+  ParsedPatPatternItem,
+} from '../services/adobeAssetImporter';
+import {
+  buildMotionPresetKeyframes,
+  DEFAULT_ANIMATION_CONFIG,
+} from '../services/animationEngine';
+
+export interface CustomIccProfileState {
+  name: string;
+  colorSpace: string;
+  gridSize: number;
+  lut3dData: number[] | null;
+  matrix3x3: number[] | null;
+}
 
 export interface SmartObjectSession {
   parentDocId: string;
@@ -348,6 +384,15 @@ interface EditorContextValue {
   setProofProfile: (p: ProofProfile) => void;
   showGamutWarning: boolean;
   setShowGamutWarning: (v: boolean) => void;
+  showTacWarning: boolean;
+  setShowTacWarning: (v: boolean) => void;
+  customIccProfile: CustomIccProfileState | null;
+  setCustomIccProfile: (p: CustomIccProfileState | null) => void;
+  importIccProfileFile: (file: File) => Promise<void>;
+  customFonts: LoadedFontAsset[];
+  importCustomFontFile: (file: File) => Promise<LoadedFontAsset>;
+  importedPatterns: ParsedPatPatternItem[];
+  importPatPatternFile: (file: File) => Promise<number>;
   dodgeBurnMode: 'dodge' | 'burn' | 'sponge';
   setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
   quickMaskMode: boolean;
@@ -509,6 +554,21 @@ interface EditorContextValue {
   analyzeAiDenoise: () => Promise<AiDenoiseResult | null>;
   performAiVisionSubjectMask: (targetPrompt?: string) => Promise<void>;
   applyAutoLensCorrection: () => ExifLensCorrectionResult | null;
+  runNeuralPortraitRetouch: (opts?: PortraitNeuralOptions) => Promise<void>;
+  runOldPhotoRestoration: (opts?: OldPhotoRestoreOptions) => Promise<void>;
+  runGenerativePatchFill: (prompt: string) => Promise<void>;
+  runGenerativeCanvasExpand: (padPercent?: number, prompt?: string) => Promise<void>;
+  activeAnimationFrame: number;
+  setActiveAnimationFrame: React.Dispatch<React.SetStateAction<number>>;
+  isPlayingAnimation: boolean;
+  setIsPlayingAnimation: React.Dispatch<React.SetStateAction<boolean>>;
+  updateAnimationConfig: (patch: Partial<DocumentAnimationConfig>) => void;
+  toggleLayerKeyframe: (layerId: string, frameIndex: number) => void;
+  updateLayerKeyframe: (layerId: string, frameIndex: number, patch: Partial<AnimationKeyframe>) => void;
+  deleteLayerKeyframe: (layerId: string, frameIndex: number) => void;
+  applyLayerMotionPreset: (layerId: string, presetId: MotionPresetId) => void;
+  clearLayerAnimationTrack: (layerId: string) => void;
+  exportAnimatedGif: () => Promise<void>;
 
   // Templates & Workspace UI
   applyTemplateToDocument: (tpl: TemplateDefinition, customHeadline?: string, customSubheadline?: string) => Promise<void>;
@@ -704,6 +764,12 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return getEngineGpuEnabled();
   });
   const [showGamutWarning, setShowGamutWarning] = useState<boolean>(false);
+  const [showTacWarning, setShowTacWarning] = useState<boolean>(false);
+  const [customIccProfile, setCustomIccProfile] = useState<CustomIccProfileState | null>(null);
+  const [customFonts, setCustomFonts] = useState<LoadedFontAsset[]>([]);
+  const [importedPatterns, setImportedPatterns] = useState<ParsedPatPatternItem[]>([]);
+  const [activeAnimationFrame, setActiveAnimationFrame] = useState<number>(0);
+  const [isPlayingAnimation, setIsPlayingAnimation] = useState<boolean>(false);
   const [eyedropperSampleSize, setEyedropperSampleSize] = useState<EyedropperSampleSize>('point');
   const [cloneSampleAllLayers, setCloneSampleAllLayers] = useState<boolean>(true);
   const [cloneAligned, setCloneAligned] = useState<boolean>(true);
@@ -1544,6 +1610,84 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setZoom(1);
         setPan({ x: 0, y: 0 });
         showToast(`Opened 32-bit Radiance HDR (${decoded.width}×${decoded.height})`);
+        continue;
+      }
+      if (isExrFilename(file.name)) {
+        const buf = await file.arrayBuffer();
+        const decoded = decodeOpenExrBuffer(new Uint8Array(buf));
+        const exrDoc = createDocumentFromData(file.name, decoded.previewDataUrl, decoded.width, decoded.height);
+        exrDoc.bitDepth = 32;
+        const nextDocs = [...documentsRef.current, exrDoc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = exrDoc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(exrDoc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open 32-bit OpenEXR ${file.name}`, kind: 'image', doc: exrDoc });
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        showToast(`Opened OpenEXR half-float (${decoded.width}×${decoded.height})`);
+        continue;
+      }
+      if (isTiffFilename(file.name)) {
+        const buf = await file.arrayBuffer();
+        const decoded = decodeTiffBuffer(new Uint8Array(buf));
+        const tifDoc = createDocumentFromData(file.name, decoded.previewDataUrl, decoded.width, decoded.height);
+        tifDoc.bitDepth = decoded.bitsPerSample > 8 ? 16 : 8;
+        const nextDocs = [...documentsRef.current, tifDoc];
+        documentsRef.current = nextDocs;
+        activeDocIdRef.current = tifDoc.id;
+        setDocuments(nextDocs);
+        setActiveDocId(tifDoc.id);
+        setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
+        recordGlobalHistory({ label: `Open ${tifDoc.bitDepth}-bit TIFF ${file.name}`, kind: 'image', doc: tifDoc });
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        showToast(`Opened ${tifDoc.bitDepth}-bit TIFF (${decoded.width}×${decoded.height})`);
+        continue;
+      }
+      if (lowerName.endsWith('.icc') || lowerName.endsWith('.icm')) {
+        const buf = await file.arrayBuffer();
+        const parsed = parseIccProfileBinary(new Uint8Array(buf));
+        setCustomIccProfile({
+          name: parsed.description || file.name,
+          colorSpace: parsed.colorSpace,
+          gridSize: parsed.gridSize,
+          lut3dData: parsed.lut3dData,
+          matrix3x3: parsed.matrix3x3,
+        });
+        showToast(`Loaded ICC profile: ${parsed.description}`);
+        continue;
+      }
+      if (lowerName.endsWith('.abr')) {
+        const buf = await file.arrayBuffer();
+        const binaryRes = parseAbrBrushBinary(new Uint8Array(buf), file.name);
+        const imported = binaryRes.brushes.length ? binaryRes.brushes : parseAbrBrushFile(buf, file.name);
+        setCustomBrushes((prev) => {
+          const next = [...imported, ...prev];
+          saveMetaValue('custom_brushes', next);
+          return next;
+        });
+        showToast(`Imported ${imported.length} brushes from ${file.name}`);
+        continue;
+      }
+      if (lowerName.endsWith('.pat')) {
+        const buf = await file.arrayBuffer();
+        const patterns = parsePatPatternBinary(new Uint8Array(buf), file.name);
+        setImportedPatterns((prev) => [...patterns, ...prev]);
+        showToast(`Imported ${patterns.length} pattern swatches from ${file.name}`);
+        continue;
+      }
+      if (lowerName.endsWith('.ttf') || lowerName.endsWith('.otf') || lowerName.endsWith('.woff2') || lowerName.endsWith('.woff')) {
+        const buf = await file.arrayBuffer();
+        const loadedFont = await loadCustomFontAsset(buf, file.name);
+        setCustomFonts((prev) => [
+          loadedFont,
+          ...prev.filter((f) => f.familyName !== loadedFont.familyName),
+        ]);
+        showToast(`Loaded Studio font: ${loadedFont.familyName}`);
         continue;
       }
       const loaded = await fileToDataUrl(file, 2200);
@@ -4355,7 +4499,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const importAbrOrBrushFile = useCallback(
     async (file: File) => {
       const buf = await file.arrayBuffer();
-      const imported = parseAbrBrushFile(buf, file.name);
+      let imported = parseAbrBrushFile(buf, file.name);
+      try {
+        const binaryParsed = parseAbrBrushBinary(new Uint8Array(buf), file.name);
+        if (binaryParsed.brushes.some((b) => Boolean(b.tipBitmapDataUrl))) {
+          imported = binaryParsed.brushes.map((b, idx) => ({
+            ...b,
+            name: imported[idx]?.name ?? b.name,
+          }));
+        }
+      } catch {
+        // Fallback already succeeded via parseAbrBrushFile
+      }
       setCustomBrushes((prev) => {
         const next = [...imported, ...prev];
         saveMetaValue('custom_brushes', next);
@@ -4373,6 +4528,51 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       showToast(`Imported ${imported.length} brushes from ${file.name}`);
       return imported.length;
+    },
+    [showToast]
+  );
+
+  const importPatPatternFile = useCallback(
+    async (file: File) => {
+      const buf = await file.arrayBuffer();
+      const patterns = parsePatPatternBinary(new Uint8Array(buf), file.name);
+      setImportedPatterns((prev) => [...patterns, ...prev]);
+      showToast(`Imported ${patterns.length} pattern swatches from ${file.name}`);
+      return patterns.length;
+    },
+    [showToast]
+  );
+
+  const importIccProfileFile = useCallback(
+    async (file: File) => {
+      const buf = await file.arrayBuffer();
+      const parsed = parseIccProfileBinary(new Uint8Array(buf));
+      setCustomIccProfile({
+        name: parsed.description || file.name,
+        colorSpace: parsed.colorSpace,
+        gridSize: parsed.gridSize,
+        lut3dData: parsed.lut3dData,
+        matrix3x3: parsed.matrix3x3,
+      });
+      showToast(`Loaded ICC profile: ${parsed.description}`);
+    },
+    [showToast]
+  );
+
+  const importCustomFontFile = useCallback(
+    async (file: File): Promise<LoadedFontAsset> => {
+      const buf = await file.arrayBuffer();
+      const loaded = await loadCustomFontAsset(buf, file.name);
+      setCustomFonts((prev) => [
+        loaded,
+        ...prev.filter((f) => f.familyName !== loaded.familyName),
+      ]);
+      showToast(
+        loaded.loaded
+          ? `Loaded font: ${loaded.familyName}`
+          : `Registered font family: ${loaded.familyName}`
+      );
+      return loaded;
     },
     [showToast]
   );
@@ -5460,6 +5660,430 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return solved;
   }, [activeDoc, mutateActiveDoc, showToast]);
 
+  const runNeuralPortraitRetouch = useCallback(
+    async (opts: PortraitNeuralOptions = {}) => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Running local neural portrait retouch...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const maxDim = 1280;
+        const sc = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+        const w = Math.max(32, Math.round(img.width * sc));
+        const h = Math.max(32, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const retouched = applyPortraitNeuralRetouchBuffer(imgData.data, w, h, opts);
+        const url = rgbaPixelsToDataUrl(retouched, w, h);
+        const layerId = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: 'Neural Portrait Retouch',
+                type: 'paint',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: url,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          'Neural Portrait Retouch'
+        );
+        showToast('Applied non-destructive Neural Portrait Retouch layer');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const runOldPhotoRestoration = useCallback(
+    async (opts: OldPhotoRestoreOptions = {}) => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Restoring scratches, dust & faded contrast...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const maxDim = 1280;
+        const sc = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+        const w = Math.max(32, Math.round(img.width * sc));
+        const h = Math.max(32, Math.round(img.height * sc));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const restored = restoreOldPhotoBuffer(imgData.data, w, h, opts);
+        const url = rgbaPixelsToDataUrl(restored, w, h);
+        const layerId = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: 'Restored Photo Pass',
+                type: 'paint',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: url,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          'Old Photo Restoration'
+        );
+        showToast('Applied Old-Photo Scratch & Contrast Restoration');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const runGenerativePatchFill = useCallback(
+    async (prompt: string) => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Synthesizing local exemplar patch fill...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const w = Math.max(32, Math.min(1280, img.width));
+        const h = Math.max(32, Math.min(1280, img.height));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const selNorm = selection ?? { x: 0.25, y: 0.25, width: 0.5, height: 0.5, shape: 'rect' as const };
+        const pixelSel: SelectionRect = {
+          x: Math.round(selNorm.x * w),
+          y: Math.round(selNorm.y * h),
+          width: Math.max(8, Math.round(selNorm.width * w)),
+          height: Math.max(8, Math.round(selNorm.height * h)),
+          shape: selNorm.shape,
+        };
+        const patched = generativeFillPatchBuffer(imgData.data, w, h, {
+          selection: pixelSel,
+          prompt,
+          featherPx: 8,
+        });
+        const url = rgbaPixelsToDataUrl(patched, w, h);
+        const layerId = makeId('layer');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: [
+              {
+                id: layerId,
+                name: `Local Fill: ${prompt.trim().slice(0, 22) || 'Seamless'}`,
+                type: 'paint',
+                visible: true,
+                locked: false,
+                opacity: 100,
+                blendMode: 'source-over',
+                rasterDataUrl: url,
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+              },
+              ...doc.layers,
+            ],
+            selectedLayerId: layerId,
+          }),
+          'Local Prompt Patch Fill'
+        );
+        showToast('Applied local exemplar patch synthesis');
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, selection, showToast]
+  );
+
+  const runGenerativeCanvasExpand = useCallback(
+    async (padPercent = 15, prompt = '') => {
+      if (!activeDoc) return;
+      setIsProcessingAi(true);
+      setAiStatusMessage('Expanding canvas perimeter seams...');
+      setAiError(null);
+      try {
+        const img = await loadImageElement(activeDoc.originalDataUrl);
+        const w = Math.max(32, Math.min(1280, img.width));
+        const h = Math.max(32, Math.min(1280, img.height));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const frac = Math.max(0.05, Math.min(0.4, padPercent / 100));
+        const padX = Math.max(8, Math.round(w * frac));
+        const padY = Math.max(8, Math.round(h * frac));
+        const expanded = generativeExpandCanvasBuffer(imgData.data, w, h, {
+          top: padY,
+          bottom: padY,
+          left: padX,
+          right: padX,
+          prompt,
+        });
+        const url = rgbaPixelsToDataUrl(expanded.pixels, expanded.width, expanded.height);
+        const scaleRatio = Math.max(1, activeDoc.width / w);
+        const finalW = Math.round(expanded.width * scaleRatio);
+        const finalH = Math.round(expanded.height * scaleRatio);
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            originalDataUrl: url,
+            width: finalW,
+            height: finalH,
+          }),
+          `Canvas Outpaint Expand (+${padPercent}%)`
+        );
+        showToast(`Expanded canvas to ${finalW}×${finalH}`);
+      } finally {
+        setIsProcessingAi(false);
+        setAiStatusMessage(null);
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  // Motion Timeline Playback Ticker
+  useEffect(() => {
+    if (!isPlayingAnimation || !activeDoc) return;
+    const anim = activeDoc.animation ?? DEFAULT_ANIMATION_CONFIG;
+    const fps = Math.max(4, Math.min(60, anim.fps || 24));
+    const total = Math.max(2, anim.totalFrames || 24);
+    const intervalId = window.setInterval(() => {
+      setActiveAnimationFrame((prev) => {
+        const next = prev + 1;
+        if (next >= total) {
+          if (anim.loop) return 0;
+          setIsPlayingAnimation(false);
+          return prev;
+        }
+        return next;
+      });
+    }, Math.round(1000 / fps));
+    return () => window.clearInterval(intervalId);
+  }, [isPlayingAnimation, activeDoc]);
+
+  const updateAnimationConfig = useCallback(
+    (patch: Partial<DocumentAnimationConfig>) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          animation: {
+            ...(doc.animation ?? DEFAULT_ANIMATION_CONFIG),
+            ...patch,
+          },
+        }),
+        'Update Animation Timeline'
+      );
+    },
+    [mutateActiveDoc]
+  );
+
+  const toggleLayerKeyframe = useCallback(
+    (layerId: string, frameIndex: number) => {
+      mutateActiveDoc((doc) => {
+        const anim = doc.animation ?? DEFAULT_ANIMATION_CONFIG;
+        const targetLayer = doc.layers.find((l) => l.id === layerId);
+        if (!targetLayer) return doc;
+        const f = Math.max(0, Math.round(frameIndex));
+        const existingTrack = anim.tracks.find((t) => t.layerId === layerId);
+        const existingKf = existingTrack?.keyframes.find((k) => k.frame === f);
+        const newKf: AnimationKeyframe = {
+          frame: f,
+          x: targetLayer.x ?? 0,
+          y: targetLayer.y ?? 0,
+          scale: existingKf?.scale ?? 1,
+          opacity: targetLayer.opacity,
+          rotation: targetLayer.rotation ?? 0,
+          visible: targetLayer.visible,
+          easing: existingKf?.easing ?? 'ease-in-out',
+        };
+        const nextTracks = existingTrack
+          ? anim.tracks.map((t) =>
+              t.layerId === layerId
+                ? {
+                    ...t,
+                    keyframes: [
+                      ...t.keyframes.filter((k) => k.frame !== f),
+                      newKf,
+                    ].sort((a, b) => a.frame - b.frame),
+                  }
+                : t
+            )
+          : [...anim.tracks, { layerId, keyframes: [newKf] }];
+        return {
+          ...doc,
+          animation: { ...anim, tracks: nextTracks },
+        };
+      }, `Set Keyframe @ Frame ${frameIndex + 1}`);
+      showToast(`Keyframe saved at frame ${frameIndex + 1}`);
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const updateLayerKeyframe = useCallback(
+    (layerId: string, frameIndex: number, patch: Partial<AnimationKeyframe>) => {
+      mutateActiveDoc((doc) => {
+        const anim = doc.animation ?? DEFAULT_ANIMATION_CONFIG;
+        const targetLayer = doc.layers.find((l) => l.id === layerId);
+        if (!targetLayer) return doc;
+        const f = Math.max(0, Math.round(frameIndex));
+        const existingTrack = anim.tracks.find((t) => t.layerId === layerId);
+        const existingKf = existingTrack?.keyframes.find((k) => k.frame === f);
+        const updatedKf: AnimationKeyframe = existingKf
+          ? { ...existingKf, ...patch, frame: f }
+          : {
+              frame: f,
+              x: targetLayer.x ?? 0,
+              y: targetLayer.y ?? 0,
+              scale: 1,
+              opacity: targetLayer.opacity,
+              rotation: targetLayer.rotation ?? 0,
+              visible: targetLayer.visible,
+              easing: 'ease-in-out',
+              ...patch,
+            };
+        const nextTracks = existingTrack
+          ? anim.tracks.map((t) =>
+              t.layerId === layerId
+                ? {
+                    ...t,
+                    keyframes: [
+                      ...t.keyframes.filter((k) => k.frame !== f),
+                      updatedKf,
+                    ].sort((a, b) => a.frame - b.frame),
+                  }
+                : t
+            )
+          : [...anim.tracks, { layerId, keyframes: [updatedKf] }];
+        return {
+          ...doc,
+          animation: { ...anim, tracks: nextTracks },
+        };
+      }, `Update Keyframe @ Frame ${frameIndex + 1}`);
+    },
+    [mutateActiveDoc]
+  );
+
+  const deleteLayerKeyframe = useCallback(
+    (layerId: string, frameIndex: number) => {
+      mutateActiveDoc((doc) => {
+        const anim = doc.animation ?? DEFAULT_ANIMATION_CONFIG;
+        const nextTracks = anim.tracks
+          .map((t) =>
+            t.layerId === layerId
+              ? { ...t, keyframes: t.keyframes.filter((k) => k.frame !== frameIndex) }
+              : t
+          )
+          .filter((t) => t.keyframes.length > 0);
+        return {
+          ...doc,
+          animation: { ...anim, tracks: nextTracks },
+        };
+      }, `Delete Keyframe @ Frame ${frameIndex + 1}`);
+      showToast(`Deleted keyframe at frame ${frameIndex + 1}`);
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const applyLayerMotionPreset = useCallback(
+    (layerId: string, presetId: MotionPresetId) => {
+      mutateActiveDoc((doc) => {
+        const anim = doc.animation ?? DEFAULT_ANIMATION_CONFIG;
+        const targetLayer = doc.layers.find((l) => l.id === layerId);
+        if (!targetLayer) return doc;
+        const keyframes = buildMotionPresetKeyframes(targetLayer, presetId, anim.totalFrames);
+        const existing = anim.tracks.some((t) => t.layerId === layerId);
+        const nextTracks = existing
+          ? anim.tracks.map((t) => (t.layerId === layerId ? { layerId, keyframes } : t))
+          : [...anim.tracks, { layerId, keyframes }];
+        return {
+          ...doc,
+          animation: { ...anim, tracks: nextTracks },
+        };
+      }, `Apply Motion Preset (${presetId})`);
+      setActiveAnimationFrame(0);
+      setIsPlayingAnimation(true);
+      showToast(`Applied "${presetId}" animation & playing preview`);
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const clearLayerAnimationTrack = useCallback(
+    (layerId: string) => {
+      setIsPlayingAnimation(false);
+      mutateActiveDoc((doc) => {
+        const anim = doc.animation ?? DEFAULT_ANIMATION_CONFIG;
+        return {
+          ...doc,
+          animation: {
+            ...anim,
+            tracks: anim.tracks.filter((t) => t.layerId !== layerId),
+          },
+        };
+      }, 'Clear Layer Animation');
+      setActiveAnimationFrame(0);
+      showToast('Cleared layer animation track');
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const exportAnimatedGif = useCallback(async () => {
+    if (!activeDoc) return;
+    try {
+      const res = await exportDocumentBlob(activeDoc, activePreset, {
+        format: 'gif',
+        quality: 90,
+        presetName: activePreset?.name,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      showToast(`Exported Animated GIF: ${res.filename}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Animated GIF export failed');
+    }
+  }, [activeDoc, activePreset, showToast]);
+
   // Apply Template
   const applyTemplateToDocument = useCallback(
     async (tpl: TemplateDefinition, customHeadline?: string, customSubheadline?: string) => {
@@ -5842,6 +6466,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setProofProfile,
     showGamutWarning,
     setShowGamutWarning,
+    showTacWarning,
+    setShowTacWarning,
+    customIccProfile,
+    setCustomIccProfile,
+    importIccProfileFile,
+    customFonts,
+    importCustomFontFile,
+    importedPatterns,
+    importPatPatternFile,
     dodgeBurnMode,
     setDodgeBurnMode,
     quickMaskMode,
@@ -5975,6 +6608,21 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     analyzeAiDenoise,
     performAiVisionSubjectMask,
     applyAutoLensCorrection,
+    runNeuralPortraitRetouch,
+    runOldPhotoRestoration,
+    runGenerativePatchFill,
+    runGenerativeCanvasExpand,
+    activeAnimationFrame,
+    setActiveAnimationFrame,
+    isPlayingAnimation,
+    setIsPlayingAnimation,
+    updateAnimationConfig,
+    toggleLayerKeyframe,
+    updateLayerKeyframe,
+    deleteLayerKeyframe,
+    applyLayerMotionPreset,
+    clearLayerAnimationTrack,
+    exportAnimatedGif,
     applyTemplateToDocument,
     rightPanelTab,
     setRightPanelTab,

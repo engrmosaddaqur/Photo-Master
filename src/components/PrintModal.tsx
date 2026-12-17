@@ -37,7 +37,7 @@ import {
   resolvePrintSheetDimensions,
   savePrintSettings,
 } from '../services/printEngine';
-import { encodeCanvasToTiff, triggerBlobDownload } from '../export/exporter';
+import { encodeCanvasToTiff, exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
 import { canvasToDataUrlAsync } from '../services/samplePhotos';
 
 type InspectorSection = 'paper' | 'prepress';
@@ -282,6 +282,31 @@ export const PrintModal: React.FC = () => {
     }
   };
 
+  const handleExportPdfX1a = async () => {
+    if (!primaryDoc) return;
+    setIsBusyAction('pdfx1a');
+    try {
+      const preset = primaryDoc.activePresetId
+        ? allPresets.find((p) => p.id === primaryDoc.activePresetId) ?? null
+        : null;
+      const res = await exportDocumentBlob(primaryDoc, preset, {
+        format: 'pdfx1a',
+        quality: 96,
+        dpi: settings.dpi,
+        iccProfile: settings.iccProfile === 'grayscale' ? 'cmyk-fogra39' : settings.iccProfile,
+        bleedMm: settings.bleedMm,
+        cropMarks: settings.cropMarks,
+        presetName: preset?.name,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      showToast(`Exported PDF/X-1a Print Master: ${res.filename}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'PDF/X-1a export failed.');
+    } finally {
+      setIsBusyAction(null);
+    }
+  };
+
   const handleExportPressSheet = async (format: 'tiff' | 'png') => {
     if (targetDocs.length === 0) return;
     setIsBusyAction(format);
@@ -337,7 +362,7 @@ export const PrintModal: React.FC = () => {
         aria-modal="true"
         aria-label="Universal Print Studio"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl max-h-[92vh] rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col text-zinc-900 dark:text-zinc-100"
+        className="w-full max-w-5xl max-h-[92vh] rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col text-zinc-900 dark:text-zinc-100 studio-modal-enter"
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
@@ -1051,24 +1076,33 @@ export const PrintModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   disabled={!primaryDoc || isBusyAction !== null}
                   onClick={handleExportPdf}
-                  className="min-h-[40px] px-3 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+                  className="min-h-[40px] px-2 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
                 >
                   <FileText className="w-3.5 h-3.5 text-amber-500" />
-                  {isBusyAction === 'pdf' ? 'Building PDF...' : 'Save Print PDF'}
+                  {isBusyAction === 'pdf' ? 'Building...' : 'Print PDF'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!primaryDoc || isBusyAction !== null}
+                  onClick={handleExportPdfX1a}
+                  className="min-h-[40px] px-2 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-500" />
+                  {isBusyAction === 'pdfx1a' ? 'Prepress...' : 'PDF/X-1a'}
                 </button>
                 <button
                   type="button"
                   disabled={!primaryDoc || isBusyAction !== null}
                   onClick={() => handleExportPressSheet('tiff')}
-                  className="min-h-[40px] px-3 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+                  className="min-h-[40px] px-2 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 text-sky-500" />
-                  {isBusyAction === 'tiff' ? 'Encoding...' : 'Export TIFF Sheet'}
+                  {isBusyAction === 'tiff' ? 'Encoding...' : 'TIFF Sheet'}
                 </button>
               </div>
 

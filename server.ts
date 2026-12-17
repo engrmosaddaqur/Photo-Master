@@ -708,6 +708,76 @@ async function startServer() {
     }
   });
 
+  // Neural Portrait / Old-Photo Restoration & Local Fill Guidance using Gemini 4 Interactions API
+  app.post('/api/ai/neural-retouch-plan', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        message: 'Gemini API key is not configured in Settings > Secrets.',
+      });
+    }
+
+    try {
+      const { imageDataUrl, mode = 'portrait', prompt = '' } = req.body as {
+        imageDataUrl?: string;
+        mode?: 'portrait' | 'restore' | 'fill' | 'frequency';
+        prompt?: string;
+      };
+      if (!imageDataUrl) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Missing imageDataUrl.' });
+      }
+      const parsed = parseDataUrl(imageDataUrl);
+      if (!parsed) {
+        return res.status(400).json({ code: 'BAD_REQUEST', message: 'Invalid image data URL.' });
+      }
+
+      const safeMode = ['portrait', 'restore', 'fill', 'frequency'].includes(mode) ? mode : 'portrait';
+      const safePrompt = typeof prompt === 'string' ? prompt.slice(0, 240).trim() : '';
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: [
+          {
+            type: 'image',
+            mime_type: parsed.mimeType,
+            data: parsed.data,
+          },
+          {
+            type: 'text',
+            text:
+              `Analyze this photograph for "${safeMode}" retouching.${safePrompt ? ` User creative direction: "${safePrompt}".` : ''} ` +
+              'Recommend balanced non-destructive values for frequency separation skin smoothing, eye clarity, teeth whitening, glare reduction, and old-photo scratch/tone recovery.',
+          },
+        ],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              skinSmooth: { type: 'integer' },
+              eyeClarity: { type: 'integer' },
+              teethWhiten: { type: 'integer' },
+              glareReduce: { type: 'integer' },
+              scratchRemoval: { type: 'integer' },
+              toneRestore: { type: 'integer' },
+            },
+            required: ['summary', 'skinSmooth', 'eyeClarity', 'teethWhiten', 'glareReduce', 'scratchRemoval', 'toneRestore'],
+          },
+        },
+      });
+
+      const json = JSON.parse((interaction.output_text ?? '{}').trim());
+      return res.json(json);
+    } catch (error) {
+      const err = formatGeminiError(error);
+      return res.status(err.status).json(err);
+    }
+  });
+
   if (!isProduction) {
     if (process.env.DISABLE_HMR === undefined) {
       process.env.DISABLE_HMR = 'true';

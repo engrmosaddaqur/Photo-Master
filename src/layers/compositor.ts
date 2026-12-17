@@ -20,15 +20,19 @@ import {
   applyIccColorProfileToPixels,
   computeGamutWarningOverlayBuffer,
 } from '../services/proFormats';
-import { applyFloatLinearGradingBuffer } from '../services/colorManagement';
+import {
+  applyCustomIccProfileToBuffer,
+  applyFloatLinearGradingBuffer,
+  computeTacHeatmapOverlayBuffer,
+} from '../services/colorManagement';
 import {
   applySmartFiltersBuffer,
-  blendRgbaBuffersWithBlendIf,
   isBlendIfActive,
   isNativeCanvas2dBlendMode,
   toCanvas2dBlendMode,
 } from '../services/blendEngine';
 import { applyMeshWarpBuffer, isMeshWarpIdentity } from '../services/warpEngine';
+import { compositeLayerPairGpu } from '../preset-engine/gpuCompositor';
 
 export interface RenderOptions {
   originalDataUrl: string;
@@ -45,6 +49,12 @@ export interface RenderOptions {
   channelVisibility?: ChannelVisibility;
   proofProfile?: ProofProfile;
   showGamutWarning?: boolean;
+  showTacWarning?: boolean;
+  customIccProfile?: {
+    gridSize: number;
+    lut3dData: number[] | null;
+    matrix3x3: number[] | null;
+  } | null;
   savedPaths?: VectorPathItem[];
   bitDepth?: ColorBitDepth;
   cancelSignal?: { cancelled: boolean };
@@ -385,8 +395,21 @@ function renderTextLayerToContext(
   const tx = (layer.x ?? 0.5) * renderW;
   const ty = (layer.y ?? 0.5) * renderH;
   const fSize = Math.max(12, Math.round((layer.fontSize ?? 44) * scale));
-  const weight = layer.fontWeight === 'normal' ? '500' : '700';
-  const stylePrefix = layer.fontStyle === 'italic' ? 'italic ' : '';
+  const weight =
+    typeof layer.fontWeight === 'number'
+      ? String(layer.fontWeight)
+      : layer.fontWeight === 'normal'
+        ? '500'
+        : '700';
+  const slantVal = layer.fontSlant ?? 0;
+  const stylePrefix =
+    Math.abs(slantVal) > 0.5
+      ? `oblique ${Math.round(slantVal)}deg `
+      : layer.fontStyle === 'italic'
+        ? 'italic '
+        : '';
+  const widthPct = layer.fontWidth ?? 100;
+  const stretchPrefix = widthPct !== 100 ? `${Math.max(50, Math.min(200, widthPct))}% ` : '';
   const rawContent =
     layer.textTransform === 'uppercase' ? layer.textContent.toUpperCase() : layer.textContent;
   const lines = rawContent.split('\n');
@@ -403,7 +426,7 @@ function renderTextLayerToContext(
   const boundPath = layer.textPathId ? savedPaths?.find((p) => p.id === layer.textPathId) : undefined;
 
   drawRotated(tx, ty, () => {
-    lCtx.font = `${stylePrefix}${weight} ${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+    lCtx.font = `${stylePrefix}${weight} ${stretchPrefix}${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
     lCtx.fillStyle = color;
     lCtx.textAlign = Math.abs(trackingPx) > 0.2 || warpMode !== 'none' ? 'left' : align;
     lCtx.textBaseline = 'middle';
@@ -610,15 +633,15 @@ function blendLayerCanvasOntoWorkCanvas(
 
   const bottomData = workCtx.getImageData(0, 0, renderW, renderH);
   const topData = topCtx.getImageData(0, 0, renderW, renderH);
-  const blended = blendRgbaBuffersWithBlendIf(
-    bottomData.data,
-    topData.data,
-    renderW,
-    renderH,
+  const { pixels: blended } = compositeLayerPairGpu({
+    baseRgba: bottomData.data,
+    topRgba: topData.data,
+    width: renderW,
+    height: renderH,
     blendMode,
-    alpha,
-    blendIf
-  );
+    opacity: alpha * 100,
+    blendIf,
+  });
   workCtx.putImageData(new ImageData(new Uint8ClampedArray(blended), renderW, renderH), 0, 0);
 }
 
@@ -890,13 +913,14 @@ export async function renderDocumentToCanvas(
 
     if (cancelSignal?.cancelled) return;
 
-    // Apply True 16/32-bit Float Linear Dithered Pass OR Channel Visibility OR Soft Proof OR CMYK Gamut Warning
+    // Apply True 16/32-bit Float Linear Dithered Pass OR Channel Visibility OR Soft Proof OR CMYK Gamut/TAC Warning
     const needsBitDepthFloatPass = (options.bitDepth ?? 8) >= 16;
     const needsChannelMask =
       channelVisibility && (!channelVisibility.r || !channelVisibility.g || !channelVisibility.b);
     const needsProof = proofProfile && proofProfile !== 'srgb';
+    const hasCustomIcc = Boolean(options.customIccProfile);
 
-    if (needsBitDepthFloatPass || needsChannelMask || needsProof || showGamutWarning) {
+    if (needsBitDepthFloatPass || needsChannelMask || needsProof || showGamutWarning || options.showTacWarning || hasCustomIcc) {
       const imgData = workCtx.getImageData(0, 0, renderW, renderH);
       let d = imgData.data;
 
@@ -921,7 +945,22 @@ export async function renderDocumentToCanvas(
         }
       }
 
-      if (needsProof) {
+      if (options.showTacWarning) {
+        const { overlay: tacOverlay } = computeTacHeatmapOverlayBuffer(d, 280);
+        for (let i = 0; i < d.length; i += 4) {
+          const ta = tacOverlay[i + 3];
+          if (ta > 0) {
+            const alpha = (ta / 255) * 0.76;
+            d[i] = Math.round(d[i] * (1 - alpha) + tacOverlay[i] * alpha);
+            d[i + 1] = Math.round(d[i + 1] * (1 - alpha) + tacOverlay[i + 1] * alpha);
+            d[i + 2] = Math.round(d[i + 2] * (1 - alpha) + tacOverlay[i + 2] * alpha);
+          }
+        }
+      }
+
+      if (hasCustomIcc && options.customIccProfile) {
+        applyCustomIccProfileToBuffer(d, options.customIccProfile);
+      } else if (needsProof) {
         applyProofProfileToPixels(d, proofProfile);
       }
 

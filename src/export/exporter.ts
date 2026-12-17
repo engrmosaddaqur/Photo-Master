@@ -9,6 +9,8 @@ import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
 import {
   encodeDocumentToPsd,
   encodeDocumentToSvg,
+  encodeRgbaTo16BitTiff,
+  encodeRgbaToOpenExr,
   encodeRgbaToRadianceHdr,
   PrintIccProfile,
   PsdLayerInput,
@@ -16,8 +18,23 @@ import {
 } from '../services/proFormats';
 import { embedExifInJpegBlob } from '../services/exif';
 import { exportDocumentToDxf } from '../services/vectorCad';
+import { encodeFramesToGif89a, evaluateLayersAtFrame } from '../services/animationEngine';
 
-export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'psd' | 'svg' | 'dxf' | 'hdr';
+export type ExportFormat =
+  | 'jpeg'
+  | 'png'
+  | 'webp'
+  | 'bmp'
+  | 'tiff'
+  | 'tiff16'
+  | 'pdf'
+  | 'pdfx1a'
+  | 'psd'
+  | 'svg'
+  | 'dxf'
+  | 'hdr'
+  | 'exr'
+  | 'gif';
 
 export interface ExportDimensionPreset {
   id: string;
@@ -178,6 +195,7 @@ export interface VectorPrintPdfOptions {
   copies?: number;
   quality?: number;
   iccProfile?: string;
+  pdfx1a?: boolean;
 }
 
 /**
@@ -199,6 +217,7 @@ export async function encodeVectorPrintPdf(options: VectorPrintPdfOptions): Prom
     copies = 1,
     quality = 0.94,
     iccProfile,
+    pdfx1a = false,
   } = options;
 
   const jpegBlob: Blob = await new Promise((resolve, reject) =>
@@ -398,10 +417,18 @@ export async function encodeVectorPrintPdf(options: VectorPrintPdfOptions): Prom
   // 5: Page Content Stream
   // 6..(5 + pageCount): Page objects
   const kidsRefs = Array.from({ length: pageCount }, (_, i) => `${6 + i} 0 R`).join(' ');
+  const outputIntentId = 6 + pageCount;
+  const infoId = outputIntentId + (pdfx1a ? 1 : 0);
 
   pushStr('%PDF-1.4\n');
   offsets.push(cursor);
-  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  if (pdfx1a) {
+    pushStr(
+      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OutputIntents [${outputIntentId} 0 R] >>\nendobj\n`
+    );
+  } else {
+    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  }
 
   offsets.push(cursor);
   pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pageCount} >>\nendobj\n`);
@@ -427,12 +454,28 @@ export async function encodeVectorPrintPdf(options: VectorPrintPdfOptions): Prom
     );
   }
 
+  if (pdfx1a) {
+    const condId = iccProfile?.includes('fogra') ? 'FOGRA39' : 'CGATS TR 001';
+    const condName = iccProfile?.includes('fogra')
+      ? 'Coated FOGRA39 (ISO 12647-2:2004)'
+      : 'U.S. Web Coated (SWOP) v2';
+    offsets.push(cursor);
+    pushStr(
+      `${outputIntentId} 0 obj\n<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (${condId}) /RegistryName (http://www.color.org) /Info (${condName}) >>\nendobj\n`
+    );
+    offsets.push(cursor);
+    pushStr(
+      `${infoId} 0 obj\n<< /GTS_PDFXVersion (PDF/X-1a:2001) /Trapped /False /Producer (PHOTO MASTER Prepress) >>\nendobj\n`
+    );
+  }
+
   const xrefPos = cursor;
   pushStr(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`);
   for (const off of offsets) {
     pushStr(`${String(off).padStart(10, '0')} 00000 n \n`);
   }
-  pushStr(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+  const infoEntry = pdfx1a ? ` /Info ${infoId} 0 R` : '';
+  pushStr(`trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R${infoEntry} >>\nstartxref\n${xrefPos}\n%%EOF`);
 
   const merged = new Uint8Array(cursor);
   let pos = 0;
@@ -505,8 +548,15 @@ export function formatExportFilename(
     .replace(/-{2,}/g, '-')
     .replace(/^-+|-+$/g, '');
 
-  const ext = params.format === 'jpeg' ? 'jpg' : params.format;
-  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf|hdr)$/i, '') || `${baseName}-photomaster`;
+  const ext =
+    params.format === 'jpeg'
+      ? 'jpg'
+      : params.format === 'tiff16'
+        ? 'tiff'
+        : params.format === 'pdfx1a'
+          ? 'pdf'
+          : params.format;
+  const stem = replaced.replace(/\.(jpe?g|png|webp|bmp|tiff|pdf|psd|svg|dxf|hdr|exr|gif)$/i, '') || `${baseName}-photomaster`;
   return `${stem}.${ext}`;
 }
 
@@ -575,6 +625,9 @@ export async function exportDocumentBlob(
     dpi?: number;
     artboardId?: string;
     preserveExif?: boolean;
+    animationFps?: number;
+    animationFrames?: number;
+    animationLoop?: boolean;
   }
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
   if (options.format === 'dxf') {
@@ -698,17 +751,19 @@ export async function exportDocumentBlob(
   }
 
   let exportCanvas: HTMLCanvasElement = finalCanvas;
+  const isPdfLike = options.format === 'pdf' || options.format === 'pdfx1a';
   const needsPrintPrep =
     options.format !== 'psd' &&
     options.format !== 'svg' &&
-    ((options.format !== 'pdf' && ((options.bleedMm ?? 0) > 0 || Boolean(options.cropMarks))) ||
+    options.format !== 'exr' &&
+    ((!isPdfLike && ((options.bleedMm ?? 0) > 0 || Boolean(options.cropMarks))) ||
       (options.iccProfile && options.iccProfile !== 'srgb'));
 
   if (needsPrintPrep) {
     exportCanvas = renderPrintPrepCanvas(finalCanvas, {
       iccProfile: options.iccProfile ?? 'srgb',
-      bleedMm: options.format === 'pdf' ? 0 : options.bleedMm ?? 0,
-      cropMarks: options.format === 'pdf' ? false : Boolean(options.cropMarks),
+      bleedMm: isPdfLike ? 0 : options.bleedMm ?? 0,
+      cropMarks: isPdfLike ? false : Boolean(options.cropMarks),
       dpi: options.dpi ?? 300,
     });
     outW = exportCanvas.width;
@@ -782,24 +837,91 @@ export async function exportDocumentBlob(
       ? eCtx.getImageData(0, 0, outW, outH).data
       : new Uint8ClampedArray(outW * outH * 4);
     blob = encodeRgbaToRadianceHdr(hdrPixels, outW, outH);
+  } else if (options.format === 'exr') {
+    const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
+    const exrPixels = eCtx
+      ? eCtx.getImageData(0, 0, outW, outH).data
+      : new Uint8ClampedArray(outW * outH * 4);
+    blob = encodeRgbaToOpenExr(exrPixels, outW, outH);
   } else if (options.format === 'svg') {
     const svgText = encodeDocumentToSvg(doc, exportCanvas.toDataURL('image/png'));
     blob = new Blob([svgText], { type: 'image/svg+xml' });
   } else if (options.format === 'bmp') {
     blob = encodeCanvasToBmp(exportCanvas);
+  } else if (options.format === 'gif') {
+    const anim = doc.animation;
+    const hasTracks = Boolean(anim && anim.tracks.length > 0);
+    const requestedFrames = options.animationFrames ?? (hasTracks ? anim!.totalFrames : 1);
+    const totalFrames = hasTracks ? Math.max(2, Math.min(48, requestedFrames)) : 1;
+    const effFps = options.animationFps ?? anim?.fps ?? 24;
+    const delayCs = Math.max(2, Math.round(100 / Math.max(1, effFps)));
+    const effLoop = options.animationLoop ?? anim?.loop ?? true;
+    const scale = Math.min(1, 480 / Math.max(outW, outH));
+    const gw = Math.max(16, Math.round(outW * scale));
+    const gh = Math.max(16, Math.round(outH * scale));
+    const frames: Array<{ rgba: Uint8ClampedArray; delayCs: number }> = [];
+
+    for (let f = 0; f < totalFrames; f++) {
+      const fCanvas = document.createElement('canvas');
+      if (totalFrames === 1) {
+        fCanvas.width = gw;
+        fCanvas.height = gh;
+        const fCtx = fCanvas.getContext('2d', { willReadFrequently: true });
+        if (fCtx) {
+          fCtx.drawImage(exportCanvas, 0, 0, gw, gh);
+          frames.push({ rgba: fCtx.getImageData(0, 0, gw, gh).data, delayCs });
+        }
+      } else {
+        const frameLayers = evaluateLayersAtFrame(doc.layers, anim, f);
+        await renderDocumentToCanvas(fCanvas, {
+          originalDataUrl: doc.originalDataUrl,
+          width: doc.width,
+          height: doc.height,
+          activePreset,
+          presetIntensity: doc.presetIntensity,
+          manualAdjustments: doc.manualAdjustments,
+          layers: frameLayers,
+          crop: doc.crop,
+          transform: doc.transform,
+          savedPaths: doc.savedPaths,
+          bitDepth: doc.bitDepth,
+          maxPreviewDim: Math.max(gw, gh),
+          applyEdits: true,
+        });
+        const fCtx = fCanvas.getContext('2d', { willReadFrequently: true });
+        if (fCtx) {
+          const sized = document.createElement('canvas');
+          sized.width = gw;
+          sized.height = gh;
+          const sCtx = sized.getContext('2d', { willReadFrequently: true });
+          if (sCtx) {
+            sCtx.drawImage(fCanvas, 0, 0, gw, gh);
+            frames.push({ rgba: sCtx.getImageData(0, 0, gw, gh).data, delayCs });
+          }
+        }
+      }
+    }
+    blob = encodeFramesToGif89a(frames, gw, gh, effLoop);
+  } else if (options.format === 'tiff16') {
+    const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
+    const px = eCtx ? eCtx.getImageData(0, 0, outW, outH).data : new Uint8ClampedArray(outW * outH * 4);
+    blob = encodeRgbaTo16BitTiff(px, outW, outH);
   } else if (options.format === 'tiff') {
     blob = encodeCanvasToTiff(exportCanvas);
-  } else if (options.format === 'pdf') {
+  } else if (options.format === 'pdf' || options.format === 'pdfx1a') {
     const effDpi = Math.max(72, options.dpi ?? doc.dpi ?? 300);
     blob = await encodeVectorPrintPdf({
       rasterCanvas: exportCanvas,
       widthPt: (outW / effDpi) * 72,
       heightPt: (outH / effDpi) * 72,
       bleedMm: options.bleedMm ?? 0,
-      cropMarks: Boolean(options.cropMarks),
+      cropMarks: Boolean(options.cropMarks) || options.format === 'pdfx1a',
+      registrationMarks: options.format === 'pdfx1a',
+      colorCalibrationBar: options.format === 'pdfx1a',
       vectorLayers: doc.layers,
       quality: q,
       iccProfile: options.iccProfile,
+      pdfx1a: options.format === 'pdfx1a',
     });
   } else {
     const mime =

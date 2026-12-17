@@ -401,6 +401,9 @@ export const ActionsPanel: React.FC = () => {
     stopRecordingAction,
     playActionMacro,
     deleteActionMacro,
+    importAbrOrBrushFile,
+    importPatPatternFile,
+    importedPatterns,
   } = useEditor();
   const [macroName, setMacroName] = useState('');
 
@@ -445,6 +448,54 @@ export const ActionsPanel: React.FC = () => {
             >
               <Square className="w-3 h-3" /> Stop & Save Action ({recordedSteps.length} steps)
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* Adobe Brush (.ABR) & Pattern (.PAT) Pack Importers */}
+      <div className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 space-y-2">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+          Adobe Asset Packs (.ABR / .PAT)
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="py-1.5 px-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 text-center text-[11px] font-medium cursor-pointer whitespace-nowrap">
+            Import .ABR Brush
+            <input
+              type="file"
+              accept=".abr,.json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void importAbrOrBrushFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <label className="py-1.5 px-2 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 text-center text-[11px] font-medium cursor-pointer whitespace-nowrap">
+            Import .PAT Pattern
+            <input
+              type="file"
+              accept=".pat"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void importPatPatternFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+        {importedPatterns.length > 0 && (
+          <div className="grid grid-cols-4 gap-1.5 pt-1">
+            {importedPatterns.slice(0, 8).map((pat) => (
+              <div
+                key={pat.id}
+                title={`${pat.name} (${pat.width}×${pat.height})`}
+                className="aspect-square rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-zinc-200 dark:bg-zinc-800"
+              >
+                <img src={pat.previewDataUrl} alt={pat.name} className="w-full h-full object-cover" />
+              </div>
+            ))}
           </div>
         )}
       </div>

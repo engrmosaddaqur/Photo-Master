@@ -11,9 +11,10 @@ import { PresetsPanel } from '../panels/PresetsPanel';
 import { GlobalShortcuts } from '../components/GlobalShortcuts';
 import { HistoryPanel } from '../panels/HistoryPanel';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
-import { NewDocumentModal } from '../components/PhotoshopModals';
+import { PropertiesPanel } from '../panels/PropertiesHistoryColorPanels';
+import { LiquifyModal, NewDocumentModal } from '../components/PhotoshopModals';
 import { SelectAndMaskModal } from '../components/SelectAndMaskModal';
-import { ColorRangeModal, MeshWarpModal } from '../components/ColorRangeWarpModals';
+import { ColorRangeModal, ContentAwareScaleModal, MeshWarpModal } from '../components/ColorRangeWarpModals';
 import { SettingsModal } from '../components/SettingsModal';
 import { ExportModal } from '../components/ExportModal';
 import { MultiPhotoMergeModal } from '../components/MultiPhotoMergeModal';
@@ -1413,7 +1414,235 @@ describe('UI Components Integration', () => {
     expect(within(warpDialog).getByLabelText('Puppet Mesh Rigidity')).toBeTruthy();
     fireEvent.click(within(warpDialog).getByLabelText('Close Warp Studio'));
   });
+
+  it('supports Nested Smart Object Editor, Layer Comps, Adjustment Layer Presets, Tile Cache readout, Bezier Exclude, Face-Aware Liquify, Content-Aware Scale & HDR/SWOP Export', async () => {
+    const NextTierHarness: React.FC = () => {
+      const { setLiquifyModalOpen, setExportModalOpen, savePenPath } = useEditor();
+      return (
+        <div>
+          <button type="button" onClick={() => setLiquifyModalOpen(true)}>
+            Open Liquify Modal
+          </button>
+          <button type="button" onClick={() => setExportModalOpen(true)}>
+            Open HDR Export
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              savePenPath(
+                [
+                  { x: 0.1, y: 0.1 },
+                  { x: 0.6, y: 0.1 },
+                  { x: 0.6, y: 0.6 },
+                ],
+                true,
+                'Shape A'
+              );
+              savePenPath(
+                [
+                  { x: 0.3, y: 0.1 },
+                  { x: 0.8, y: 0.1 },
+                  { x: 0.8, y: 0.6 },
+                ],
+                true,
+                'Shape B'
+              );
+            }}
+          >
+            Seed Exclude Paths
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <NextTierHarness />
+        <DesktopWorkspace />
+        <LayersPanel />
+        <PropertiesPanel />
+        <PathsPanel />
+        <LiquifyModal />
+        <ContentAwareScaleModal />
+        <ExportModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // 1. PropertiesPanel shows Virtual Tile Cache geometry readout
+    expect(screen.getAllByText('Tile Cache').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/256px ·/).length).toBeGreaterThanOrEqual(1);
+
+    // 2. Smart Object: Convert -> Edit Contents -> Nested Banner -> Save & Return
+    const layerRow = screen.getAllByText('Original Photo')[0];
+    fireEvent.contextMenu(layerRow);
+    fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
+    const editContentsBtn = await screen.findByRole('button', { name: 'Edit Contents' });
+    fireEvent.click(editContentsBtn);
+    expect(await screen.findByText(/Editing Smart Object Contents:/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Save & Return/i }));
+    await waitFor(() => expect(screen.queryByText(/Editing Smart Object Contents:/i)).toBeNull());
+
+    // 3. Layer Comps: Open drawer -> Capture Comp -> Apply -> Delete
+    fireEvent.click(screen.getAllByRole('button', { name: /Layer Comps/i })[0]);
+    const compInput = screen.getByPlaceholderText('Comp name...');
+    fireEvent.change(compInput, { target: { value: 'Hero Daylight' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Capture Comp/i }));
+    expect(await screen.findByText('Hero Daylight')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(screen.getByLabelText('Delete comp Hero Daylight'));
+    expect(screen.queryByText('Hero Daylight')).toBeNull();
+
+    // 4. Adjustment Layer Preset Picker -> adds Curves Adjustment & exposes live Exposure slider
+    fireEvent.click(screen.getAllByTitle(/Create New Fill or Adjustment Layer/i)[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Curves' }));
+    expect(await screen.findByLabelText('Adjustment Layer Exposure')).toBeTruthy();
+
+    // 5. PathsPanel exposes Exclude boolean button and executes XOR path combine
+    fireEvent.click(screen.getByRole('button', { name: 'Seed Exclude Paths' }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^exclude$/i })[0]);
+    expect((await screen.findAllByText(/EXCLUDE Path/i)).length).toBeGreaterThan(0);
+
+    // 6. Content-Aware Scale Modal opens from Edit menu
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Content-Aware Scale/i }));
+    const casDialog = await screen.findByRole('dialog', { name: 'Content-Aware Scale' });
+    expect(within(casDialog).getByLabelText('Content-Aware Target Width')).toBeTruthy();
+    fireEvent.click(within(casDialog).getByLabelText('Close Content-Aware Scale'));
+
+    // 7. LiquifyModal exposes Reconstruct brush & Face-Aware sliders
+    fireEvent.click(screen.getByRole('button', { name: 'Open Liquify Modal' }));
+    expect(await screen.findByRole('button', { name: 'Reconstruct' })).toBeTruthy();
+    expect(screen.getByLabelText('Face Eye Size')).toBeTruthy();
+    expect(screen.getByLabelText('Face Smile')).toBeTruthy();
+    expect(screen.getByLabelText('Face Jawline')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // 8. ExportModal exposes HDR format + ProPhoto RGB & US SWOP v2 CMYK ICC options
+    fireEvent.click(screen.getByRole('button', { name: 'Open HDR Export' }));
+    expect(await screen.findByRole('button', { name: /^HDR$/i })).toBeTruthy();
+    const iccSelect = screen.getByLabelText('ICC Color Profile') as HTMLSelectElement;
+    expect(within(iccSelect).getByText(/ProPhoto RGB/i)).toBeTruthy();
+    expect(within(iccSelect).getByText(/SWOP.*v2/i)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close export'));
+  });
+
+  it('wires Motion Timeline, Neural Portrait/Restoration, TAC 300%, Variable Fonts, and EXR/TIFF16/PDFX1A/GIF ExportModal', async () => {
+    const { TimelinePanel } = await import('../panels/TimelinePanel');
+
+    const NextLevelHarness: React.FC = () => {
+      const { setExportModalOpen, addLayer } = useEditor();
+      return (
+        <div>
+          <button type="button" onClick={() => setExportModalOpen(true)}>
+            Open NextLevel Export
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              addLayer('text', {
+                textContent: 'Studio Variable Type',
+                fontWeight: 650,
+                fontWidth: 115,
+              })
+            }
+          >
+            Seed Variable Text Layer
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <NextLevelHarness />
+        <TimelinePanel />
+        <AiAssistantPanel />
+        <PropertiesPanel />
+        <ExportModal />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // Timeline Panel: + Keyframe & Export GIF controls
+    const addKfBtn = screen.getByRole('button', { name: /\+ Keyframe/i });
+    fireEvent.click(addKfBtn);
+    expect(await screen.findByText(/1 keys/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Export GIF/i })).toBeTruthy();
+
+    // AiAssistantPanel: Neural Portrait Retouch, Restore Old Photo & Expand Canvas +15%
+    expect(screen.getByRole('button', { name: /Portrait Retouch/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Restore Old Photo/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Expand Canvas \+15%/i })).toBeTruthy();
+
+    // PropertiesPanel: TAC 300% Ink-Limit Heatmap toggle & Variable Font sliders
+    const tacCheckbox = screen.getByLabelText(/TAC 300% Ink-Limit Heatmap/i) as HTMLInputElement;
+    fireEvent.click(tacCheckbox);
+    expect(tacCheckbox.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Seed Variable Text Layer' }));
+    expect(await screen.findByLabelText('Variable Font Weight')).toBeTruthy();
+    expect(screen.getByLabelText('Variable Font Width')).toBeTruthy();
+    expect(screen.getByLabelText('Variable Font Slant')).toBeTruthy();
+
+    // ExportModal: EXR, TIFF 16, PDF/X-1a, GIF buttons + GIF settings
+    fireEvent.click(screen.getByRole('button', { name: 'Open NextLevel Export' }));
+    expect(await screen.findByRole('button', { name: /^EXR$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^TIFF 16$/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^PDF\/X-1a$/i })).toBeTruthy();
+    const gifBtn = screen.getByRole('button', { name: /^GIF$/i });
+    fireEvent.click(gifBtn);
+    expect(await screen.findByLabelText('GIF Export FPS')).toBeTruthy();
+    expect(screen.getByLabelText('GIF Export Frames')).toBeTruthy();
+    expect(screen.getByLabelText('Loop GIF Forever')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close export'));
+
+    // Timeline Motion Presets & Step controls
+    fireEvent.click(screen.getByRole('button', { name: 'Next Frame' }));
+    expect(screen.getByLabelText('Keyframe Easing')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ken Burns' }));
+    expect(await screen.findByText(/2 keys/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Pause Animation/i }));
+
+    cleanup();
+
+    // Android Animate drawer renders TimelinePanel cleanly
+    const MobileAnimHarness: React.FC = () => {
+      const { openCapturedPhoto, setPlatformMode, setAndroidEditorOpen } = useEditor();
+      return (
+        <button
+          type="button"
+          onClick={async () => {
+            await openCapturedPhoto('data:image/png;base64,iVBORw0KGgo=', 800, 600, 'mobile-anim.jpg');
+            setPlatformMode('android');
+            setAndroidEditorOpen(true);
+          }}
+        >
+          Boot Mobile Anim
+        </button>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <MobileAnimHarness />
+        <AndroidWorkspace />
+      </EditorProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Boot Mobile Anim' }));
+    const animDrawerBtn = await screen.findByRole('button', { name: /^Animate$/i });
+    fireEvent.click(animDrawerBtn);
+    expect(await screen.findByText('Motion Timeline')).toBeTruthy();
+  });
 });
+
 
 
 

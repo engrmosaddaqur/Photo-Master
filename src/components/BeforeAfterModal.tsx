@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, SplitSquareHorizontal } from 'lucide-react';
+import { Pause, Play, SplitSquareHorizontal, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
 
@@ -7,6 +7,7 @@ export const BeforeAfterModal: React.FC = () => {
   const { activeDoc, activePreset, comparisonMode, setComparisonMode } = useEditor();
   const [split, setSplit] = useState(50);
   const [dragging, setDragging] = useState(false);
+  const [autoSweep, setAutoSweep] = useState(false);
   const beforeRef = useRef<HTMLCanvasElement | null>(null);
   const afterRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -45,10 +46,24 @@ export const BeforeAfterModal: React.FC = () => {
     })();
   }, [comparisonMode, activeDoc, activePreset]);
 
+  useEffect(() => {
+    if (comparisonMode !== 'fullscreen' || !autoSweep) return;
+    let rafId = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const elapsedSec = (now - t0) / 1000;
+      const wave = 50 + Math.sin(elapsedSec * 1.45) * 38;
+      setSplit(Math.max(8, Math.min(92, wave)));
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [comparisonMode, autoSweep]);
+
   if (comparisonMode !== 'fullscreen' || !activeDoc) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col">
+    <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col studio-modal-enter">
       <div className="flex items-center justify-between px-6 py-3 border-b border-zinc-800">
         <div className="flex items-center gap-3 text-sm">
           <span className="font-display font-semibold text-zinc-100">Full-Screen Comparison</span>
@@ -57,12 +72,29 @@ export const BeforeAfterModal: React.FC = () => {
             {activePreset ? `${activePreset.name} (${activeDoc.presetIntensity}%)` : 'Manual Adjustments'}
           </span>
         </div>
-        <button
-          onClick={() => setComparisonMode('none')}
-          className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium flex items-center gap-1.5"
-        >
-          <X className="w-4 h-4" /> Close
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAutoSweep((s) => !s)}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+              autoSweep
+                ? 'bg-amber-500 text-zinc-950 font-semibold'
+                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100'
+            }`}
+          >
+            {autoSweep ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {autoSweep ? 'Stop Sweep' : 'Auto Sweep'}
+          </button>
+          <button
+            onClick={() => {
+              setAutoSweep(false);
+              setComparisonMode('none');
+            }}
+            className="px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium flex items-center gap-1.5"
+          >
+            <X className="w-4 h-4" /> Close
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 flex items-center justify-center p-6 overflow-hidden">
@@ -84,7 +116,10 @@ export const BeforeAfterModal: React.FC = () => {
             style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
           />
           <div
-            onPointerDown={() => setDragging(true)}
+            onPointerDown={() => {
+              setAutoSweep(false);
+              setDragging(true);
+            }}
             className="absolute top-0 bottom-0 w-0.5 bg-amber-400 cursor-ew-resize"
             style={{ left: `${split}%` }}
           >

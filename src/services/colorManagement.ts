@@ -192,3 +192,133 @@ export const ICC_PROOF_PROFILE_LABELS: Record<ProofProfile, string> = {
   'cmyk-sim': 'CMYK Coated FOGRA39 (ISO 12647)',
   'cmyk-swop': 'CMYK US Web Coated (SWOP v2)',
 };
+
+/**
+ * Evaluates a parsed ICC 3D CLUT (via trilinear interpolation) or 3x3 chromaticity matrix
+ * directly over an RGBA pixel buffer.
+ */
+export function applyCustomIccProfileToBuffer(
+  d: Uint8ClampedArray,
+  profile: { gridSize: number; lut3dData: number[] | null; matrix3x3: number[] | null }
+): void {
+  const { gridSize, lut3dData, matrix3x3 } = profile;
+  if (lut3dData && gridSize >= 2 && lut3dData.length >= gridSize * gridSize * gridSize * 3) {
+    const maxIdx = gridSize - 1;
+    const sample = (ir: number, ig: number, ib: number, ch: number) => {
+      const idx = ((ir * gridSize + ig) * gridSize + ib) * 3 + ch;
+      return lut3dData[idx] ?? 0;
+    };
+    for (let i = 0; i < d.length; i += 4) {
+      const r = (d[i] / 255) * maxIdx;
+      const g = (d[i + 1] / 255) * maxIdx;
+      const b = (d[i + 2] / 255) * maxIdx;
+      const r0 = Math.min(maxIdx - 1, Math.floor(r));
+      const g0 = Math.min(maxIdx - 1, Math.floor(g));
+      const b0 = Math.min(maxIdx - 1, Math.floor(b));
+      const fr = r - r0;
+      const fg = g - g0;
+      const fb = b - b0;
+      for (let ch = 0; ch < 3; ch++) {
+        const c000 = sample(r0, g0, b0, ch);
+        const c001 = sample(r0, g0, b0 + 1, ch);
+        const c010 = sample(r0, g0 + 1, b0, ch);
+        const c011 = sample(r0, g0 + 1, b0 + 1, ch);
+        const c100 = sample(r0 + 1, g0, b0, ch);
+        const c101 = sample(r0 + 1, g0, b0 + 1, ch);
+        const c110 = sample(r0 + 1, g0 + 1, b0, ch);
+        const c111 = sample(r0 + 1, g0 + 1, b0 + 1, ch);
+        const c00 = c000 + (c001 - c000) * fb;
+        const c01 = c010 + (c011 - c010) * fb;
+        const c10 = c100 + (c101 - c100) * fb;
+        const c11 = c110 + (c111 - c110) * fb;
+        const c0 = c00 + (c01 - c00) * fg;
+        const c1 = c10 + (c11 - c10) * fg;
+        const val = c0 + (c1 - c0) * fr;
+        d[i + ch] = Math.max(0, Math.min(255, Math.round(val * 255)));
+      }
+    }
+    return;
+  }
+
+  if (matrix3x3 && matrix3x3.length === 9) {
+    for (let i = 0; i < d.length; i += 4) {
+      const lr = srgbChannelToLinear(d[i]);
+      const lg = srgbChannelToLinear(d[i + 1]);
+      const lb = srgbChannelToLinear(d[i + 2]);
+      const pr = matrix3x3[0] * lr + matrix3x3[1] * lg + matrix3x3[2] * lb;
+      const pg = matrix3x3[3] * lr + matrix3x3[4] * lg + matrix3x3[5] * lb;
+      const pb = matrix3x3[6] * lr + matrix3x3[7] * lg + matrix3x3[8] * lb;
+      d[i] = Math.max(0, Math.min(255, Math.round(linearChannelToSrgbFloat(pr) * 255)));
+      d[i + 1] = Math.max(0, Math.min(255, Math.round(linearChannelToSrgbFloat(pg) * 255)));
+      d[i + 2] = Math.max(0, Math.min(255, Math.round(linearChannelToSrgbFloat(pb) * 255)));
+    }
+  }
+}
+
+/**
+ * Computes a Prepress Total Area Coverage (TAC) ink-limit warning heatmap overlay
+ * flagging pixels exceeding the print ink threshold (e.g. 280%–300% CMYK TAC).
+ */
+export function computeTacHeatmapOverlayBuffer(
+  src: Uint8ClampedArray,
+  tacLimitPct = 280
+): { overlay: Uint8ClampedArray; overLimitCount: number; maxTacPct: number } {
+  const out = new Uint8ClampedArray(src.length);
+  const limit = Math.max(200, Math.min(400, tacLimitPct));
+  let overLimitCount = 0;
+  let maxTacPct = 0;
+
+  for (let i = 0; i < src.length; i += 4) {
+    if (src[i + 3] < 20) continue;
+    const sep = rgbToCmykSwopV2(src[i], src[i + 1], src[i + 2]);
+    // Raw un-clamped CMYK sum indicator + separated density
+    const rawC = 1 - src[i] / 255;
+    const rawM = 1 - src[i + 1] / 255;
+    const rawY = 1 - src[i + 2] / 255;
+    const rawK = Math.min(rawC, rawM, rawY);
+    const tacPct = Math.round(((sep.c + sep.m + sep.y + sep.k + rawK * 0.65) * 100));
+    if (tacPct > maxTacPct) maxTacPct = tacPct;
+
+    if (tacPct > limit) {
+      overLimitCount++;
+      // Vivid amber -> crimson heatmap warning for excessive press ink coverage
+      const sev = Math.min(1, (tacPct - limit) / 60);
+      out[i] = 255;
+      out[i + 1] = Math.round(145 * (1 - sev));
+      out[i + 2] = Math.round(35 * (1 - sev));
+      out[i + 3] = Math.round(145 + sev * 75);
+    } else {
+      out[i] = src[i];
+      out[i + 1] = src[i + 1];
+      out[i + 2] = src[i + 2];
+      out[i + 3] = 0;
+    }
+  }
+
+  return { overlay: out, overLimitCount, maxTacPct };
+}
+
+/**
+ * Simulates a metallic / Pantone Spot Color ink plate overlay onto an RGBA buffer.
+ */
+export function applySpotChannelOverlayBuffer(
+  d: Uint8ClampedArray,
+  spotHex = '#e11d48',
+  solidityPct = 65
+): void {
+  const clean = spotHex.replace('#', '').padEnd(6, '0');
+  const sr = parseInt(clean.slice(0, 2), 16) || 225;
+  const sg = parseInt(clean.slice(2, 4), 16) || 29;
+  const sb = parseInt(clean.slice(4, 6), 16) || 72;
+  const sol = Math.max(0, Math.min(100, solidityPct)) / 100;
+
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 10) continue;
+    const luma = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    const inkDensity = (1 - luma) * sol;
+    d[i] = Math.max(0, Math.min(255, Math.round(d[i] * (1 - inkDensity) + sr * inkDensity)));
+    d[i + 1] = Math.max(0, Math.min(255, Math.round(d[i + 1] * (1 - inkDensity) + sg * inkDensity)));
+    d[i + 2] = Math.max(0, Math.min(255, Math.round(d[i + 2] * (1 - inkDensity) + sb * inkDensity)));
+  }
+}
+

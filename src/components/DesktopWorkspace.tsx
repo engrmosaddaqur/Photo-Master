@@ -24,6 +24,7 @@ import {
   Eraser,
   Eye,
   Feather,
+  Film,
   Flame,
   FlipHorizontal,
   FolderOpen,
@@ -105,6 +106,7 @@ import {
   PropertiesPanel,
 } from '../panels/PropertiesHistoryColorPanels';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
+import { TimelinePanel } from '../panels/TimelinePanel';
 import { translate, TranslationKey } from '../i18n/translations';
 import {
   AlignLayerMode,
@@ -403,6 +405,7 @@ export const DesktopWorkspace: React.FC = () => {
     activeBrushPresetId,
     applyBrushPreset,
     importAbrOrBrushFile,
+    importPatPatternFile,
     eyedropperSampleSize,
     setEyedropperSampleSize,
     cloneSampleAllLayers,
@@ -850,6 +853,7 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Channels', checked: rightPanelTab === 'channels', action: () => { setRightPanelCollapsed(false); setRightPanelTab('channels'); close(); } },
         { label: 'Paths', checked: rightPanelTab === 'paths', action: () => { setRightPanelCollapsed(false); setRightPanelTab('paths'); close(); } },
         { label: 'Actions', checked: rightPanelTab === 'actions', action: () => { setRightPanelCollapsed(false); setRightPanelTab('actions'); close(); } },
+        { label: 'Timeline (Motion)', checked: rightPanelTab === 'timeline', action: () => { setRightPanelCollapsed(false); setRightPanelTab('timeline'); close(); } },
         ...savedLayouts.map((l, idx) => ({
           label: `Workspace: ${l.name}`,
           dividerBefore: idx === 0,
@@ -1408,6 +1412,19 @@ export const DesktopWorkspace: React.FC = () => {
                         className="w-12 studio-slider"
                       />
                       <span className="font-mono-nums w-7">{patternScale}px</span>
+                    </label>
+                    <label className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium cursor-pointer border border-zinc-200 dark:border-zinc-700 whitespace-nowrap">
+                      + .PAT
+                      <input
+                        type="file"
+                        accept=".pat"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void importPatPatternFile(f);
+                          e.target.value = '';
+                        }}
+                      />
                     </label>
                   </div>
                 )}
@@ -3222,6 +3239,7 @@ export const DesktopWorkspace: React.FC = () => {
                       ['channels', 'Channels'],
                       ['paths', 'Paths'],
                       ['actions', 'Actions'],
+                      ['timeline', 'Timeline'],
                       ['history', 'History'],
                       ['color', 'Color'],
                       ['navigator', 'Nav'],
@@ -3274,6 +3292,7 @@ export const DesktopWorkspace: React.FC = () => {
                     {rightPanelTab === 'channels' && <ChannelsPanel />}
                     {rightPanelTab === 'paths' && <PathsPanel />}
                     {rightPanelTab === 'actions' && <ActionsPanel />}
+                    {rightPanelTab === 'timeline' && <TimelinePanel />}
                     {rightPanelTab === 'properties' && <PropertiesPanel />}
                     {rightPanelTab === 'history' && <HistoryPanel />}
                     {rightPanelTab === 'color' && <ColorPanel />}
@@ -3292,6 +3311,7 @@ export const DesktopWorkspace: React.FC = () => {
                           <option value="channels">Channels</option>
                           <option value="paths">Paths</option>
                           <option value="actions">Actions</option>
+                          <option value="timeline">Timeline</option>
                           <option value="layers">Layers</option>
                           <option value="presets">Presets</option>
                           <option value="history">History</option>
@@ -3313,6 +3333,7 @@ export const DesktopWorkspace: React.FC = () => {
                         {secondaryRightPanelTab === 'channels' && <ChannelsPanel />}
                         {secondaryRightPanelTab === 'paths' && <PathsPanel />}
                         {secondaryRightPanelTab === 'actions' && <ActionsPanel />}
+                        {secondaryRightPanelTab === 'timeline' && <TimelinePanel />}
                         {secondaryRightPanelTab === 'properties' && <PropertiesPanel />}
                         {secondaryRightPanelTab === 'history' && <HistoryPanel />}
                         {secondaryRightPanelTab === 'color' && <ColorPanel />}
@@ -3374,6 +3395,7 @@ export const DesktopWorkspace: React.FC = () => {
                   { id: 'color', label: 'Color & Swatches', icon: <Palette className="w-3.5 h-3.5" /> },
                   { id: 'channels', label: 'Channels', icon: <Columns2 className="w-3.5 h-3.5" /> },
                   { id: 'paths', label: 'Work Paths', icon: <PenTool className="w-3.5 h-3.5" /> },
+                  { id: 'timeline', label: 'Motion Timeline', icon: <Film className="w-3.5 h-3.5" /> },
                 ] as Array<{ id: RightPanelTab; label: string; icon: React.ReactNode }>
               ).map((item) => {
                 const isActive = !rightPanelCollapsed && rightPanelTab === item.id;

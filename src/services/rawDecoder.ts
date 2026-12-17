@@ -403,3 +403,151 @@ export function demosaicBayerRawPreview(
 
   return out;
 }
+
+/**
+ * Unpacks packed 10-bit, 12-bit, or 14-bit camera sensor streams into normalized [0..1] Float32Array samples.
+ */
+export function unpackPackedBayerSamples(
+  bytes: Uint8Array,
+  dataOffset: number,
+  sampleCount: number,
+  bitsPerSample: 10 | 12 | 14 | 16 = 12,
+  bigEndian = false
+): Float32Array {
+  const out = new Float32Array(sampleCount);
+  const maxVal = (1 << bitsPerSample) - 1;
+  if (bitsPerSample === 16) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < sampleCount; i++) {
+      const off = dataOffset + i * 2;
+      out[i] = off + 2 <= bytes.length ? view.getUint16(off, !bigEndian) / maxVal : 0;
+    }
+    return out;
+  }
+
+  let bitAcc = 0;
+  let bitCount = 0;
+  let bytePos = dataOffset;
+  const mask = maxVal;
+
+  for (let i = 0; i < sampleCount; i++) {
+    while (bitCount < bitsPerSample && bytePos < bytes.length) {
+      if (bigEndian) {
+        bitAcc = (bitAcc << 8) | bytes[bytePos++];
+      } else {
+        bitAcc |= bytes[bytePos++] << bitCount;
+      }
+      bitCount += 8;
+    }
+    if (bitCount < bitsPerSample) break;
+    if (bigEndian) {
+      bitCount -= bitsPerSample;
+      out[i] = ((bitAcc >> bitCount) & mask) / maxVal;
+      bitAcc &= (1 << bitCount) - 1;
+    } else {
+      out[i] = (bitAcc & mask) / maxVal;
+      bitAcc >>>= bitsPerSample;
+      bitCount -= bitsPerSample;
+    }
+  }
+
+  return out;
+}
+
+/**
+ * High-Acuity Malvar-He-Cutler 5x5 Gradient-Corrected Bayer Demosaicing
+ * Eliminates zipper/color-moiré artifacts on fine edges and foliage vs simple 3x3 bilinear.
+ */
+export function demosaicBayerMalvar5x5(
+  bayerLinear: Float32Array,
+  width: number,
+  height: number,
+  cfaPattern: [number, number, number, number] = CFA_DEFAULT_RGGB,
+  whiteBalanceGains: [number, number, number] = [1.14, 1.0, 1.12]
+): Uint8ClampedArray {
+  const w = Math.max(4, Math.round(width));
+  const h = Math.max(4, Math.round(height));
+  const out = new Uint8ClampedArray(w * h * 4);
+
+  const s = (x: number, y: number): number => {
+    const cx = x < 0 ? 0 : x >= w ? w - 1 : x;
+    const cy = y < 0 ? 0 : y >= h ? h - 1 : y;
+    return bayerLinear[cy * w + cx] ?? 0;
+  };
+  const cfa = (x: number, y: number) => cfaPattern[((y & 1) << 1) | (x & 1)];
+  const toByte = (lin: number) => {
+    const knee = lin > 0.85 ? 0.85 + (lin - 0.85) / (1 + (lin - 0.85) * 2.5) : lin;
+    const c = Math.max(0, Math.min(1, knee));
+    const srgb = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(srgb * 255)));
+  };
+
+  const [wbR, wbG, wbB] = whiteBalanceGains;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const ch = cfa(x, y);
+      const center = s(x, y);
+      let r = center;
+      let g = center;
+      let b = center;
+
+      if (ch === 0) {
+        // Red pixel: Malvar 5x5 Green and Blue interpolation
+        g =
+          (4 * center +
+            2 * (s(x - 1, y) + s(x + 1, y) + s(x, y - 1) + s(x, y + 1)) -
+            (s(x - 2, y) + s(x + 2, y) + s(x, y - 2) + s(x, y + 2))) /
+          8;
+        b =
+          (6 * center +
+            2 * (s(x - 1, y - 1) + s(x + 1, y - 1) + s(x - 1, y + 1) + s(x + 1, y + 1)) -
+            1.5 * (s(x - 2, y) + s(x + 2, y) + s(x, y - 2) + s(x, y + 2))) /
+          8;
+      } else if (ch === 2) {
+        // Blue pixel: Malvar 5x5 Green and Red interpolation
+        g =
+          (4 * center +
+            2 * (s(x - 1, y) + s(x + 1, y) + s(x, y - 1) + s(x, y + 1)) -
+            (s(x - 2, y) + s(x + 2, y) + s(x, y - 2) + s(x, y + 2))) /
+          8;
+        r =
+          (6 * center +
+            2 * (s(x - 1, y - 1) + s(x + 1, y - 1) + s(x - 1, y + 1) + s(x + 1, y + 1)) -
+            1.5 * (s(x - 2, y) + s(x + 2, y) + s(x, y - 2) + s(x, y + 2))) /
+          8;
+      } else {
+        // Green pixel: row neighbors determine R vs B orientation
+        const leftIsRed = cfa(x > 0 ? x - 1 : x + 1, y) === 0;
+        const rEst =
+          (5 * center +
+            4 * (leftIsRed ? s(x - 1, y) + s(x + 1, y) : s(x, y - 1) + s(x, y + 1)) -
+            (s(x - 1, y - 1) + s(x + 1, y - 1) + s(x - 1, y + 1) + s(x + 1, y + 1)) -
+            (leftIsRed ? s(x - 2, y) + s(x + 2, y) : s(x, y - 2) + s(x, y + 2)) +
+            0.5 * (leftIsRed ? s(x, y - 2) + s(x, y + 2) : s(x - 2, y) + s(x + 2, y))) /
+          8;
+        const bEst =
+          (5 * center +
+            4 * (leftIsRed ? s(x, y - 1) + s(x, y + 1) : s(x - 1, y) + s(x + 1, y)) -
+            (s(x - 1, y - 1) + s(x + 1, y - 1) + s(x - 1, y + 1) + s(x + 1, y + 1)) -
+            (leftIsRed ? s(x, y - 2) + s(x, y + 2) : s(x - 2, y) + s(x + 2, y)) +
+            0.5 * (leftIsRed ? s(x - 2, y) + s(x + 2, y) : s(x, y - 2) + s(x, y + 2))) /
+          8;
+        r = rEst;
+        b = bEst;
+      }
+
+      const wr = Math.max(0, r) * wbR;
+      const wg = Math.max(0, g) * wbG;
+      const wb = Math.max(0, b) * wbB;
+      const p4 = (y * w + x) * 4;
+      out[p4] = toByte(1.06 * wr - 0.04 * wg - 0.02 * wb);
+      out[p4 + 1] = toByte(-0.02 * wr + 1.04 * wg - 0.02 * wb);
+      out[p4 + 2] = toByte(-0.01 * wr - 0.05 * wg + 1.06 * wb);
+      out[p4 + 3] = 255;
+    }
+  }
+
+  return out;
+}
+

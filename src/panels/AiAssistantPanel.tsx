@@ -37,9 +37,18 @@ export const AiAssistantPanel: React.FC = () => {
     askAiAssistant,
     performAiVisionSubjectMask,
     runAutoEnhance,
+    runNeuralPortraitRetouch,
+    runOldPhotoRestoration,
+    runGenerativePatchFill,
+    runGenerativeCanvasExpand,
   } = useEditor();
 
   const [instruction, setInstruction] = useState('');
+  const [skinSmooth, setSkinSmooth] = useState(55);
+  const [eyeClarity, setEyeClarity] = useState(45);
+  const [teethWhiten, setTeethWhiten] = useState(40);
+  const [glareReduce, setGlareReduce] = useState(35);
+  const [genPrompt, setGenPrompt] = useState('');
   const [describeData, setDescribeData] = useState<{
     description: string;
     lightingAssessment: string;
@@ -197,6 +206,119 @@ export const AiAssistantPanel: React.FC = () => {
                 {label}
               </button>
             ))}
+          </div>
+        </div>
+        {/* Neural Portrait & Old-Photo Restoration */}
+        <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Neural Portrait &amp; Old-Photo Restoration
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[11px] text-zinc-500">
+              Skin Smooth ({skinSmooth}%)
+              <input
+                type="range"
+                aria-label="Skin Smooth"
+                min={0}
+                max={100}
+                value={skinSmooth}
+                onChange={(e) => setSkinSmooth(Number(e.target.value))}
+                className="w-full studio-slider mt-0.5"
+              />
+            </label>
+            <label className="text-[11px] text-zinc-500">
+              Eye Clarity ({eyeClarity}%)
+              <input
+                type="range"
+                aria-label="Eye Clarity"
+                min={0}
+                max={100}
+                value={eyeClarity}
+                onChange={(e) => setEyeClarity(Number(e.target.value))}
+                className="w-full studio-slider mt-0.5"
+              />
+            </label>
+            <label className="text-[11px] text-zinc-500">
+              Teeth Whiten ({teethWhiten}%)
+              <input
+                type="range"
+                aria-label="Teeth Whiten"
+                min={0}
+                max={100}
+                value={teethWhiten}
+                onChange={(e) => setTeethWhiten(Number(e.target.value))}
+                className="w-full studio-slider mt-0.5"
+              />
+            </label>
+            <label className="text-[11px] text-zinc-500">
+              Glare Reduce ({glareReduce}%)
+              <input
+                type="range"
+                aria-label="Glare Reduce"
+                min={0}
+                max={100}
+                value={glareReduce}
+                onChange={(e) => setGlareReduce(Number(e.target.value))}
+                className="w-full studio-slider mt-0.5"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() =>
+                void runNeuralPortraitRetouch({
+                  skinSmooth,
+                  eyeClarity,
+                  teethWhiten,
+                  glareReduce,
+                })
+              }
+              className="py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] disabled:opacity-40 whitespace-nowrap"
+            >
+              Portrait Retouch
+            </button>
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() => void runOldPhotoRestoration()}
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
+            >
+              Restore Old Photo
+            </button>
+          </div>
+        </div>
+
+        {/* Local Prompt-Guided Patch Fill & Canvas Outpaint Expand */}
+        <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Local Fill &amp; Outpaint Expand
+          </div>
+          <input
+            type="text"
+            value={genPrompt}
+            onChange={(e) => setGenPrompt(e.target.value)}
+            placeholder="e.g. warm golden sunset or misty sky..."
+            className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+          />
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() => void runGenerativePatchFill(genPrompt)}
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
+            >
+              Fill Selection
+            </button>
+            <button
+              type="button"
+              disabled={!activeDoc || isProcessingAi}
+              onClick={() => void runGenerativeCanvasExpand(15, genPrompt)}
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
+            >
+              Expand Canvas +15%
+            </button>
           </div>
         </div>
       </div>
