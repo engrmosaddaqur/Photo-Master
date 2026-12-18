@@ -1,9 +1,11 @@
-import { PhotoDocument } from '../types/editor';
+import { CrashRecoverySnapshot, PhotoDocument } from '../types/editor';
 
 export const BLOB_TOKEN_PREFIX = 'pmblob://';
 export const MAX_DEDUP_HISTORY_ENTRIES = 50;
+const CRASH_RECOVERY_KEY = 'photomaster_crash_recovery_v1';
 
 const memoryBlobStore = new Map<string, string>();
+let memoryCrashSnapshot: CrashRecoverySnapshot | null = null;
 let cachedOpfsDir: FileSystemDirectoryHandle | null = null;
 let opfsDisabled = false;
 
@@ -193,4 +195,102 @@ export function getOpfsStorageStats(): OpfsStorageStats {
     cachedBlobs: memoryBlobStore.size,
     deduplicatedRefsSaved: deduplicatedRefsSavedCount,
   };
+}
+
+/**
+ * Persists a local crash-recovery snapshot into OPFS (+ localStorage index fallback).
+ */
+export async function saveCrashRecoverySnapshot(doc: PhotoDocument): Promise<CrashRecoverySnapshot> {
+  const dehydrated = await dehydrateDocumentWithOpfs({
+    ...doc,
+    history: doc.history.slice(-12),
+  });
+  const snapshot: CrashRecoverySnapshot = {
+    savedAt: Date.now(),
+    docId: doc.id,
+    docName: doc.name,
+    document: dehydrated,
+  };
+  memoryCrashSnapshot = snapshot;
+
+  const dir = await getOpfsBlobDirectory();
+  if (dir) {
+    try {
+      const fh = await dir.getFileHandle('crash_recovery.json', { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(JSON.stringify(snapshot));
+      await writable.close();
+    } catch {
+      // Fallback below
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CRASH_RECOVERY_KEY, JSON.stringify(snapshot));
+    }
+  } catch {
+    // Ignore localStorage quota overflow when OPFS holds full snapshot
+  }
+  return snapshot;
+}
+
+export async function loadCrashRecoverySnapshot(): Promise<CrashRecoverySnapshot | null> {
+  const dir = await getOpfsBlobDirectory();
+  if (dir) {
+    try {
+      const fh = await dir.getFileHandle('crash_recovery.json');
+      const file = await fh.getFile();
+      const raw = await file.text();
+      if (raw) {
+        const parsed = JSON.parse(raw) as CrashRecoverySnapshot;
+        if (parsed?.document) {
+          return { ...parsed, document: await hydrateDocumentFromOpfs(parsed.document) };
+        }
+      }
+    } catch {
+      // Fall through to localStorage / memory
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(CRASH_RECOVERY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CrashRecoverySnapshot;
+        if (parsed?.document) {
+          return { ...parsed, document: await hydrateDocumentFromOpfs(parsed.document) };
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+
+  if (memoryCrashSnapshot) {
+    return {
+      ...memoryCrashSnapshot,
+      document: await hydrateDocumentFromOpfs(memoryCrashSnapshot.document),
+    };
+  }
+  return null;
+}
+
+export async function clearCrashRecoverySnapshot(): Promise<void> {
+  memoryCrashSnapshot = null;
+  const dir = await getOpfsBlobDirectory();
+  if (dir) {
+    try {
+      await dir.removeEntry('crash_recovery.json');
+    } catch {
+      // Ignore if absent
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(CRASH_RECOVERY_KEY);
+    }
+  } catch {
+    // Ignore
+  }
 }

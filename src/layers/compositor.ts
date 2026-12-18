@@ -1,6 +1,7 @@
 import { combineParameters, DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { applyPixelPipelineAsync } from '../preset-engine/workerClient';
 import {
+  ArtboardItem,
   BlendIfConfig,
   BlendMode,
   ChannelVisibility,
@@ -11,9 +12,11 @@ import {
   PresetDefinition,
   PresetParameters,
   ProofProfile,
+  SoftProofIntent,
   TransformParams,
   VectorPathItem,
 } from '../types/editor';
+import { traceBezierVerticesToContext } from '../services/vertexGeometry';
 import { loadImageElement } from '../services/samplePhotos';
 import { warpPerspectiveCanvas } from '../services/pixelTools';
 import {
@@ -24,6 +27,7 @@ import {
   applyAmHalftoneScreenBuffer,
   applyCustomIccProfileToBuffer,
   applyFloatLinearGradingBuffer,
+  applySoftProofIntentAndBpc,
   computeTacHeatmapOverlayBuffer,
   isolateCmykPlateBuffer,
 } from '../services/colorManagement';
@@ -50,6 +54,8 @@ export interface RenderOptions {
   applyEdits?: boolean; // false = render original before comparison
   channelVisibility?: ChannelVisibility;
   proofProfile?: ProofProfile;
+  softProofIntent?: SoftProofIntent;
+  blackPointCompensation?: boolean;
   showGamutWarning?: boolean;
   showTacWarning?: boolean;
   customIccProfile?: {
@@ -58,6 +64,9 @@ export interface RenderOptions {
     matrix3x3: number[] | null;
   } | null;
   savedPaths?: VectorPathItem[];
+  artboards?: ArtboardItem[];
+  docWidth?: number;
+  docHeight?: number;
   bitDepth?: ColorBitDepth;
   cancelSignal?: { cancelled: boolean };
 }
@@ -144,12 +153,22 @@ function buildLayerRenderSig(layer: LayerItem): string {
     baselineShift: layer.baselineShift,
     textWarpAmount: layer.textWarpAmount,
     textPathId: layer.textPathId,
+    openTypeLigatures: layer.openTypeLigatures,
+    stylisticSet: layer.stylisticSet,
+    kerningPairs: layer.kerningPairs,
     shapeKind: layer.shapeKind,
     fillColor: layer.fillColor,
+    shapeGradient: layer.shapeGradient,
     strokeColor: layer.strokeColor,
     strokeAlign: layer.strokeAlign,
+    strokeProfile: layer.strokeProfile,
+    compoundBooleanOp: layer.compoundBooleanOp,
+    shapeVertices: layer.shapeVertices,
+    shapeClosed: layer.shapeClosed,
+    artboardId: layer.artboardId,
     blendIf: layer.blendIf,
     smartFilters: layer.smartFilters,
+    filterMaskInverted: layer.filterMaskInverted,
     meshWarp: layer.meshWarp,
     effects: layer.effects,
     adj: layer.adjustmentParams,
@@ -260,9 +279,40 @@ function renderShapeLayerToContext(
   const baseStrokeW = Math.max(0, layer.strokeWidth ?? 2) * scale;
 
   drawRotated(sx + sw / 2, sy + sh / 2, () => {
-    lCtx.fillStyle = layer.fillColor ?? 'rgba(245, 158, 11, 0.85)';
+    let fillStyle: string | CanvasGradient = layer.fillColor ?? 'rgba(245, 158, 11, 0.85)';
+    if (layer.shapeGradient && layer.shapeGradient.type !== 'solid' && layer.shapeGradient.stops.length > 0) {
+      const sortedStops = [...layer.shapeGradient.stops].sort((a, b) => a.offset - b.offset);
+      const cx = sx + sw / 2;
+      const cy = sy + sh / 2;
+      let grad: CanvasGradient;
+      if (layer.shapeGradient.type === 'radial') {
+        const rad = Math.max(8, Math.hypot(sw, sh) * 0.52);
+        grad = lCtx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      } else {
+        const ang = ((layer.shapeGradient.angleDeg ?? 90) * Math.PI) / 180;
+        const dx = Math.cos(ang) * (sw * 0.5);
+        const dy = Math.sin(ang) * (sh * 0.5);
+        grad = lCtx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+      }
+      for (const st of sortedStops) {
+        grad.addColorStop(Math.max(0, Math.min(1, st.offset)), st.color);
+      }
+      fillStyle = grad;
+    }
+
+    lCtx.fillStyle = fillStyle;
     lCtx.strokeStyle = layer.strokeColor ?? '#ffffff';
-    lCtx.setLineDash(layer.shapeDashed ? [Math.max(4, 8 * scale), Math.max(3, 5 * scale)] : []);
+    if (layer.shapeDashed) {
+      lCtx.setLineDash([Math.max(4, 8 * scale), Math.max(3, 5 * scale)]);
+    } else if (layer.strokeProfile === 'taper-ends') {
+      lCtx.lineCap = 'round';
+      lCtx.lineJoin = 'round';
+    } else if (layer.strokeProfile === 'pressure') {
+      lCtx.setLineDash([Math.max(6, 12 * scale), Math.max(1.5, 2.5 * scale), Math.max(2, 4 * scale), Math.max(1.5, 2.5 * scale)]);
+      lCtx.lineCap = 'round';
+    } else {
+      lCtx.setLineDash([]);
+    }
 
     const radiusRaw =
       layer.shapeCornerRadius ??
@@ -270,6 +320,11 @@ function renderShapeLayerToContext(
     const radius = Math.min(Math.max(0, radiusRaw * scale), Math.abs(sw) / 2, Math.abs(sh) / 2);
 
     const tracePath = () => {
+      if (layer.shapeVertices && layer.shapeVertices.length >= 2) {
+        const closed = layer.shapeClosed ?? layer.shapeKind !== 'line';
+        traceBezierVerticesToContext(lCtx, layer.shapeVertices, closed, renderW, renderH);
+        return;
+      }
       lCtx.beginPath();
       if (layer.shapeKind === 'circle') {
         lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
@@ -294,31 +349,36 @@ function renderShapeLayerToContext(
       }
     };
 
-    if (layer.shapeKind === 'line') {
-      lCtx.lineWidth = baseStrokeW;
+    const effectiveStrokeW =
+      layer.strokeProfile === 'taper-ends' ? Math.max(1, baseStrokeW * 0.85) : baseStrokeW;
+
+    if (layer.shapeKind === 'line' && !(layer.shapeVertices && layer.shapeVertices.length >= 2)) {
+      lCtx.lineWidth = effectiveStrokeW;
       lCtx.beginPath();
       lCtx.moveTo(sx, sy);
       lCtx.lineTo(sx + sw, sy + sh);
       lCtx.stroke();
+    } else if (layer.shapeVertices && layer.shapeVertices.length >= 2 && layer.shapeClosed === false) {
+      lCtx.lineWidth = Math.max(1, effectiveStrokeW);
+      tracePath();
+      lCtx.stroke();
     } else if ((layer.strokeWidth ?? 0) > 0 && strokeAlign === 'outside') {
-      // Stroke rendered outside shape perimeter by doubling stroke width under fill
-      lCtx.lineWidth = baseStrokeW * 2;
+      lCtx.lineWidth = effectiveStrokeW * 2;
       tracePath();
       lCtx.stroke();
       tracePath();
       lCtx.fill();
     } else if ((layer.strokeWidth ?? 0) > 0 && strokeAlign === 'inside') {
-      // Stroke clipped strictly inside shape perimeter
       lCtx.save();
       tracePath();
       lCtx.fill();
       lCtx.clip();
-      lCtx.lineWidth = baseStrokeW * 2;
+      lCtx.lineWidth = effectiveStrokeW * 2;
       tracePath();
       lCtx.stroke();
       lCtx.restore();
     } else {
-      lCtx.lineWidth = baseStrokeW;
+      lCtx.lineWidth = effectiveStrokeW;
       tracePath();
       lCtx.fill();
       if ((layer.strokeWidth ?? 0) > 0) lCtx.stroke();
@@ -412,8 +472,9 @@ function renderTextLayerToContext(
         : '';
   const widthPct = layer.fontWidth ?? 100;
   const stretchPrefix = widthPct !== 100 ? `${Math.max(50, Math.min(200, widthPct))}% ` : '';
+  const isAllSmall = layer.stylisticSet === 'all-small';
   const rawContent =
-    layer.textTransform === 'uppercase' ? layer.textContent.toUpperCase() : layer.textContent;
+    layer.textTransform === 'uppercase' || isAllSmall ? layer.textContent.toUpperCase() : layer.textContent;
   const lines = rawContent.split('\n');
   const lHeight = fSize * (layer.lineHeight ?? 1.2);
   const trackingPx = (layer.letterSpacing ?? 0) * scale;
@@ -426,11 +487,15 @@ function renderTextLayerToContext(
   const warpFactor = ((layer.textWarpAmount ?? 55) / 55);
   const baselineOffsetPx = -((layer.baselineShift ?? 0) * scale);
   const boundPath = layer.textPathId ? savedPaths?.find((p) => p.id === layer.textPathId) : undefined;
+  const variantPrefix =
+    layer.stylisticSet === 'small-caps' || isAllSmall ? 'small-caps ' : '';
+  const effectiveFontSize = isAllSmall ? Math.max(10, Math.round(fSize * 0.86)) : fSize;
+  const hasKerning = Boolean(layer.kerningPairs && Object.keys(layer.kerningPairs).length > 0);
 
   drawRotated(tx, ty, () => {
-    lCtx.font = `${stylePrefix}${weight} ${stretchPrefix}${fSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+    lCtx.font = `${stylePrefix}${variantPrefix}${weight} ${stretchPrefix}${effectiveFontSize}px "${layer.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
     lCtx.fillStyle = color;
-    lCtx.textAlign = Math.abs(trackingPx) > 0.2 || warpMode !== 'none' ? 'left' : align;
+    lCtx.textAlign = Math.abs(trackingPx) > 0.2 || hasKerning || warpMode !== 'none' ? 'left' : align;
     lCtx.textBaseline = 'middle';
     if (!layer.effects?.dropShadow?.enabled) {
       lCtx.shadowColor = 'rgba(0,0,0,0.45)';
@@ -543,17 +608,26 @@ function renderTextLayerToContext(
         return;
       }
 
-      if (Math.abs(trackingPx) > 0.2 && line.length > 0) {
+      if ((Math.abs(trackingPx) > 0.2 || hasKerning) && line.length > 0) {
         const glyphs = Array.from(line);
-        const totalTrackW =
-          glyphs.reduce((acc, g) => acc + lCtx.measureText(g).width, 0) +
-          Math.max(0, glyphs.length - 1) * trackingPx;
+        let totalTrackW = 0;
+        for (let gi = 0; gi < glyphs.length; gi++) {
+          totalTrackW += lCtx.measureText(glyphs[gi]).width;
+          if (gi < glyphs.length - 1) {
+            const pairKey = `${glyphs[gi]}${glyphs[gi + 1]}`;
+            const kernPx = (layer.kerningPairs?.[pairKey] ?? 0) * scale;
+            totalTrackW += trackingPx + kernPx;
+          }
+        }
         measuredLineW = totalTrackW;
         let cursorX =
           align === 'center' ? tx - totalTrackW / 2 : align === 'right' ? tx - totalTrackW : tx;
-        for (const glyph of glyphs) {
+        for (let gi = 0; gi < glyphs.length; gi++) {
+          const glyph = glyphs[gi];
           drawGlyphWithOptionalStroke(glyph, cursorX, ly);
-          cursorX += lCtx.measureText(glyph).width + trackingPx;
+          const pairKey = gi < glyphs.length - 1 ? `${glyph}${glyphs[gi + 1]}` : '';
+          const kernPx = pairKey ? (layer.kerningPairs?.[pairKey] ?? 0) * scale : 0;
+          cursorX += lCtx.measureText(glyph).width + trackingPx + kernPx;
         }
       } else {
         drawGlyphWithOptionalStroke(line, tx, ly);
@@ -594,7 +668,25 @@ function applyLayerSmartFiltersAndWarp(
   const imgData = ctx.getImageData(0, 0, renderW, renderH);
   let buf: Uint8ClampedArray = new Uint8ClampedArray(imgData.data);
   if (hasFilters && layer.smartFilters) {
-    buf = applySmartFiltersBuffer(buf, renderW, renderH, layer.smartFilters);
+    const filtered = applySmartFiltersBuffer(buf, renderW, renderH, layer.smartFilters);
+    if (layer.filterMaskInverted) {
+      // Invert filter region to outer vignette/edge halo when filter mask is inverted
+      const cx = renderW * 0.5;
+      const cy = renderH * 0.5;
+      const maxR = Math.max(1, Math.hypot(cx, cy) * 0.65);
+      for (let y = 0; y < renderH; y++) {
+        for (let x = 0; x < renderW; x++) {
+          const p = (y * renderW + x) * 4;
+          const dist = Math.hypot(x - cx, y - cy);
+          const edgeBlend = Math.min(1, Math.max(0, (dist - maxR * 0.35) / (maxR * 0.65)));
+          buf[p] = Math.round(buf[p] * (1 - edgeBlend) + filtered[p] * edgeBlend);
+          buf[p + 1] = Math.round(buf[p + 1] * (1 - edgeBlend) + filtered[p + 1] * edgeBlend);
+          buf[p + 2] = Math.round(buf[p + 2] * (1 - edgeBlend) + filtered[p + 2] * edgeBlend);
+        }
+      }
+    } else {
+      buf = filtered;
+    }
   }
   if (hasMesh && layer.meshWarp) {
     buf = applyMeshWarpBuffer(buf, renderW, renderH, layer.meshWarp);
@@ -856,13 +948,101 @@ export async function renderDocumentToCanvas(
           lCtx.drawImage(paintImg, px, py, pw, ph);
         });
       } else if (layer.type === 'shape') {
-        renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+        // Check if this shape begins a live Compound Vector Boolean group with subsequent shapes
+        const nextLayer = ordered[idx + 1];
+        const hasBooleanFollowers =
+          nextLayer &&
+          isLayerEffectivelyVisible(nextLayer, layers) &&
+          nextLayer.type === 'shape' &&
+          Boolean(nextLayer.compoundBooleanOp);
+
+        if (hasBooleanFollowers) {
+          renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+          let endIdx = idx;
+          while (endIdx + 1 < ordered.length) {
+            const candidate = ordered[endIdx + 1];
+            if (
+              !isLayerEffectivelyVisible(candidate, layers) ||
+              candidate.type !== 'shape' ||
+              !candidate.compoundBooleanOp
+            ) {
+              break;
+            }
+            const opCanvas = acquireScratchCanvas(renderW, renderH);
+            try {
+              const opCtx = opCanvas.getContext('2d');
+              if (opCtx) {
+                const cRot = ((candidate.rotation ?? 0) * Math.PI) / 180;
+                const cDraw = (cx: number, cy: number, fn: () => void) => {
+                  if (Math.abs(cRot) > 0.001) {
+                    opCtx.save();
+                    opCtx.translate(cx, cy);
+                    opCtx.rotate(cRot);
+                    opCtx.translate(-cx, -cy);
+                    fn();
+                    opCtx.restore();
+                  } else {
+                    fn();
+                  }
+                };
+                renderShapeLayerToContext(opCtx, candidate, renderW, renderH, scale, cDraw);
+                const compOp: GlobalCompositeOperation =
+                  candidate.compoundBooleanOp === 'subtract'
+                    ? 'destination-out'
+                    : candidate.compoundBooleanOp === 'intersect'
+                      ? 'destination-in'
+                      : candidate.compoundBooleanOp === 'exclude'
+                        ? 'xor'
+                        : 'source-over';
+                lCtx.save();
+                lCtx.globalCompositeOperation = compOp;
+                lCtx.drawImage(opCanvas, 0, 0);
+                lCtx.restore();
+              }
+            } finally {
+              releaseScratchCanvas(opCanvas);
+            }
+            endIdx++;
+          }
+          idx = endIdx;
+        } else {
+          renderShapeLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated);
+        }
       } else if (layer.type === 'text' && layer.textContent) {
         renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated, savedPaths);
       }
 
       // Apply non-destructive Smart Filters & Envelope Mesh Warp
       applyLayerSmartFiltersAndWarp(layerCanvas, layer, renderW, renderH);
+
+      // Apply optional Artboard child clipping bounds
+      if (layer.artboardId && options.artboards?.length) {
+        const ab = options.artboards.find((a) => a.id === layer.artboardId);
+        if (ab && ab.clipChildren) {
+          const docW = Math.max(1, options.docWidth ?? width);
+          const docH = Math.max(1, options.docHeight ?? height);
+          const ax = (ab.x / docW) * renderW;
+          const ay = (ab.y / docH) * renderH;
+          const aw = (ab.width / docW) * renderW;
+          const ah = (ab.height / docH) * renderH;
+          const clipTmp = acquireScratchCanvas(renderW, renderH);
+          try {
+            const cCtx = clipTmp.getContext('2d');
+            if (cCtx) {
+              cCtx.drawImage(layerCanvas, 0, 0);
+              lCtx.clearRect(0, 0, renderW, renderH);
+              lCtx.save();
+              lCtx.beginPath();
+              lCtx.rect(ax, ay, aw, ah);
+              lCtx.clip();
+              lCtx.drawImage(clipTmp, 0, 0);
+              lCtx.restore();
+            }
+          } finally {
+            releaseScratchCanvas(clipTmp);
+          }
+        }
+      }
 
       // Apply layer mask if enabled (honoring Density & Feather)
       if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
@@ -969,6 +1149,12 @@ export async function renderDocumentToCanvas(
         applyCustomIccProfileToBuffer(d, options.customIccProfile);
       } else if (needsProof) {
         applyProofProfileToPixels(d, proofProfile);
+        applySoftProofIntentAndBpc(
+          d,
+          proofProfile,
+          options.softProofIntent ?? 'relative-colorimetric',
+          options.blackPointCompensation ?? true
+        );
       }
 
       if (needsChannelMask && channelVisibility) {

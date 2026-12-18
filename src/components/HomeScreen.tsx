@@ -1,18 +1,24 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronRight,
+  Copy,
   FolderOpen,
   Home,
   Image as ImageIcon,
   Images,
   LayoutTemplate,
   Lightbulb,
+  Pencil,
   Plus,
+  Search,
   Sparkles,
   Star,
+  Tag,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
@@ -140,6 +146,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
     openProjectRecord,
     deleteSavedProject,
     toggleProjectFavorite,
+    renameSavedProject,
+    duplicateSavedProject,
+    updateProjectTags,
     createNewDocument,
     importImageFiles,
     applyTemplateToDocument,
@@ -152,6 +161,32 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
 
   const [navSection, setNavSection] = useState<HomeNavSection>('home');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [vaultQuery, setVaultQuery] = useState('');
+  const [vaultSort, setVaultSort] = useState<'newest' | 'name' | 'favorites'>('newest');
+  const [vaultFilterMode, setVaultFilterMode] = useState<'all' | 'favorites'>('all');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState('');
+  const [taggingProjectId, setTaggingProjectId] = useState<string | null>(null);
+  const [newTagText, setNewTagText] = useState('');
+
+  const filteredVaultProjects = React.useMemo(() => {
+    const q = vaultQuery.trim().toLowerCase();
+    const list = savedProjects.filter((proj) => {
+      if (vaultFilterMode === 'favorites' && !proj.isFavorite) return false;
+      if (!q) return true;
+      const inName = proj.name.toLowerCase().includes(q);
+      const inTags = (proj.tags ?? []).some((t) => t.toLowerCase().includes(q));
+      return inName || inTags;
+    });
+    return [...list].sort((a, b) => {
+      if (vaultSort === 'name') return a.name.localeCompare(b.name);
+      if (vaultSort === 'favorites') {
+        const favDiff = Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite));
+        if (favDiff !== 0) return favDiff;
+      }
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  }, [savedProjects, vaultQuery, vaultSort, vaultFilterMode]);
 
   const launchTutorial = async (tut: StudioTutorial) => {
     const sample = SAMPLE_PHOTOS[tut.sampleIndex] ?? SAMPLE_PHOTOS[0];
@@ -548,11 +583,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
 
           {navSection === 'your-files' && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-lg font-display font-semibold">Your files</h1>
+                  <h1 className="text-lg font-display font-semibold">Local Project Vault</h1>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Projects saved locally in browser storage.
+                    Search, organize, tag, rename, and duplicate projects stored locally on this device.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -573,6 +608,57 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                 </div>
               </div>
 
+              {savedProjects.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-lg bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036]">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      aria-label="Search vault projects"
+                      value={vaultQuery}
+                      onChange={(e) => setVaultQuery(e.target.value)}
+                      placeholder="Search projects or tags..."
+                      className="w-full pl-8 pr-2.5 py-1.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+                  <select
+                    aria-label="Sort vault projects"
+                    value={vaultSort}
+                    onChange={(e) => setVaultSort(e.target.value as 'newest' | 'name' | 'favorites')}
+                    className="px-2.5 py-1.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-xs"
+                  >
+                    <option value="newest">Sort: Newest</option>
+                    <option value="name">Sort: Name</option>
+                    <option value="favorites">Sort: Favorites</option>
+                  </select>
+                  <div className="flex items-center rounded-md border border-zinc-200 dark:border-zinc-700 overflow-hidden text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setVaultFilterMode('all')}
+                      className={`px-2.5 py-1.5 ${
+                        vaultFilterMode === 'all'
+                          ? 'bg-sky-500 text-white font-semibold'
+                          : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      All ({savedProjects.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVaultFilterMode('favorites')}
+                      className={`px-2.5 py-1.5 flex items-center gap-1 ${
+                        vaultFilterMode === 'favorites'
+                          ? 'bg-amber-500 text-zinc-950 font-semibold'
+                          : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      <Star className="w-3 h-3" />
+                      Favorites
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {savedProjects.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-zinc-300 dark:border-[#38383e] bg-white/60 dark:bg-[#232326]/60 p-10 text-center space-y-3">
                   <FolderOpen className="w-8 h-8 text-zinc-400 mx-auto" />
@@ -581,58 +667,208 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                     Create a blank canvas, open an image from your computer, or explore the built-in sample photographs.
                   </p>
                 </div>
+              ) : filteredVaultProjects.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-zinc-300 dark:border-[#38383e] bg-white/60 dark:bg-[#232326]/60 p-8 text-center space-y-2">
+                  <div className="text-sm font-medium">No matching projects</div>
+                  <p className="text-xs text-zinc-500">
+                    Try clearing the search query or switching back to All projects.
+                  </p>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {savedProjects.map((proj) => (
-                    <div
-                      key={proj.id}
-                      className="rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036] hover:border-sky-500/80 transition-colors flex flex-col"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openProjectRecord(proj)}
-                        className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard text-left"
+                  {filteredVaultProjects.map((proj) => {
+                    const isRenaming = editingProjectId === proj.id;
+                    const isTagging = taggingProjectId === proj.id;
+                    const tags = proj.tags ?? [];
+                    return (
+                      <div
+                        key={proj.id}
+                        className="rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036] hover:border-sky-500/80 transition-colors flex flex-col"
                       >
-                        <img
-                          src={proj.originalDataUrl}
-                          alt={proj.name}
-                          className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
-                        />
-                      </button>
-                      <div className="p-3 flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => openProjectRecord(proj)}
-                          className="text-left min-w-0 flex-1"
+                          className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard text-left relative"
                         >
-                          <div className="text-xs font-semibold truncate">{proj.name}</div>
-                          <div className="text-[11px] text-zinc-500 font-mono-nums">
-                            {proj.width} × {proj.height} · {proj.layers.length} layers
-                          </div>
+                          <img
+                            src={proj.originalDataUrl}
+                            alt={proj.name}
+                            className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
+                          />
                         </button>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => toggleProjectFavorite(proj.id)}
-                            title="Toggle Favorite"
-                            className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-[#323237] ${
-                              proj.isFavorite ? 'text-amber-400' : 'text-zinc-400'
-                            }`}
-                          >
-                            <Star className="w-3.5 h-3.5" fill={proj.isFavorite ? 'currentColor' : 'none'} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteSavedProject(proj.id)}
-                            title="Delete Saved Project"
-                            className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                          <div>
+                            {isRenaming ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const trimmed = editingProjectName.trim();
+                                  if (trimmed) {
+                                    renameSavedProject(proj.id, trimmed);
+                                  }
+                                  setEditingProjectId(null);
+                                }}
+                                className="flex items-center gap-1"
+                              >
+                                <input
+                                  type="text"
+                                  aria-label={`Rename ${proj.name}`}
+                                  autoFocus
+                                  value={editingProjectName}
+                                  onChange={(e) => setEditingProjectName(e.target.value)}
+                                  className="flex-1 min-w-0 px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-sky-500 text-xs"
+                                />
+                                <button
+                                  type="submit"
+                                  title="Save Name"
+                                  aria-label="Save project name"
+                                  className="p-1 rounded bg-sky-500 text-white hover:bg-sky-400"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Cancel Rename"
+                                  onClick={() => setEditingProjectId(null)}
+                                  className="p-1 rounded text-zinc-400 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openProjectRecord(proj)}
+                                className="text-left min-w-0 w-full"
+                              >
+                                <div className="text-xs font-semibold truncate">{proj.name}</div>
+                                <div className="text-[11px] text-zinc-500 font-mono-nums">
+                                  {proj.width} × {proj.height} · {proj.layers.length} layers
+                                </div>
+                              </button>
+                            )}
+
+                            {tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1.5">
+                                {tags.map((t) => (
+                                  <span
+                                    key={t}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-600 dark:text-zinc-300"
+                                  >
+                                    #{t}
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove tag ${t}`}
+                                      onClick={() =>
+                                        updateProjectTags(
+                                          proj.id,
+                                          tags.filter((x) => x !== t)
+                                        )
+                                      }
+                                      className="hover:text-rose-500"
+                                    >
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {isTagging && (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  const cleaned = newTagText.trim().replace(/^#/, '');
+                                  if (cleaned && !tags.includes(cleaned)) {
+                                    updateProjectTags(proj.id, [...tags, cleaned]);
+                                  }
+                                  setNewTagText('');
+                                  setTaggingProjectId(null);
+                                }}
+                                className="flex items-center gap-1 mt-1.5"
+                              >
+                                <input
+                                  type="text"
+                                  aria-label={`Add tag to ${proj.name}`}
+                                  autoFocus
+                                  placeholder="Tag name..."
+                                  value={newTagText}
+                                  onChange={(e) => setNewTagText(e.target.value)}
+                                  className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-[11px]"
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-1.5 py-0.5 rounded bg-amber-500 text-zinc-950 text-[10px] font-semibold"
+                                >
+                                  Add
+                                </button>
+                              </form>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingProjectId(proj.id);
+                                  setEditingProjectName(proj.name);
+                                }}
+                                title="Rename Project"
+                                aria-label={`Start rename ${proj.name}`}
+                                className="p-1 rounded text-zinc-400 hover:text-sky-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void duplicateSavedProject(proj.id)}
+                                title="Duplicate Project"
+                                aria-label={`Duplicate ${proj.name}`}
+                                className="p-1 rounded text-zinc-400 hover:text-emerald-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTaggingProjectId(isTagging ? null : proj.id);
+                                  setNewTagText('');
+                                }}
+                                title="Add Tag"
+                                aria-label={`Tag ${proj.name}`}
+                                className="p-1 rounded text-zinc-400 hover:text-amber-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                              >
+                                <Tag className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleProjectFavorite(proj.id)}
+                                title="Toggle Favorite"
+                                aria-label={`Favorite ${proj.name}`}
+                                className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-[#323237] ${
+                                  proj.isFavorite ? 'text-amber-400' : 'text-zinc-400'
+                                }`}
+                              >
+                                <Star className="w-3.5 h-3.5" fill={proj.isFavorite ? 'currentColor' : 'none'} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteSavedProject(proj.id)}
+                                title="Delete Saved Project"
+                                aria-label={`Delete ${proj.name}`}
+                                className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

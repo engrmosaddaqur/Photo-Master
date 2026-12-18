@@ -193,6 +193,73 @@ export const ICC_PROOF_PROFILE_LABELS: Record<ProofProfile, string> = {
   'cmyk-swop': 'CMYK US Web Coated (SWOP v2)',
 };
 
+export const SOFT_PROOF_INTENT_LABELS: Record<
+  'perceptual' | 'relative-colorimetric' | 'saturation' | 'absolute-colorimetric',
+  string
+> = {
+  perceptual: 'Perceptual',
+  'relative-colorimetric': 'Relative Colorimetric',
+  saturation: 'Saturation',
+  'absolute-colorimetric': 'Absolute Colorimetric',
+};
+
+/**
+ * Applies ICC Soft-Proof Rendering Intent + Black Point Compensation (BPC)
+ * over a pre-proofed RGBA pixel buffer.
+ */
+export function applySoftProofIntentAndBpc(
+  d: Uint8ClampedArray,
+  profile: ProofProfile,
+  intent: 'perceptual' | 'relative-colorimetric' | 'saturation' | 'absolute-colorimetric' = 'relative-colorimetric',
+  blackPointCompensation = true
+): void {
+  if (profile === 'srgb' && intent === 'relative-colorimetric' && blackPointCompensation) return;
+  const isCmyk = profile === 'cmyk-sim' || profile === 'cmyk-swop';
+  const bpcFloor = blackPointCompensation ? 0 : isCmyk ? 18 : 6;
+  const bpcScale = (255 - bpcFloor) / 255;
+
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i];
+    let g = d[i + 1];
+    let b = d[i + 2];
+
+    // Black Point Compensation lifts crushed print shadows back to perceptual neutrality when enabled
+    if (blackPointCompensation && isCmyk) {
+      r = Math.max(0, Math.min(255, Math.round((r - 14) * (255 / 241))));
+      g = Math.max(0, Math.min(255, Math.round((g - 14) * (255 / 241))));
+      b = Math.max(0, Math.min(255, Math.round((b - 14) * (255 / 241))));
+    } else if (!blackPointCompensation && bpcFloor > 0) {
+      r = Math.round(bpcFloor + r * bpcScale);
+      g = Math.round(bpcFloor + g * bpcScale);
+      b = Math.round(bpcFloor + b * bpcScale);
+    }
+
+    if (intent === 'perceptual') {
+      // Smoothly compress highlights and midtone contrast to preserve tonal gradations
+      const lum = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
+      const shoulder = lum > 0.78 ? 1 - (lum - 0.78) * 0.16 : 1;
+      r = Math.max(0, Math.min(255, Math.round(r * shoulder + (lum * 255 - r) * 0.05)));
+      g = Math.max(0, Math.min(255, Math.round(g * shoulder + (lum * 255 - g) * 0.05)));
+      b = Math.max(0, Math.min(255, Math.round(b * shoulder + (lum * 255 - b) * 0.05)));
+    } else if (intent === 'saturation') {
+      // Boost chroma purity for charts/illustrations at expense of strict colorimetric accuracy
+      const avg = (r + g + b) / 3;
+      r = Math.max(0, Math.min(255, Math.round(avg + (r - avg) * 1.18)));
+      g = Math.max(0, Math.min(255, Math.round(avg + (g - avg) * 1.18)));
+      b = Math.max(0, Math.min(255, Math.round(avg + (b - avg) * 1.18)));
+    } else if (intent === 'absolute-colorimetric') {
+      // Simulate unadapted warm press paper white point (~D50/newsprint tint)
+      r = Math.max(0, Math.min(255, Math.round(r * 0.99)));
+      g = Math.max(0, Math.min(255, Math.round(g * 0.975)));
+      b = Math.max(0, Math.min(255, Math.round(b * 0.925)));
+    }
+
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+  }
+}
+
 /**
  * Evaluates a parsed ICC 3D CLUT (via trilinear interpolation) or 3x3 chromaticity matrix
  * directly over an RGBA pixel buffer.

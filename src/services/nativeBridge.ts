@@ -168,3 +168,91 @@ export async function saveNativeBinaryOrDownload(
 
   return saveBlobUniversally(blob, suggestedName);
 }
+
+export async function readPwaShareTargetFiles(): Promise<File[]> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('share-target') !== '1' || typeof caches === 'undefined') {
+      return [];
+    }
+    const cache = await caches.open('pmaster-share-target');
+    const keys = await cache.keys();
+    const files: File[] = [];
+    for (const req of keys) {
+      const resp = await cache.match(req);
+      if (!resp) continue;
+      const blob = await resp.blob();
+      const rawName = decodeURIComponent(req.url.split('/').pop() || 'shared-photo.png');
+      files.push(new File([blob], rawName, { type: blob.type || 'image/png' }));
+      await cache.delete(req);
+    }
+    url.searchParams.delete('share-target');
+    window.history.replaceState({}, '', url.toString());
+    return files;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Subscribes to native desktop CLI launches, Android Capacitor appUrlOpen intents,
+ * and PWA Web Share Target payloads so shared photos/projects open directly in studio.
+ */
+export function registerNativeDeepLinkHandler(onFiles: (files: File[]) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let disposed = false;
+
+  void readPwaShareTargetFiles().then((files) => {
+    if (!disposed && files.length > 0) onFiles(files);
+  });
+
+  const w = window as unknown as {
+    Capacitor?: {
+      Plugins?: {
+        App?: {
+          addListener?: (
+            event: string,
+            cb: (payload: { url?: string }) => void
+          ) => Promise<{ remove: () => void }> | { remove: () => void };
+        };
+      };
+    };
+  };
+
+  let capRemove: (() => void) | null = null;
+  const appPlugin = w.Capacitor?.Plugins?.App;
+  if (appPlugin?.addListener) {
+    try {
+      const maybePromise = appPlugin.addListener('appUrlOpen', async (payload) => {
+        if (disposed || !payload?.url) return;
+        try {
+          if (payload.url.startsWith('data:') || payload.url.startsWith('blob:') || payload.url.startsWith('http')) {
+            const resp = await fetch(payload.url);
+            const blob = await resp.blob();
+            const fileName = payload.url.split('/').pop()?.split('?')[0] || 'shared-image.png';
+            onFiles([new File([blob], fileName, { type: blob.type || 'image/png' })]);
+          }
+        } catch {
+          // ignore unreadable intent payload
+        }
+      });
+      if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
+        void (maybePromise as Promise<{ remove: () => void }>).then((handle) => {
+          if (disposed) handle.remove();
+          else capRemove = handle.remove;
+        });
+      } else if (maybePromise && 'remove' in maybePromise) {
+        capRemove = maybePromise.remove;
+      }
+    } catch {
+      // Capacitor App plugin not installed in web build
+    }
+  }
+
+  return () => {
+    disposed = true;
+    capRemove?.();
+  };
+}
+

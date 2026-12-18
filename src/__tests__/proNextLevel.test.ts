@@ -13,11 +13,14 @@ import {
 import {
   decodeOpenExrBuffer,
   decodeTiffBuffer,
+  encodeDocumentToPsd,
+  encodeDocumentToSvg,
   encodeRgbaTo16BitTiff,
   encodeRgbaToOpenExr,
   float16BitsToFloat32,
   float32ToFloat16Bits,
   parseIccProfileBinary,
+  parsePsdToDocument,
 } from '../services/proFormats';
 import {
   applyCustomIccProfileToBuffer,
@@ -54,10 +57,23 @@ import {
   removeLocalNeuralModel,
 } from '../services/localNeuralModels';
 import {
+  applySoftProofIntentAndBpc,
   applyAmHalftoneScreenBuffer,
   isolateCmykPlateBuffer,
   rgbToLab,
 } from '../services/colorManagement';
+import {
+  applyPoissonSeamlessBlendBuffer,
+  computeEdgeAwareQuickSelectionMask,
+  extractPaletteFromRgbaBuffer,
+} from '../services/pixelTools';
+import { DirtyTileCache } from '../services/tileCanvasEngine';
+import {
+  clearCrashRecoverySnapshot,
+  loadCrashRecoverySnapshot,
+  saveCrashRecoverySnapshot,
+} from '../services/opfsStorage';
+import { buildCompositeMockupGroup, MOCKUP_MODEL_OPTIONS } from '../services/mockup3dEngine';
 import {
   applyLensfunOpticsToBuffer,
   demosaicXTrans6x6,
@@ -78,7 +94,29 @@ import {
 import {
   detectNativeHostKind,
   hasNativeDesktopFs,
+  registerNativeDeepLinkHandler,
 } from '../services/nativeBridge';
+import {
+  bezierAnchorsToSvgPathD,
+  computeVerticesBoundingBox,
+  convertShapeLayerToVertices,
+  deleteVertexAt,
+  findClosestSegmentForInsert,
+  hitTestVertexOrHandle,
+  insertVertexAtSegment,
+  moveVertexOrHandle,
+  toggleVertexCusp,
+} from '../services/vertexGeometry';
+import {
+  getUnifiedPipelineManifest,
+  selectOptimalPipelineBackend,
+} from '../preset-engine/pipelineRegistry';
+import {
+  applySmartFiltersInWorkerAsync,
+  blendTileInWorkerAsync,
+} from '../layers/compositorWorkerClient';
+import { buildFrameSampleTimestamps } from '../components/VideoExtractModal';
+import { computeAspectGuideBox } from '../components/CameraCaptureModal';
 import {
   BUILTIN_WORKSPACE_LAYOUTS,
   computeDockDropZone,
@@ -90,7 +128,7 @@ import {
   snapDockDimension,
   snapFloatingPanelPosition,
 } from '../services/workspaceLayout';
-import { LayerItem } from '../types/editor';
+import { LayerItem, PhotoDocument } from '../types/editor';
 
 function makeTestRgba(w: number, h: number, r = 180, g = 135, b = 110): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(w * h * 4);
@@ -666,5 +704,364 @@ describe('Next-Level Photoshop Core Engines', () => {
     expect(restored.name).toBe('Color & Prepress');
     expect(restored.leftDockTabs).toContain('color');
     expect(normalizeWorkspaceLayout({ name: 'Legacy V1', rightPanelTab: 'history' }).rightDockWidth).toBe(320);
+  });
+
+  it('tracks localized dirty tile LRU cache, applies soft-proof intents/BPC & persists local crash recovery snapshots', async () => {
+    const cache = new DirtyTileCache(1024, 1024, 256, 32);
+    expect(cache.getStats().totalTiles).toBe(16);
+    expect(cache.getStats().dirtyCount).toBe(16);
+
+    for (let ty = 0; ty < 4; ty++) {
+      for (let tx = 0; tx < 4; tx++) {
+        cache.markTileClean(tx, ty);
+      }
+    }
+    expect(cache.isTileDirty(0, 0)).toBe(false);
+    cache.invalidateRegion({ x: 0.05, y: 0.05, width: 0.1, height: 0.1 });
+    expect(cache.isTileDirty(0, 0)).toBe(true);
+    expect(cache.isTileDirty(3, 3)).toBe(false);
+    expect(cache.getStats().cacheHitRatio).toBeGreaterThan(0);
+
+    // Soft-Proof Rendering Intent + BPC
+    const satBuf = makeTestRgba(4, 4, 240, 60, 40);
+    const satOut = new Uint8ClampedArray(satBuf);
+    applySoftProofIntentAndBpc(satOut, 'cmyk-swop', 'saturation', false);
+    expect(satOut[0]).not.toBe(satBuf[0]);
+    const absDark = makeTestRgba(2, 2, 0, 0, 0);
+    applySoftProofIntentAndBpc(absDark, 'cmyk-sim', 'absolute-colorimetric', false);
+    expect(absDark[2]).toBeGreaterThan(0); // paper-point black lift without BPC
+
+    // Crash-Recovery OPFS/localStorage/memory snapshot round-trip
+    await clearCrashRecoverySnapshot();
+    const doc: PhotoDocument = {
+      id: 'crash-doc-1',
+      name: 'editorial-draft.pmaster',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1200,
+      height: 800,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: [
+        {
+          id: 'l-base',
+          name: 'Background',
+          type: 'image',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+        },
+      ],
+      selectedLayerId: 'l-base',
+      crop: null,
+      history: [],
+      historyIndex: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const saved = await saveCrashRecoverySnapshot(doc);
+    expect(saved.docId).toBe('crash-doc-1');
+    const loaded = await loadCrashRecoverySnapshot();
+    expect(loaded?.docName).toBe('editorial-draft.pmaster');
+    await clearCrashRecoverySnapshot();
+    expect(await loadCrashRecoverySnapshot()).toBeNull();
+  });
+
+  it('performs Poisson gradient-domain seamless blend, edge-aware Quick Selection, and 8-color median-cut palette extraction', () => {
+    const w = 16;
+    const h = 16;
+    const target = makeTestRgba(w, h, 80, 95, 115);
+    const patch = makeTestRgba(w, h, 180, 170, 160);
+    const blended = applyPoissonSeamlessBlendBuffer(target, patch, w, h, {
+      minX: 3,
+      maxX: 12,
+      minY: 3,
+      maxY: 12,
+      iterations: 8,
+    });
+    // Center of solved patch adopts ambient lighting closer to target boundary
+    const centerIdx = (8 * w + 8) * 4;
+    expect(blended[centerIdx]).toBeLessThan(patch[centerIdx]);
+    expect(blended[centerIdx]).toBeGreaterThanOrEqual(75);
+
+    // Split image left=dark blue, right=bright orange -> Quick Selection inside left stays left of high Sobel edge
+    const splitImg = makeTestRgba(16, 16, 20, 40, 120);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 8; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        splitImg[i] = 240;
+        splitImg[i + 1] = 150;
+        splitImg[i + 2] = 30;
+      }
+    }
+    const qs = computeEdgeAwareQuickSelectionMask(splitImg, 16, 16, 3, 8, 8, 35);
+    expect(qs.pixelCount).toBeGreaterThan(8);
+    expect(qs.mask[8 * 16 + 13]).toBe(0); // stopped before bright orange side
+
+    // Median-cut 8-color palette
+    const paletteSrc = makeTestRgba(16, 16, 240, 30, 50);
+    for (let i = 0; i < 64; i++) {
+      paletteSrc[i * 4] = 20;
+      paletteSrc[i * 4 + 1] = 180;
+      paletteSrc[i * 4 + 2] = 220;
+    }
+    const swatches = extractPaletteFromRgbaBuffer(paletteSrc, 16, 16, 8);
+    expect(swatches.length).toBeGreaterThanOrEqual(2);
+    expect(swatches.length).toBeLessThanOrEqual(8);
+    expect(swatches.every((s) => s.startsWith('#'))).toBe(true);
+  });
+
+  it('round-trips Groups, User Masks, Adjustment, Vector Gradient & OpenType metadata in binary PSD + SVG, and builds 3D mockup rigs', async () => {
+    const w = 8;
+    const h = 8;
+    const flat = makeTestRgba(w, h, 210, 180, 140);
+    const maskPixels = new Uint8ClampedArray(w * h).fill(200);
+    const psdBlob = encodeDocumentToPsd(w, h, flat, [
+      {
+        id: 'grp-brand',
+        name: 'Brand Folder',
+        layerType: 'group',
+        width: w,
+        height: h,
+        pixels: new Uint8ClampedArray(w * h * 4),
+        opacity: 100,
+        visible: true,
+        blendMode: 'source-over',
+      },
+      {
+        name: 'Gradient Crest',
+        layerType: 'shape',
+        parentId: 'grp-brand',
+        width: w,
+        height: h,
+        pixels: makeTestRgba(w, h, 245, 158, 11),
+        maskPixels,
+        opacity: 90,
+        visible: true,
+        blendMode: 'source-over',
+        shapeMeta: {
+          shapeKind: 'rounded',
+          fillColor: '#f59e0b',
+          shapeGradient: {
+            type: 'linear',
+            angleDeg: 45,
+            stops: [
+              { offset: 0, color: '#f59e0b' },
+              { offset: 1, color: '#ef4444' },
+            ],
+          },
+          strokeProfile: 'taper-ends',
+          compoundBooleanOp: 'unite',
+        },
+      },
+      {
+        name: 'Editorial Headline',
+        layerType: 'text',
+        width: w,
+        height: h,
+        pixels: makeTestRgba(w, h, 255, 255, 255),
+        opacity: 100,
+        visible: true,
+        blendMode: 'source-over',
+        textMeta: {
+          content: 'Studio fi fl',
+          fontSize: 48,
+          openTypeLigatures: true,
+          stylisticSet: 'small-caps',
+        },
+      },
+      {
+        name: 'Curves Grade',
+        layerType: 'adjustment',
+        width: w,
+        height: h,
+        pixels: new Uint8ClampedArray(w * h * 4),
+        opacity: 85,
+        visible: true,
+        blendMode: 'source-over',
+        adjustmentParams: { exposure: 0.45 },
+      },
+    ]);
+
+    const parsed = await parsePsdToDocument(await psdBlob.arrayBuffer(), 'studio-roundtrip.psd');
+    expect(parsed.width).toBe(w);
+    expect(parsed.layers.some((l) => l.type === 'group' && l.name === 'Brand Folder')).toBe(true);
+    const parsedShape = parsed.layers.find((l) => l.name === 'Gradient Crest');
+    expect(parsedShape?.type).toBe('shape');
+    expect(parsedShape?.shapeGradient?.type).toBe('linear');
+    expect(parsedShape?.strokeProfile).toBe('taper-ends');
+    expect(parsedShape?.maskDataUrl).toBeTruthy();
+    const parsedText = parsed.layers.find((l) => l.name === 'Editorial Headline');
+    expect(parsedText?.type).toBe('text');
+    expect(parsedText?.openTypeLigatures).toBe(true);
+    expect(parsedText?.stylisticSet).toBe('small-caps');
+    const parsedAdj = parsed.layers.find((l) => l.name === 'Curves Grade');
+    expect(parsedAdj?.type).toBe('adjustment');
+    expect(parsedAdj?.adjustmentParams?.exposure).toBeCloseTo(0.45, 2);
+
+    // SVG export includes <linearGradient> & font-variant OpenType attributes
+    const svgBlob = encodeDocumentToSvg(
+      {
+        id: 'svg-doc',
+        name: 'vector.pmaster',
+        originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        width: 800,
+        height: 600,
+        activePresetId: null,
+        presetIntensity: 100,
+        manualAdjustments: {},
+        layers: [
+          {
+            id: 's1',
+            name: 'Banner',
+            type: 'shape',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+            x: 0.1,
+            y: 0.1,
+            width: 0.4,
+            height: 0.3,
+            shapeKind: 'rounded',
+            shapeGradient: {
+              type: 'linear',
+              angleDeg: 90,
+              stops: [
+                { offset: 0, color: '#38bdf8' },
+                { offset: 1, color: '#6366f1' },
+              ],
+            },
+          },
+          {
+            id: 't1',
+            name: 'Headline',
+            type: 'text',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            blendMode: 'source-over',
+            x: 0.5,
+            y: 0.5,
+            textContent: 'fi fl Craft',
+            openTypeLigatures: true,
+            stylisticSet: 'small-caps',
+          },
+        ],
+        selectedLayerId: 's1',
+        crop: null,
+        history: [],
+        historyIndex: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      },
+      'data:image/png;base64,iVBORw0KGgo='
+    );
+    const svgText = await svgBlob.text();
+    expect(svgText).toContain('<linearGradient');
+    expect(svgText).toContain('common-ligatures');
+    expect(svgText).toContain('font-variant-caps:small-caps');
+
+    // 3D Product Mockup composite group builder builds all 5 models cleanly
+    for (const modelOpt of MOCKUP_MODEL_OPTIONS) {
+      const grp = buildCompositeMockupGroup(modelOpt.id, 'satin-print', null, 1.5, '#27272a');
+      expect(grp.children.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('converts shapes to editable Bezier vertices, splits via De Casteljau, mirrors/breaks handles, and deletes vertices', () => {
+    const circleLayer: LayerItem = {
+      id: 'sh-circle',
+      name: 'Circle Shape',
+      type: 'shape',
+      visible: true,
+      locked: false,
+      opacity: 100,
+      blendMode: 'source-over',
+      shapeKind: 'circle',
+      x: 0.2,
+      y: 0.2,
+      width: 0.4,
+      height: 0.4,
+    };
+
+    const pts = convertShapeLayerToVertices(circleLayer);
+    expect(pts.length).toBe(4);
+    expect(pts[0].cusp).toBe(false);
+
+    // Hit test top anchor (0.4, 0.2)
+    const hit = hitTestVertexOrHandle(pts, 0.4, 0.2, 0.03);
+    expect(hit).toEqual(expect.objectContaining({ kind: 'vertex', index: 0 }));
+
+    // Dragging an out-handle on smooth anchor mirrors in-handle automatically
+    const movedMirror = moveVertexOrHandle(pts, 0, 'out', 0.55, 0.18, { altBreakSymmetry: false });
+    expect(movedMirror[0].outX).toBeCloseTo(0.55, 3);
+    expect(movedMirror[0].inX).toBeCloseTo(0.25, 3);
+
+    // Alt-drag breaks handle symmetry
+    const movedAlt = moveVertexOrHandle(pts, 0, 'out', 0.58, 0.15, { altBreakSymmetry: true });
+    expect(movedAlt[0].outX).toBeCloseTo(0.58, 3);
+    expect(movedAlt[0].inX).toBeCloseTo(pts[0].inX!, 3);
+
+    // Shift-45 snap constrains handle angle to 45 deg increments
+    const snapped = moveVertexOrHandle(pts, 0, 'out', 0.5, 0.29, { shiftSnap45: true });
+    expect(Math.abs((snapped[0].outX! - snapped[0].x) - (snapped[0].outY! - snapped[0].y))).toBeLessThan(0.01);
+
+    // De Casteljau segment insert increases vertex count from 4 to 5
+    const segHit = findClosestSegmentForInsert(pts, true, 0.55, 0.25, 0.2);
+    expect(segHit).not.toBeNull();
+    const inserted = insertVertexAtSegment(pts, 0, 0.5, true);
+    expect(inserted.vertices.length).toBe(5);
+    expect(inserted.insertedIndex).toBe(1);
+
+    // Toggle cusp -> sharp corner clears handles, toggle again restores smooth chord tangents
+    const toggledCorner = toggleVertexCusp(inserted.vertices, 1);
+    expect(toggledCorner[1].cusp).toBe(true);
+    expect(toggledCorner[1].outX).toBeUndefined();
+    const toggledSmooth = toggleVertexCusp(toggledCorner, 1);
+    expect(toggledSmooth[1].cusp).toBe(false);
+    expect(toggledSmooth[1].outX).toBeDefined();
+
+    // Delete vertex safely
+    const reduced = deleteVertexAt(inserted.vertices, 1, true);
+    expect(reduced.length).toBe(4);
+
+    // SVG path generation and bounding box
+    const svgD = bezierAnchorsToSvgPathD(pts, true, 1000, 1000);
+    expect(svgD).toContain('M ');
+    expect(svgD).toContain(' C ');
+    expect(svgD).toContain(' Z');
+    const bbox = computeVerticesBoundingBox(pts);
+    expect(bbox.width).toBeCloseTo(0.4, 2);
+  });
+
+  it('exposes unified shader pipeline registry, worker tile/filter fallbacks, viewfinder guides & video timestamps', async () => {
+    const manifest = getUnifiedPipelineManifest();
+    expect(manifest.stages.length).toBeGreaterThanOrEqual(8);
+    expect(['webgpu', 'webgl2', 'offscreen-worker', 'cpu']).toContain(selectOptimalPipelineBackend());
+
+    const base = makeTestRgba(4, 4, 100, 120, 140);
+    const top = makeTestRgba(4, 4, 200, 80, 60);
+    const blended = await blendTileInWorkerAsync(base, top, 4, 4, 'multiply', 0.5);
+    expect(blended.buffer.length).toBe(base.length);
+    expect(['offscreen-worker', 'cpu']).toContain(blended.backend);
+
+    const filtered = await applySmartFiltersInWorkerAsync(base, 4, 4, [
+      { id: 'sf-1', kind: 'gaussian-blur', enabled: true, amount: 40, radius: 3 },
+    ]);
+    expect(filtered.buffer.length).toBe(base.length);
+
+    const guideBox = computeAspectGuideBox(1600, 900, '4:5');
+    expect(guideBox).toEqual({ x: 440, y: 0, width: 720, height: 900 });
+    expect(computeAspectGuideBox(1600, 900, 'free')).toBeNull();
+
+    const stamps = buildFrameSampleTimestamps(1.0, 4.0, 4);
+    expect(stamps).toEqual([1, 2, 3, 4]);
+
+    // Deep-link unregisters cleanly
+    const unsub = registerNativeDeepLinkHandler(() => {});
+    expect(typeof unsub).toBe('function');
+    unsub();
   });
 });

@@ -2,6 +2,8 @@ import { applyPixelPipeline } from '../preset-engine/engine';
 import { PresetParameters, ResolutionEnhanceOptions, SelectionRect } from '../types/editor';
 import {
   applyOutputSharpenBuffer,
+  applyPoissonSeamlessBlendBuffer,
+  computeEdgeAwareQuickSelectionMask,
   computeSelectAndMaskBuffer,
   enhanceResolutionBuffer,
   eraseBackgroundStrokeBuffer,
@@ -182,6 +184,27 @@ export type WorkerOpRequest =
       opacity: number;
       flow: number;
       brushColorRgb: [number, number, number];
+    }
+  | {
+      type: 'poisson-heal';
+      jobId: number;
+      buffer: ArrayBuffer;
+      targetPixels: ArrayBuffer;
+      mask: ArrayBuffer;
+      width: number;
+      height: number;
+      iterations?: number;
+    }
+  | {
+      type: 'quick-select';
+      jobId: number;
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+      seedX: number;
+      seedY: number;
+      tolerance?: number;
+      edgeWeight?: number;
     };
 
 export interface PipelineWorkerResponse {
@@ -374,6 +397,34 @@ self.onmessage = (event: MessageEvent<WorkerOpRequest>) => {
       req.brushColorRgb
     );
     const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'poisson-heal') {
+    const processed = applyPoissonSeamlessBlendBuffer(
+      src,
+      new Uint8ClampedArray(req.targetPixels),
+      req.width,
+      req.height,
+      { iterations: req.iterations }
+    );
+    const outBuf = new Uint8ClampedArray(processed).buffer;
+    postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
+    return;
+  }
+
+  if (req.type === 'quick-select') {
+    const result = computeEdgeAwareQuickSelectionMask(
+      src,
+      req.width,
+      req.height,
+      req.seedX,
+      req.seedY,
+      req.tolerance,
+      req.edgeWeight
+    );
+    const outBuf = new Uint8Array(result.mask).buffer;
     postWorkerResponse({ jobId: req.jobId, buffer: outBuf }, [outBuf]);
     return;
   }

@@ -30,6 +30,40 @@ export type WorkspaceArrangement = 'single' | 'split-vertical';
 
 export type ProofProfile = 'srgb' | 'display-p3' | 'adobe-rgb' | 'prophoto-rgb' | 'cmyk-sim' | 'cmyk-swop';
 
+export type SoftProofIntent =
+  | 'perceptual'
+  | 'relative-colorimetric'
+  | 'saturation'
+  | 'absolute-colorimetric';
+
+export interface ColorSamplerProbe {
+  id: string;
+  label: string;
+  x: number; // normalized 0..1
+  y: number;
+  hex: string;
+  rgb: [number, number, number];
+}
+
+export interface GradientStop {
+  offset: number; // 0..1
+  color: string;
+}
+
+export interface ShapeGradientConfig {
+  enabled?: boolean;
+  type: 'solid' | 'linear' | 'radial';
+  angleDeg: number; // 0..360
+  stops: GradientStop[];
+}
+
+export interface CrashRecoverySnapshot {
+  savedAt: number;
+  docId: string;
+  docName: string;
+  document: PhotoDocument;
+}
+
 export type AppLanguage = 'en' | 'bn' | 'es' | 'ar';
 
 export type PressureCurveMode = 'linear' | 'soft' | 'firm';
@@ -42,6 +76,7 @@ export interface ArtboardItem {
   width: number;
   height: number;
   backgroundColor?: string;
+  clipChildren?: boolean;
 }
 
 export type TextWarpMode = 'none' | 'arc' | 'wave' | 'flag';
@@ -202,6 +237,7 @@ export interface SmartFilterItem {
   enabled: boolean;
   amount: number; // 0..100
   radius?: number; // px (1..60)
+  maskInverted?: boolean;
 }
 
 export interface MeshWarpGrid {
@@ -478,6 +514,8 @@ export interface LayerItem {
   textWarpAmount?: number; // -100 to 100
   baselineShift?: number; // px offset (-40 to 40)
   openTypeLigatures?: boolean;
+  stylisticSet?: 'normal' | 'small-caps' | 'all-small' | 'tabular-nums';
+  kerningPairs?: Record<string, number>;
   textPathId?: string;
   x?: number;
   y?: number;
@@ -486,16 +524,25 @@ export interface LayerItem {
   // Shape properties
   shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line' | 'polygon';
   fillColor?: string;
+  shapeGradient?: ShapeGradientConfig;
   strokeColor?: string;
   strokeWidth?: number;
   strokeAlign?: 'center' | 'inside' | 'outside';
+  strokeProfile?: 'uniform' | 'taper-ends' | 'pressure';
   shapeCornerRadius?: number;
   shapeDashed?: boolean;
+  compoundBooleanOp?: 'unite' | 'subtract' | 'intersect' | 'exclude';
+  // Editable per-vertex Bezier control points (normalized 0..1 document coordinates)
+  shapeVertices?: BezierAnchor[];
+  shapeClosed?: boolean;
+  artboardId?: string;
   // Smart Object non-destructive preservation, nested sub-doc & Smart Filters stack
   isSmartObject?: boolean;
   smartOriginalDataUrl?: string;
   smartObjectDoc?: SmartObjectPayload;
   smartFilters?: SmartFilterItem[];
+  filterMaskDataUrl?: string;
+  filterMaskInverted?: boolean;
   meshWarp?: MeshWarpGrid | null;
   // Photoshop Blend If range clipping
   blendIf?: BlendIfConfig;
@@ -593,6 +640,7 @@ export interface BezierAnchor {
   inY?: number;
   outX?: number;
   outY?: number;
+  cusp?: boolean;
 }
 
 export interface VectorPathItem {
@@ -696,6 +744,7 @@ export interface PhotoDocument {
   updatedAt: number;
   isFavorite?: boolean;
   isDraft?: boolean;
+  tags?: string[];
   dpi?: number;
   displayUnit?: DocumentUnit;
   bitDepth?: ColorBitDepth;

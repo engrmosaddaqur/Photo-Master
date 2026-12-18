@@ -23,6 +23,8 @@ export const MultiPhotoMergeModal: React.FC = () => {
     activeDoc,
     documents,
     openDevelopedRawDocument,
+    cameraBracketPhotos,
+    setCameraBracketPhotos,
     showToast,
   } = useEditor();
 
@@ -42,6 +44,12 @@ export const MultiPhotoMergeModal: React.FC = () => {
       setMergedPreview(null);
       return;
     }
+    if (cameraBracketPhotos.length > 0) {
+      setMode('hdr');
+      setFrames(cameraBracketPhotos);
+      setCameraBracketPhotos([]);
+      return;
+    }
     if (frames.length === 0 && activeDoc) {
       setFrames([
         {
@@ -52,7 +60,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
       ]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [multiMergeModalOpen]);
+  }, [multiMergeModalOpen, cameraBracketPhotos]);
 
   if (!multiMergeModalOpen) return null;
 

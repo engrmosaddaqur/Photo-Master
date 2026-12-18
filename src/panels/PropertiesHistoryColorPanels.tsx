@@ -1,8 +1,19 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Pipette } from 'lucide-react';
+import { AlertTriangle, Palette, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { rgbToHsbCmyk } from '../services/pixelTools';
+import { extractPaletteFromRgbaBuffer, rgbToHsbCmyk } from '../services/pixelTools';
+import { SOFT_PROOF_INTENT_LABELS } from '../services/colorManagement';
 import { estimateTilePyramidGeometry } from '../services/tileCanvasEngine';
+import { LayerItem, ShapeGradientConfig, SoftProofIntent } from '../types/editor';
+import {
+  convertShapeLayerToVertices,
+  deleteVertexAt,
+  insertVertexAtSegment,
+  moveVertexOrHandle,
+  toggleVertexCusp,
+} from '../services/vertexGeometry';
+
+const TYPOGRAPHIC_GLYPHS = ['©', '™', '®', '—', '•', '→', '★', '°', '§', '†', '‡', '≈', '≠', '≤', '≥', '½', '€', '£', '¥', 'ƒ'];
 
 export const PropertiesPanel: React.FC = () => {
   const {
@@ -10,6 +21,11 @@ export const PropertiesPanel: React.FC = () => {
     activePreset,
     updateLayerProps,
     invertLayerMask,
+    proofProfile,
+    softProofIntent,
+    setSoftProofIntent,
+    blackPointCompensation,
+    setBlackPointCompensation,
     showTacWarning,
     setShowTacWarning,
     customIccProfile,
@@ -17,6 +33,14 @@ export const PropertiesPanel: React.FC = () => {
     importIccProfileFile,
     customFonts,
     importCustomFontFile,
+    editingShapeLayerId,
+    setEditingShapeLayerId,
+    selectedVertexIndex,
+    setSelectedVertexIndex,
+    convertShapeToEditableVertices,
+    updateShapeVertices,
+    toggleArtboardClip,
+    exportArtboardPng,
   } = useEditor();
   if (!activeDoc) return null;
 
@@ -59,6 +83,31 @@ export const PropertiesPanel: React.FC = () => {
           <div className="font-semibold text-[11px] text-zinc-800 dark:text-zinc-200">
             Prepress Proofing &amp; ICC LUT
           </div>
+          <div className="grid grid-cols-2 gap-1.5 items-center">
+            <span className="text-[11px] text-zinc-500">Render Intent</span>
+            <select
+              aria-label="Soft-Proof Rendering Intent"
+              value={softProofIntent}
+              onChange={(e) => setSoftProofIntent(e.target.value as SoftProofIntent)}
+              className="px-1.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+            >
+              {(Object.keys(SOFT_PROOF_INTENT_LABELS) as SoftProofIntent[]).map((intentKey) => (
+                <option key={intentKey} value={intentKey}>
+                  {SOFT_PROOF_INTENT_LABELS[intentKey]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="flex items-center justify-between cursor-pointer text-[11px] text-zinc-600 dark:text-zinc-300">
+            <span>Black Point Compensation ({proofProfile})</span>
+            <input
+              type="checkbox"
+              aria-label="Black Point Compensation"
+              checked={blackPointCompensation}
+              onChange={(e) => setBlackPointCompensation(e.target.checked)}
+              className="accent-amber-500 w-3.5 h-3.5"
+            />
+          </label>
           <label className="flex items-center justify-between cursor-pointer text-[11px] text-zinc-600 dark:text-zinc-300">
             <span>TAC 300% Ink-Limit Heatmap</span>
             <input
@@ -548,6 +597,66 @@ export const PropertiesPanel: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* OpenType Stylistic Sets & Typographic Glyphs Picker */}
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                    OpenType Features
+                  </span>
+                  <label className="flex items-center gap-1.5 text-[10px] text-zinc-500 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="OpenType Ligatures"
+                      checked={selectedLayer.openTypeLigatures !== false}
+                      onChange={(e) =>
+                        updateLayerProps(selectedLayer.id, { openTypeLigatures: e.target.checked }, true)
+                      }
+                      className="accent-amber-500"
+                    />
+                    Ligatures (fi/fl)
+                  </label>
+                </div>
+                <select
+                  aria-label="Stylistic Set"
+                  value={selectedLayer.stylisticSet ?? 'normal'}
+                  onChange={(e) =>
+                    updateLayerProps(
+                      selectedLayer.id,
+                      { stylisticSet: e.target.value as LayerItem['stylisticSet'] },
+                      true
+                    )
+                  }
+                  className="w-full px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
+                >
+                  <option value="normal">Standard Set (Default)</option>
+                  <option value="small-caps">Small Caps (smcp)</option>
+                  <option value="all-small">All Small Caps (c2sc)</option>
+                  <option value="tabular-nums">Tabular Figures (tnum)</option>
+                </select>
+                <div>
+                  <div className="text-[10px] text-zinc-500 mb-1">Insert Typographic Glyph</div>
+                  <div className="grid grid-cols-10 gap-1">
+                    {TYPOGRAPHIC_GLYPHS.map((glyph) => (
+                      <button
+                        key={glyph}
+                        type="button"
+                        onClick={() =>
+                          updateLayerProps(
+                            selectedLayer.id,
+                            { textContent: `${selectedLayer.textContent ?? ''}${glyph}` },
+                            true
+                          )
+                        }
+                        title={`Insert glyph ${glyph}`}
+                        className="py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 border border-zinc-200 dark:border-zinc-700 text-[11px] font-medium"
+                      >
+                        {glyph}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -694,6 +803,378 @@ export const PropertiesPanel: React.FC = () => {
                 />
                 Dashed Stroke Outline
               </label>
+
+              {/* Vector Gradient Fill & Drop Swatch Stops */}
+              {(() => {
+                const grad: ShapeGradientConfig = selectedLayer.shapeGradient ?? {
+                  type: 'solid',
+                  angleDeg: 90,
+                  stops: [
+                    { offset: 0, color: selectedLayer.fillColor ?? '#f59e0b' },
+                    { offset: 1, color: '#2563eb' },
+                  ],
+                };
+                const patchGrad = (nextGrad: ShapeGradientConfig, hist = false) =>
+                  updateLayerProps(selectedLayer.id, { shapeGradient: nextGrad }, hist);
+                return (
+                  <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                        Vector Fill Gradient
+                      </span>
+                      <div className="grid grid-cols-3 gap-0.5 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded">
+                        {(['solid', 'linear', 'radial'] as const).map((gt) => (
+                          <button
+                            key={gt}
+                            type="button"
+                            onClick={() => patchGrad({ ...grad, type: gt, enabled: gt !== 'solid' }, true)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] capitalize ${
+                              grad.type === gt
+                                ? 'bg-white dark:bg-zinc-700 font-semibold text-zinc-900 dark:text-zinc-100'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            {gt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {grad.type !== 'solid' && (
+                      <div className="space-y-1.5">
+                        {grad.type === 'linear' && (
+                          <div>
+                            <div className="flex justify-between text-[10px] text-zinc-500">
+                              <span>Angle</span>
+                              <span className="font-mono-nums">{grad.angleDeg}°</span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label="Gradient Angle"
+                              min={0}
+                              max={360}
+                              value={grad.angleDeg}
+                              onChange={(e) => patchGrad({ ...grad, angleDeg: Number(e.target.value) })}
+                              className="w-full studio-slider"
+                            />
+                          </div>
+                        )}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                            <span>Stops (Drop swatches here)</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchGrad(
+                                  {
+                                    ...grad,
+                                    stops: [
+                                      ...grad.stops,
+                                      { offset: 0.5, color: '#10b981' },
+                                    ],
+                                  },
+                                  true
+                                )
+                              }
+                              className="text-sky-500 hover:underline font-medium"
+                            >
+                              + Add Stop
+                            </button>
+                          </div>
+                          {grad.stops.map((st, sIdx) => (
+                            <div
+                              key={sIdx}
+                              onDragOver={(e) => {
+                                if (e.dataTransfer.types.includes('application/x-pm-color')) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onDrop={(e) => {
+                                const hex = e.dataTransfer.getData('application/x-pm-color');
+                                if (/^#[0-9a-f]{6}$/i.test(hex)) {
+                                  e.preventDefault();
+                                  const nextStops = grad.stops.map((item, idx) =>
+                                    idx === sIdx ? { ...item, color: hex } : item
+                                  );
+                                  patchGrad({ ...grad, stops: nextStops }, true);
+                                }
+                              }}
+                              className="flex items-center gap-1.5 bg-zinc-100 dark:bg-zinc-800/80 px-1.5 py-1 rounded border border-zinc-200 dark:border-zinc-700"
+                            >
+                              <input
+                                type="color"
+                                aria-label={`Gradient Stop ${sIdx + 1} Color`}
+                                value={st.color}
+                                onChange={(e) => {
+                                  const nextStops = grad.stops.map((item, idx) =>
+                                    idx === sIdx ? { ...item, color: e.target.value } : item
+                                  );
+                                  patchGrad({ ...grad, stops: nextStops });
+                                }}
+                                className="w-5 h-5 rounded bg-transparent cursor-pointer shrink-0"
+                              />
+                              <input
+                                type="range"
+                                aria-label={`Gradient Stop ${sIdx + 1} Offset`}
+                                min={0}
+                                max={100}
+                                value={Math.round(st.offset * 100)}
+                                onChange={(e) => {
+                                  const nextStops = grad.stops.map((item, idx) =>
+                                    idx === sIdx ? { ...item, offset: Number(e.target.value) / 100 } : item
+                                  );
+                                  patchGrad({ ...grad, stops: nextStops });
+                                }}
+                                className="flex-1 studio-slider"
+                              />
+                              <span className="font-mono-nums text-[10px] w-7 text-right">
+                                {Math.round(st.offset * 100)}%
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <div>
+                        <label className="block text-[10px] text-zinc-500 mb-0.5">Stroke Profile</label>
+                        <select
+                          aria-label="Shape Stroke Profile"
+                          value={selectedLayer.strokeProfile ?? 'uniform'}
+                          onChange={(e) =>
+                            updateLayerProps(
+                              selectedLayer.id,
+                              { strokeProfile: e.target.value as LayerItem['strokeProfile'] },
+                              true
+                            )
+                          }
+                          className="w-full px-1.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                        >
+                          <option value="uniform">Uniform</option>
+                          <option value="taper-ends">Taper Ends</option>
+                          <option value="pressure">Variable Dash</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-zinc-500 mb-0.5">Boolean Mode</label>
+                        <select
+                          aria-label="Compound Boolean Operation"
+                          value={selectedLayer.compoundBooleanOp ?? ''}
+                          onChange={(e) =>
+                            updateLayerProps(
+                              selectedLayer.id,
+                              {
+                                compoundBooleanOp:
+                                  (e.target.value as LayerItem['compoundBooleanOp']) || undefined,
+                              },
+                              true
+                            )
+                          }
+                          className="w-full px-1.5 py-1 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                        >
+                          <option value="">None (Standard)</option>
+                          <option value="unite">Unite</option>
+                          <option value="subtract">Subtract</option>
+                          <option value="intersect">Intersect</option>
+                          <option value="exclude">Exclude</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Vector Vertex Editing Control HUD */}
+              {(() => {
+                const isEditingVerts = editingShapeLayerId === selectedLayer.id;
+                const verts =
+                  selectedLayer.shapeVertices && selectedLayer.shapeVertices.length >= 2
+                    ? selectedLayer.shapeVertices
+                    : convertShapeLayerToVertices(selectedLayer);
+                const closed = selectedLayer.shapeClosed ?? selectedLayer.shapeKind !== 'line';
+                const activePtIdx =
+                  selectedVertexIndex !== null &&
+                  selectedVertexIndex >= 0 &&
+                  selectedVertexIndex < verts.length
+                    ? selectedVertexIndex
+                    : 0;
+                const activePt = verts[activePtIdx];
+
+                return (
+                  <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                        Vertex Control ({selectedLayer.shapeVertices ? `${verts.length} pts` : 'Primitive'})
+                      </span>
+                      {!isEditingVerts ? (
+                        <button
+                          type="button"
+                          onClick={() => convertShapeToEditableVertices(selectedLayer.id)}
+                          className="px-2 py-0.5 rounded bg-sky-500 hover:bg-sky-400 text-white text-[10px] font-semibold"
+                        >
+                          Edit Vertices
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingShapeLayerId(null);
+                            setSelectedVertexIndex(null);
+                          }}
+                          className="px-2 py-0.5 rounded bg-amber-500 text-zinc-950 text-[10px] font-semibold"
+                        >
+                          Finish Vertices
+                        </button>
+                      )}
+                    </div>
+                    {selectedLayer.shapeVertices && activePt && (
+                      <div className="p-2 rounded bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700 space-y-1.5 text-[10px]">
+                        <div className="flex items-center justify-between">
+                          <span className="text-zinc-500">
+                            Node #{activePtIdx + 1} ({activePt.cusp ? 'Sharp Corner' : 'Smooth Bezier'})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateShapeVertices(
+                                selectedLayer.id,
+                                toggleVertexCusp(verts, activePtIdx),
+                                true,
+                                closed
+                              )
+                            }
+                            className="px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-sky-500 hover:text-white font-medium"
+                          >
+                            {activePt.cusp ? 'Smooth' : 'Corner'}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="flex items-center gap-1 text-zinc-500">
+                            <span>X%</span>
+                            <input
+                              type="number"
+                              aria-label="Selected Vertex X Percent"
+                              value={Math.round(activePt.x * 1000) / 10}
+                              onChange={(e) =>
+                                updateShapeVertices(
+                                  selectedLayer.id,
+                                  moveVertexOrHandle(
+                                    verts,
+                                    activePtIdx,
+                                    'vertex',
+                                    Number(e.target.value) / 100,
+                                    activePt.y
+                                  ),
+                                  false,
+                                  closed
+                                )
+                              }
+                              className="w-full px-1 py-0.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 font-mono-nums text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1 text-zinc-500">
+                            <span>Y%</span>
+                            <input
+                              type="number"
+                              aria-label="Selected Vertex Y Percent"
+                              value={Math.round(activePt.y * 1000) / 10}
+                              onChange={(e) =>
+                                updateShapeVertices(
+                                  selectedLayer.id,
+                                  moveVertexOrHandle(
+                                    verts,
+                                    activePtIdx,
+                                    'vertex',
+                                    activePt.x,
+                                    Number(e.target.value) / 100
+                                  ),
+                                  false,
+                                  closed
+                                )
+                              }
+                              className="w-full px-1 py-0.5 rounded bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 font-mono-nums text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const { vertices: next, insertedIndex } = insertVertexAtSegment(
+                                verts,
+                                activePtIdx,
+                                0.5,
+                                closed
+                              );
+                              updateShapeVertices(selectedLayer.id, next, true, closed);
+                              setSelectedVertexIndex(insertedIndex);
+                            }}
+                            className="flex-1 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-zinc-300 dark:hover:bg-zinc-600 font-medium"
+                          >
+                            + Insert Pt
+                          </button>
+                          <button
+                            type="button"
+                            disabled={verts.length <= (closed ? 3 : 2)}
+                            onClick={() => {
+                              const next = deleteVertexAt(verts, activePtIdx, closed);
+                              updateShapeVertices(selectedLayer.id, next, true, closed);
+                              setSelectedVertexIndex(Math.max(0, Math.min(activePtIdx, next.length - 1)));
+                            }}
+                            className="flex-1 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-rose-500 hover:text-white disabled:opacity-40 font-medium"
+                          >
+                            Delete Pt
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateLayerProps(selectedLayer.id, { shapeVertices: undefined }, true);
+                              setSelectedVertexIndex(null);
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 hover:bg-zinc-300 dark:hover:bg-zinc-600"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Active Artboard Clipping & Slice Export */}
+          {(activeDoc.artboards?.length ?? 0) > 0 && (
+            <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
+              <div className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-300">
+                Artboard Workflows
+              </div>
+              {activeDoc.artboards!.map((ab) => (
+                <div
+                  key={ab.id}
+                  className="flex items-center justify-between gap-1.5 p-1.5 rounded bg-zinc-100 dark:bg-zinc-800/70 text-[10px]"
+                >
+                  <span className="font-medium truncate">{ab.name}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="flex items-center gap-1 cursor-pointer text-zinc-500">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(ab.clipChildren)}
+                        onChange={() => toggleArtboardClip(ab.id)}
+                        className="accent-sky-500"
+                      />
+                      Clip
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void exportArtboardPng(ab.id)}
+                      className="px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500 hover:text-white text-sky-500 font-semibold"
+                    >
+                      Export PNG
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -709,8 +1190,9 @@ const SWATCHES = [
 ];
 
 export const ColorPanel: React.FC = () => {
-  const { brushColor, setBrushColor, sampledColor } = useEditor();
+  const { brushColor, setBrushColor, sampledColor, showToast } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
+  const [paletteDropOver, setPaletteDropOver] = useState(false);
   const [customSwatches, setCustomSwatches] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem('photomaster_custom_swatches');
@@ -723,7 +1205,7 @@ export const ColorPanel: React.FC = () => {
   const addCustomSwatch = (hex: string) => {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
     setCustomSwatches((prev) => {
-      const next = Array.from(new Set([hex.toLowerCase(), ...prev])).slice(0, 12);
+      const next = Array.from(new Set([hex.toLowerCase(), ...prev])).slice(0, 16);
       try {
         localStorage.setItem('photomaster_custom_swatches', JSON.stringify(next));
       } catch {
@@ -731,6 +1213,37 @@ export const ColorPanel: React.FC = () => {
       }
       return next;
     });
+  };
+
+  const extractPaletteFromImageFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = 72;
+        c.height = 72;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, 72, 72);
+        const data = ctx.getImageData(0, 0, 72, 72).data;
+        const extracted = extractPaletteFromRgbaBuffer(data, 72, 72, 8);
+        if (extracted.length > 0) {
+          setCustomSwatches((prev) => {
+            const next = Array.from(new Set([...extracted, ...prev])).slice(0, 16);
+            try {
+              localStorage.setItem('photomaster_custom_swatches', JSON.stringify(next));
+            } catch {
+              // ignore storage error
+            }
+            return next;
+          });
+          showToast(`Extracted ${extracted.length} studio swatches from ${file.name}`);
+        }
+      };
+      img.src = String(reader.result ?? '');
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -853,6 +1366,43 @@ export const ColorPanel: React.FC = () => {
               aria-label={`Color Swatch ${hex}`}
             />
           ))}
+        </div>
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              setPaletteDropOver(true);
+            }
+          }}
+          onDragLeave={() => setPaletteDropOver(false)}
+          onDrop={(e) => {
+            const f = e.dataTransfer?.files?.[0];
+            if (f && f.type.startsWith('image/')) {
+              e.preventDefault();
+              setPaletteDropOver(false);
+              extractPaletteFromImageFile(f);
+            }
+          }}
+          className={`mt-2.5 p-2 rounded-lg border border-dashed text-center transition-colors ${
+            paletteDropOver
+              ? 'border-amber-500 bg-amber-500/10 text-amber-400'
+              : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+          }`}
+        >
+          <label className="flex items-center justify-center gap-1.5 cursor-pointer text-[10px] font-medium">
+            <Palette className="w-3.5 h-3.5 text-amber-500" />
+            <span>Drop image here or browse for 8-color palette</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) extractPaletteFromImageFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
         </div>
       </div>
     </div>

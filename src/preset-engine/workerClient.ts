@@ -4,6 +4,8 @@ import { PresetParameters, ResolutionEnhanceOptions, SelectionRect } from '../ty
 import type { PipelineWorkerResponse, WorkerOpRequest } from '../workers/pipeline.worker';
 import {
   applyOutputSharpenBuffer,
+  applyPoissonSeamlessBlendBuffer,
+  computeEdgeAwareQuickSelectionMask,
   computeSelectAndMaskBuffer,
   enhanceResolutionBuffer,
   eraseBackgroundStrokeBuffer,
@@ -528,5 +530,76 @@ export async function synthesizeMixerBrushAsync(
     })
   );
   return res.buffer;
+}
+
+export async function applyPoissonHealAsync(
+  sourcePixels: Uint8ClampedArray,
+  targetPixels: Uint8ClampedArray,
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  iterations = 18
+): Promise<Uint8ClampedArray> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({
+      type: 'poisson-heal',
+      jobId,
+      buffer,
+      targetPixels: new Uint8ClampedArray(targetPixels).buffer,
+      mask: new Uint8Array(mask).buffer,
+      width,
+      height,
+      iterations,
+    }),
+    sourcePixels,
+    () => ({
+      buffer: applyPoissonSeamlessBlendBuffer(
+        sourcePixels,
+        targetPixels,
+        width,
+        height,
+        { iterations }
+      ),
+    })
+  );
+  return res.buffer;
+}
+
+export async function computeQuickSelectAsync(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  seedX: number,
+  seedY: number,
+  tolerance = 32,
+  edgeWeight = 0.65
+): Promise<Uint8Array> {
+  const res = await runWorkerOp(
+    (jobId, buffer) => ({
+      type: 'quick-select',
+      jobId,
+      buffer,
+      width,
+      height,
+      seedX,
+      seedY,
+      tolerance,
+      edgeWeight,
+    }),
+    pixels,
+    () => {
+      const m = computeEdgeAwareQuickSelectionMask(
+        pixels,
+        width,
+        height,
+        seedX,
+        seedY,
+        tolerance,
+        edgeWeight
+      );
+      return { buffer: new Uint8ClampedArray(m.mask) };
+    }
+  );
+  return new Uint8Array(res.buffer.buffer, res.buffer.byteOffset, res.buffer.byteLength);
 }
 

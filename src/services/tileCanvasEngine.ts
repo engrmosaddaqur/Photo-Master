@@ -272,3 +272,107 @@ export function estimateTilePyramidGeometry(width: number, height: number): {
     recommendedTiledMode: w * h > 4096 * 4096 || maxDim > 4096,
   };
 }
+
+export interface DirtyTileStats {
+  totalTiles: number;
+  dirtyCount: number;
+  cleanCount: number;
+  maxCachedTiles: number;
+  cacheHitRatio: number;
+}
+
+/**
+ * Localized dirty-region tile tracker + LRU cache index for high-DPI canvas redraws.
+ */
+export class DirtyTileCache {
+  readonly width: number;
+  readonly height: number;
+  readonly tileSize: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly maxCachedTiles: number;
+  private dirtySet = new Set<string>();
+  private lruOrder: string[] = [];
+  private hits = 0;
+  private misses = 0;
+
+  constructor(width: number, height: number, tileSize = VIRTUAL_TILE_SIZE, maxCachedTiles = 256) {
+    this.width = Math.max(1, Math.round(width));
+    this.height = Math.max(1, Math.round(height));
+    this.tileSize = Math.max(64, tileSize);
+    this.cols = Math.ceil(this.width / this.tileSize);
+    this.rows = Math.ceil(this.height / this.tileSize);
+    this.maxCachedTiles = Math.max(16, maxCachedTiles);
+    this.invalidateAll();
+  }
+
+  invalidateAll(): void {
+    this.dirtySet.clear();
+    for (let ty = 0; ty < this.rows; ty++) {
+      for (let tx = 0; tx < this.cols; tx++) {
+        this.dirtySet.add(tileKey(0, tx, ty));
+      }
+    }
+  }
+
+  /** Marks only tiles intersecting normalized rect [0..1] as dirty for localized re-compositing. */
+  invalidateRegion(normRect: { x: number; y: number; width: number; height: number }): TileCoord[] {
+    const x0 = Math.max(0, Math.floor(normRect.x * this.width));
+    const y0 = Math.max(0, Math.floor(normRect.y * this.height));
+    const x1 = Math.min(this.width - 1, Math.ceil((normRect.x + normRect.width) * this.width));
+    const y1 = Math.min(this.height - 1, Math.ceil((normRect.y + normRect.height) * this.height));
+    const tx0 = Math.floor(x0 / this.tileSize);
+    const tx1 = Math.floor(Math.max(x0, x1) / this.tileSize);
+    const ty0 = Math.floor(y0 / this.tileSize);
+    const ty1 = Math.floor(Math.max(y0, y1) / this.tileSize);
+    const invalidated: TileCoord[] = [];
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const k = tileKey(0, tx, ty);
+        this.dirtySet.add(k);
+        invalidated.push({ mipLevel: 0, tx, ty });
+      }
+    }
+    return invalidated;
+  }
+
+  isTileDirty(tx: number, ty: number): boolean {
+    const dirty = this.dirtySet.has(tileKey(0, tx, ty));
+    if (dirty) this.misses++;
+    else this.hits++;
+    return dirty;
+  }
+
+  markTileClean(tx: number, ty: number): void {
+    const k = tileKey(0, tx, ty);
+    this.dirtySet.delete(k);
+    const existingIdx = this.lruOrder.indexOf(k);
+    if (existingIdx >= 0) this.lruOrder.splice(existingIdx, 1);
+    this.lruOrder.push(k);
+    while (this.lruOrder.length > this.maxCachedTiles) {
+      const evicted = this.lruOrder.shift();
+      if (evicted) this.dirtySet.add(evicted);
+    }
+  }
+
+  getDirtyTiles(): TileCoord[] {
+    const out: TileCoord[] = [];
+    for (const k of this.dirtySet) {
+      const [, txS, tyS] = k.split(':');
+      out.push({ mipLevel: 0, tx: Number(txS), ty: Number(tyS) });
+    }
+    return out;
+  }
+
+  getStats(): DirtyTileStats {
+    const total = this.cols * this.rows;
+    const totalLookups = this.hits + this.misses;
+    return {
+      totalTiles: total,
+      dirtyCount: this.dirtySet.size,
+      cleanCount: Math.max(0, total - this.dirtySet.size),
+      maxCachedTiles: this.maxCachedTiles,
+      cacheHitRatio: totalLookups > 0 ? Math.round((this.hits / totalLookups) * 1000) / 1000 : 1,
+    };
+  }
+}

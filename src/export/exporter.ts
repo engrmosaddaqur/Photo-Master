@@ -6,6 +6,7 @@ import {
 } from '../types/editor';
 import { renderDocumentToCanvas, renderLayerOrGroupToCanvas } from '../layers/compositor';
 import { applyOutputSharpenAsync } from '../preset-engine/workerClient';
+import { loadImageElement } from '../services/samplePhotos';
 import {
   encodeDocumentToPsd,
   encodeDocumentToSvg,
@@ -791,7 +792,39 @@ export async function exportDocumentBlob(
       : new Uint8ClampedArray(outW * outH * 4);
     const psdLayers: PsdLayerInput[] = [];
     for (const lyr of [...doc.layers].reverse()) {
-      if (lyr.type === 'group' || lyr.type === 'adjustment') continue;
+      if (lyr.type === 'group') {
+        psdLayers.push({
+          id: lyr.id,
+          parentId: lyr.parentId,
+          layerType: 'group',
+          groupState: 'open',
+          name: lyr.name,
+          pixels: new Uint8ClampedArray(0),
+          width: 0,
+          height: 0,
+          opacity: lyr.opacity,
+          visible: lyr.visible,
+          blendMode: lyr.blendMode,
+        });
+        continue;
+      }
+      if (lyr.type === 'adjustment') {
+        psdLayers.push({
+          id: lyr.id,
+          parentId: lyr.parentId,
+          layerType: 'adjustment',
+          name: lyr.name,
+          pixels: new Uint8ClampedArray(outW * outH * 4),
+          width: outW,
+          height: outH,
+          opacity: lyr.opacity,
+          visible: lyr.visible,
+          blendMode: lyr.blendMode,
+          blendIf: lyr.blendIf,
+          adjustmentParams: lyr.adjustmentParams,
+        });
+        continue;
+      }
       try {
         const lCanvas = document.createElement('canvas');
         const res = await renderLayerOrGroupToCanvas(lCanvas, {
@@ -815,9 +848,33 @@ export async function exportDocumentBlob(
           const sCtx = sized.getContext('2d', { willReadFrequently: true });
           if (sCtx) {
             sCtx.drawImage(lCanvas, 0, 0, outW, outH);
+            let maskPixels: Uint8ClampedArray | undefined;
+            if (lyr.hasMask && lyr.maskDataUrl) {
+              try {
+                const mImg = await loadImageElement(lyr.maskDataUrl);
+                const mCanvas = document.createElement('canvas');
+                mCanvas.width = outW;
+                mCanvas.height = outH;
+                const mCtx = mCanvas.getContext('2d', { willReadFrequently: true });
+                if (mCtx) {
+                  mCtx.drawImage(mImg, 0, 0, outW, outH);
+                  const mRgba = mCtx.getImageData(0, 0, outW, outH).data;
+                  maskPixels = new Uint8ClampedArray(outW * outH);
+                  for (let p = 0; p < outW * outH; p++) {
+                    maskPixels[p] = mRgba[p * 4 + 3] > 0 ? mRgba[p * 4] : mRgba[p * 4 + 3];
+                  }
+                }
+              } catch {
+                // Skip unreadable mask URL
+              }
+            }
             psdLayers.push({
+              id: lyr.id,
+              parentId: lyr.parentId,
+              layerType: lyr.type,
               name: lyr.name,
               pixels: sCtx.getImageData(0, 0, outW, outH).data,
+              maskPixels,
               width: outW,
               height: outH,
               opacity: lyr.opacity,
@@ -825,6 +882,20 @@ export async function exportDocumentBlob(
               blendMode: lyr.blendMode,
               blendIf: lyr.blendIf,
               effects: lyr.effects,
+              shapeMeta:
+                lyr.type === 'shape'
+                  ? {
+                      shapeKind: lyr.shapeKind,
+                      fillColor: lyr.fillColor,
+                      shapeGradient: lyr.shapeGradient,
+                      strokeColor: lyr.strokeColor,
+                      strokeWidth: lyr.strokeWidth,
+                      x: lyr.x,
+                      y: lyr.y,
+                      width: lyr.width,
+                      height: lyr.height,
+                    }
+                  : undefined,
               textMeta:
                 lyr.type === 'text' && lyr.textContent
                   ? {
@@ -832,6 +903,8 @@ export async function exportDocumentBlob(
                       fontFamily: lyr.fontFamily,
                       fontSize: lyr.fontSize,
                       color: lyr.textColor,
+                      openTypeLigatures: lyr.openTypeLigatures,
+                      stylisticSet: lyr.stylisticSet,
                     }
                   : undefined,
             });

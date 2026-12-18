@@ -90,6 +90,8 @@ export const LayersPanel: React.FC = () => {
     renameLayer,
     moveLayerOrder,
     reorderLayer,
+    nestLayerIntoGroup,
+    copyLayerEffectsToLayer,
     toggleLayerVisibility,
     toggleLayerLock,
     updateLayerProps,
@@ -112,6 +114,7 @@ export const LayersPanel: React.FC = () => {
     toggleSelectLayerMulti,
     convertLayerToSmartObject,
     openSmartObjectContents,
+    reorderSmartFilter,
     createLayerComp,
     applyLayerComp,
     deleteLayerComp,
@@ -906,9 +909,29 @@ export const LayersPanel: React.FC = () => {
               {/* Non-Destructive Smart Filters Stack */}
               <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
-                    Smart Filters
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                      Smart Filters Stack
+                    </span>
+                    {(selectedLayer.smartFilters?.length ?? 0) > 0 && (
+                      <label className="flex items-center gap-1 text-[9px] text-zinc-500 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          aria-label="Invert Filter Mask"
+                          checked={Boolean(selectedLayer.filterMaskInverted)}
+                          onChange={(e) =>
+                            updateLayerProps(
+                              selectedLayer.id,
+                              { filterMaskInverted: e.target.checked },
+                              true
+                            )
+                          }
+                          className="accent-sky-500"
+                        />
+                        Invert Mask
+                      </label>
+                    )}
+                  </div>
                   <select
                     aria-label="Add Smart Filter"
                     value=""
@@ -922,6 +945,7 @@ export const LayersPanel: React.FC = () => {
                         name: def?.label ?? kind,
                         enabled: true,
                         amount: def?.defaultAmount ?? 25,
+                        radius: 6,
                       };
                       updateLayerProps(
                         selectedLayer.id,
@@ -939,7 +963,7 @@ export const LayersPanel: React.FC = () => {
                     ))}
                   </select>
                 </div>
-                {(selectedLayer.smartFilters ?? []).map((sf) => {
+                {(selectedLayer.smartFilters ?? []).map((sf, sfIdx, sfArr) => {
                   const meta = SMART_FILTER_LABELS.find((m) => m.kind === sf.kind);
                   const updateSf = (patch: Partial<SmartFilterItem>) =>
                     updateLayerProps(selectedLayer.id, {
@@ -948,7 +972,7 @@ export const LayersPanel: React.FC = () => {
                       ),
                     });
                   return (
-                    <div key={sf.id} className="space-y-0.5 text-[10px] text-zinc-500">
+                    <div key={sf.id} className="space-y-1 text-[10px] text-zinc-500 p-1 rounded bg-zinc-100/70 dark:bg-zinc-800/40">
                       <div className="flex items-center justify-between gap-1">
                         <label className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300 cursor-pointer">
                           <input
@@ -957,10 +981,30 @@ export const LayersPanel: React.FC = () => {
                             onChange={(e) => updateSf({ enabled: e.target.checked })}
                             className="accent-sky-500"
                           />
-                          <span>{meta?.label ?? sf.kind}</span>
+                          <span className="font-medium">{meta?.label ?? sf.kind}</span>
                         </label>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono-nums">{sf.amount}</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Move ${meta?.label ?? sf.kind} Up`}
+                            disabled={sfIdx === 0}
+                            onClick={() => reorderSmartFilter(selectedLayer.id, sf.id, 'up')}
+                            className="px-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-30"
+                            title="Move Filter Up"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Move ${meta?.label ?? sf.kind} Down`}
+                            disabled={sfIdx >= sfArr.length - 1}
+                            onClick={() => reorderSmartFilter(selectedLayer.id, sf.id, 'down')}
+                            className="px-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-30"
+                            title="Move Filter Down"
+                          >
+                            ↓
+                          </button>
+                          <span className="font-mono-nums w-6 text-right">{sf.amount}</span>
                           <button
                             type="button"
                             aria-label={`Remove ${meta?.label ?? sf.kind}`}
@@ -990,6 +1034,21 @@ export const LayersPanel: React.FC = () => {
                         onChange={(e) => updateSf({ amount: Number(e.target.value) })}
                         className="w-full studio-slider"
                       />
+                      {(sf.kind === 'gaussian-blur' || sf.kind === 'unsharp-mask' || sf.kind === 'high-pass') && (
+                        <div className="flex items-center gap-1.5 text-[9px] text-zinc-500">
+                          <span className="w-10">Radius</span>
+                          <input
+                            type="range"
+                            aria-label={`${meta?.label ?? sf.kind} Radius`}
+                            min={1}
+                            max={30}
+                            value={sf.radius ?? 6}
+                            onChange={(e) => updateSf({ radius: Number(e.target.value) })}
+                            className="flex-1 studio-slider"
+                          />
+                          <span className="font-mono-nums w-6 text-right">{sf.radius ?? 6}px</span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1031,12 +1090,16 @@ export const LayersPanel: React.FC = () => {
                 draggable={layerFilter === 'all' && !layerSearch.trim()}
                 onDragStart={(e) => {
                   setDraggedLayerId(layer.id);
-                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.effectAllowed = e.altKey ? 'copy' : 'move';
                   e.dataTransfer.setData('text/plain', layer.id);
+                  if (e.altKey && fxActive) {
+                    e.dataTransfer.setData('application/x-pm-fx', layer.id);
+                  }
                 }}
                 onDragOver={(e) => {
                   const hasColor = e.dataTransfer.types.includes('application/x-pm-color');
-                  if (!hasColor && (!draggedLayerId || draggedLayerId === layer.id)) return;
+                  const hasFx = e.dataTransfer.types.includes('application/x-pm-fx');
+                  if (!hasColor && !hasFx && (!draggedLayerId || draggedLayerId === layer.id)) return;
                   e.preventDefault();
                   setDragOverLayerId(layer.id);
                 }}
@@ -1045,6 +1108,14 @@ export const LayersPanel: React.FC = () => {
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
+                  const fxSrcId = e.dataTransfer.getData('application/x-pm-fx');
+                  if (fxSrcId && fxSrcId !== layer.id) {
+                    e.stopPropagation();
+                    copyLayerEffectsToLayer(fxSrcId, layer.id);
+                    setDragOverLayerId(null);
+                    setDraggedLayerId(null);
+                    return;
+                  }
                   const droppedColor = e.dataTransfer.getData('application/x-pm-color');
                   if (/^#[0-9a-f]{6}$/i.test(droppedColor)) {
                     e.stopPropagation();
@@ -1073,7 +1144,11 @@ export const LayersPanel: React.FC = () => {
                   }
                   const srcId = draggedLayerId || e.dataTransfer.getData('text/plain');
                   if (srcId && srcId !== layer.id) {
-                    reorderLayer(srcId, layer.id);
+                    if (layer.type === 'group') {
+                      nestLayerIntoGroup(srcId, layer.id);
+                    } else {
+                      reorderLayer(srcId, layer.id);
+                    }
                   }
                   setDraggedLayerId(null);
                   setDragOverLayerId(null);
@@ -1203,9 +1278,31 @@ export const LayersPanel: React.FC = () => {
                       </span>
                     )}
                     {fxActive && (
-                      <span className="px-1 rounded-xs bg-amber-500/20 text-amber-500 font-semibold text-[9px] shrink-0">
+                      <span
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          e.dataTransfer.setData('application/x-pm-fx', layer.id);
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        title="Drag fx badge onto another layer to copy styles"
+                        className="px-1 rounded-xs bg-amber-500/20 text-amber-500 font-semibold text-[9px] shrink-0 cursor-grab active:cursor-grabbing"
+                      >
                         fx
                       </span>
+                    )}
+                    {layer.parentId && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nestLayerIntoGroup(layer.id, null);
+                        }}
+                        title="Move layer out of group"
+                        className="px-1 rounded-xs bg-zinc-200 dark:bg-zinc-700 hover:bg-amber-500 hover:text-zinc-950 text-[9px] font-medium shrink-0"
+                      >
+                        Un-nest
+                      </button>
                     )}
                   </div>
                   <div className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate font-mono-nums">

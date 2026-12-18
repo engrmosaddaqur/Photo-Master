@@ -213,10 +213,15 @@ const PSD_KEY_TO_BLEND: Record<string, BlendMode> = {
 };
 
 export interface PsdLayerInput {
+  id?: string;
+  parentId?: string;
+  layerType?: LayerItem['type'];
+  groupState?: 'open' | 'closed' | 'divider';
   name: string;
   width: number;
   height: number;
   pixels: Uint8ClampedArray;
+  maskPixels?: Uint8ClampedArray;
   opacity: number; // 0..100
   visible: boolean;
   blendMode: BlendMode;
@@ -229,11 +234,27 @@ export interface PsdLayerInput {
     feather?: number;
   };
   effects?: LayerItem['effects'];
+  adjustmentParams?: LayerItem['adjustmentParams'];
+  shapeMeta?: {
+    shapeKind?: LayerItem['shapeKind'];
+    fillColor?: string;
+    shapeGradient?: LayerItem['shapeGradient'];
+    strokeColor?: string;
+    strokeWidth?: number;
+    strokeProfile?: LayerItem['strokeProfile'];
+    compoundBooleanOp?: LayerItem['compoundBooleanOp'];
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+  };
   textMeta?: {
     content: string;
     fontFamily?: string;
     fontSize?: number;
     color?: string;
+    openTypeLigatures?: boolean;
+    stylisticSet?: LayerItem['stylisticSet'];
   };
 }
 
@@ -364,17 +385,20 @@ export function encodeDocumentToPsd(
   const channelOrder = [-1, 0, 1, 2]; // A, R, G, B
 
   for (const lyr of orderedForPsd) {
-    const lw = Math.max(1, Math.round(lyr.width));
-    const lh = Math.max(1, Math.round(lyr.height));
-    const channelDataLen = 2 + lw * lh; // 2-byte compression=0 + raw plane
+    const isGroup = lyr.layerType === 'group';
+    const lw = isGroup ? 0 : Math.max(1, Math.round(lyr.width));
+    const lh = isGroup ? 0 : Math.max(1, Math.round(lyr.height));
+    const hasUserMask = !isGroup && Boolean(lyr.maskPixels && lyr.maskPixels.length >= lw * lh);
+    const lyrChannelOrder = hasUserMask ? [...channelOrder, -2] : channelOrder;
+    const channelDataLen = isGroup ? 2 : 2 + lw * lh; // 2-byte compression=0 + raw plane
 
     layerInfoWriter.pushInt32BE(0); // top
     layerInfoWriter.pushInt32BE(0); // left
     layerInfoWriter.pushInt32BE(lh); // bottom
     layerInfoWriter.pushInt32BE(lw); // right
-    layerInfoWriter.pushUint16BE(4); // 4 channels (A,R,G,B)
+    layerInfoWriter.pushUint16BE(lyrChannelOrder.length);
 
-    for (const chId of channelOrder) {
+    for (const chId of lyrChannelOrder) {
       layerInfoWriter.pushInt16BE(chId);
       layerInfoWriter.pushUint32BE(channelDataLen);
     }
@@ -387,7 +411,18 @@ export function encodeDocumentToPsd(
     layerInfoWriter.pushUint8(0); // filler
 
     const extraWriter = new ByteWriter();
-    extraWriter.pushUint32BE(0); // layer mask data length
+    if (hasUserMask) {
+      extraWriter.pushUint32BE(20); // Layer mask data block length (20 bytes)
+      extraWriter.pushInt32BE(0); // top
+      extraWriter.pushInt32BE(0); // left
+      extraWriter.pushInt32BE(lh); // bottom
+      extraWriter.pushInt32BE(lw); // right
+      extraWriter.pushUint8(255); // default color
+      extraWriter.pushUint8(0); // flags (enabled)
+      extraWriter.pushUint16BE(0); // padding
+    } else {
+      extraWriter.pushUint32BE(0); // layer mask data length
+    }
     if (lyr.blendIf?.enabled) {
       // Composite gray Blend If range record: 8 bytes (src black low/high, src white low/high, dst black low/high, dst white low/high)
       extraWriter.pushUint32BE(8);
@@ -403,10 +438,30 @@ export function encodeDocumentToPsd(
       extraWriter.pushUint32BE(0); // layer blending ranges length
     }
     extraWriter.pushPascalName4(lyr.name);
-    if (lyr.effects || lyr.textMeta) {
+    if (isGroup) {
+      // Standard Photoshop lsct section divider (1 = open folder, 2 = closed folder, 3 = bounding divider)
+      extraWriter.pushAscii('8BIM', 4);
+      extraWriter.pushAscii('lsct', 4);
+      extraWriter.pushUint32BE(4);
+      extraWriter.pushUint32BE(lyr.groupState === 'closed' ? 2 : lyr.groupState === 'divider' ? 3 : 1);
+    }
+    if (
+      lyr.effects ||
+      lyr.textMeta ||
+      lyr.shapeMeta ||
+      lyr.adjustmentParams ||
+      lyr.id ||
+      lyr.parentId ||
+      lyr.layerType
+    ) {
       const jsonStr = JSON.stringify({
+        id: lyr.id,
+        parentId: lyr.parentId,
+        layerType: lyr.layerType,
         effects: lyr.effects,
         textMeta: lyr.textMeta,
+        shapeMeta: lyr.shapeMeta,
+        adjustmentParams: lyr.adjustmentParams,
       });
       const jsonBytes = new TextEncoder().encode(jsonStr);
       const paddedLen = jsonBytes.length + (jsonBytes.length % 2);
@@ -424,17 +479,28 @@ export function encodeDocumentToPsd(
 
   // Channel pixel planes for each layer (Compression = 0 raw)
   for (const lyr of orderedForPsd) {
-    const lw = Math.max(1, Math.round(lyr.width));
-    const lh = Math.max(1, Math.round(lyr.height));
+    const isGroup = lyr.layerType === 'group';
+    const lw = isGroup ? 0 : Math.max(1, Math.round(lyr.width));
+    const lh = isGroup ? 0 : Math.max(1, Math.round(lyr.height));
     const pxCount = lw * lh;
     const planeOffsets = [3, 0, 1, 2]; // A, R, G, B matching channelOrder [-1,0,1,2]
     for (const offset of planeOffsets) {
       layerInfoWriter.pushUint16BE(0); // raw uncompressed
-      const plane = new Uint8Array(pxCount);
-      for (let i = 0; i < pxCount; i++) {
-        plane[i] = lyr.pixels[i * 4 + offset] ?? (offset === 3 ? 255 : 0);
+      if (pxCount > 0) {
+        const plane = new Uint8Array(pxCount);
+        for (let i = 0; i < pxCount; i++) {
+          plane[i] = lyr.pixels[i * 4 + offset] ?? (offset === 3 ? 255 : 0);
+        }
+        layerInfoWriter.pushBytes(plane);
       }
-      layerInfoWriter.pushBytes(plane);
+    }
+    if (!isGroup && lyr.maskPixels && pxCount > 0 && lyr.maskPixels.length >= pxCount) {
+      layerInfoWriter.pushUint16BE(0); // raw uncompressed user mask (-2)
+      const mPlane = new Uint8Array(pxCount);
+      for (let i = 0; i < pxCount; i++) {
+        mPlane[i] = lyr.maskPixels[i] ?? 255;
+      }
+      layerInfoWriter.pushBytes(mPlane);
     }
   }
 
@@ -584,7 +650,16 @@ export async function parsePsdToDocument(
 
         let layerName = `PSD Layer ${li + 1}`;
         let parsedBlendIf: LayerItem['blendIf'] | undefined;
-        let parsedMetaExtras: { effects?: LayerItem['effects']; textMeta?: PsdLayerInput['textMeta'] } = {};
+        let lsctType = 0;
+        let parsedMetaExtras: {
+          id?: string;
+          parentId?: string;
+          layerType?: LayerItem['type'];
+          effects?: LayerItem['effects'];
+          textMeta?: PsdLayerInput['textMeta'];
+          shapeMeta?: PsdLayerInput['shapeMeta'];
+          adjustmentParams?: LayerItem['adjustmentParams'];
+        } = {};
         if (extraLen >= 8 && extraStart + extraLen <= layerSectionEnd) {
           const maskLen = view.getUint32(cursor, false);
           cursor += 4 + maskLen;
@@ -622,7 +697,9 @@ export async function parsePsdToDocument(
               const tagLen = view.getUint32(tagCur + 8, false);
               const payloadStart = tagCur + 12;
               const payloadEnd = Math.min(extraStart + extraLen, payloadStart + tagLen);
-              if (tagKey === 'pmMD' && payloadEnd > payloadStart) {
+              if (tagKey === 'lsct' && tagLen >= 4 && payloadStart + 4 <= payloadEnd) {
+                lsctType = view.getUint32(payloadStart, false);
+              } else if (tagKey === 'pmMD' && payloadEnd > payloadStart) {
                 try {
                   const rawTxt = new TextDecoder().decode(bytes.subarray(payloadStart, payloadEnd)).replace(/\0+$/, '');
                   parsedMetaExtras = JSON.parse(rawTxt);
@@ -648,18 +725,41 @@ export async function parsePsdToDocument(
           visible: (flags & 2) === 0,
           name: layerName,
           blendIf: parsedBlendIf,
+          lsctType,
+          id: parsedMetaExtras.id,
+          parentId: parsedMetaExtras.parentId,
+          layerType: parsedMetaExtras.layerType,
           effects: parsedMetaExtras.effects,
           textMeta: parsedMetaExtras.textMeta,
+          shapeMeta: parsedMetaExtras.shapeMeta,
+          adjustmentParams: parsedMetaExtras.adjustmentParams,
         } as ParsedLayerMeta & {
           blendIf?: LayerItem['blendIf'];
+          lsctType?: number;
+          id?: string;
+          parentId?: string;
+          layerType?: LayerItem['type'];
           effects?: LayerItem['effects'];
           textMeta?: PsdLayerInput['textMeta'];
+          shapeMeta?: PsdLayerInput['shapeMeta'];
+          adjustmentParams?: LayerItem['adjustmentParams'];
         });
       }
 
-      // Extract planar channel pixel data per layer
+      // Extract planar channel pixel data per layer & reconstruct Photoshop lsct folder hierarchy
+      const activeGroupStack: string[] = [];
       for (let li = 0; li < metas.length; li++) {
-        const meta = metas[li];
+        const meta = metas[li] as ParsedLayerMeta & {
+          blendIf?: LayerItem['blendIf'];
+          lsctType?: number;
+          id?: string;
+          parentId?: string;
+          layerType?: LayerItem['type'];
+          effects?: LayerItem['effects'];
+          textMeta?: PsdLayerInput['textMeta'];
+          shapeMeta?: PsdLayerInput['shapeMeta'];
+          adjustmentParams?: LayerItem['adjustmentParams'];
+        };
         const lw = Math.max(0, meta.right - meta.left);
         const lh = Math.max(0, meta.bottom - meta.top);
         const planeData: Record<number, Uint8Array> = {};
@@ -694,6 +794,98 @@ export async function parsePsdToDocument(
           cursor = chEnd;
         }
 
+        // Standard PSD section divider handling (3 = folder closing boundary in bottom-to-top stream)
+        if (meta.lsctType === 3) {
+          const syntheticGroupId = meta.id || `psd-grp-${Date.now()}-${li}`;
+          activeGroupStack.push(syntheticGroupId);
+          continue;
+        }
+
+        if (meta.lsctType === 1 || meta.lsctType === 2 || meta.layerType === 'group') {
+          const groupId = meta.id || activeGroupStack.pop() || `psd-grp-${Date.now()}-${li}`;
+          const parentId = meta.parentId || (activeGroupStack.length > 0 ? activeGroupStack[activeGroupStack.length - 1] : undefined);
+          parsedLayers.unshift({
+            id: groupId,
+            parentId,
+            name: meta.name,
+            type: 'group',
+            visible: meta.visible,
+            locked: false,
+            opacity: meta.opacity,
+            blendMode: meta.blendMode,
+            blendIf: meta.blendIf,
+            effects: meta.effects,
+          });
+          continue;
+        }
+
+        const resolvedParentId =
+          meta.parentId || (activeGroupStack.length > 0 ? activeGroupStack[activeGroupStack.length - 1] : undefined);
+
+        // User layer mask (-2) reconstruction -> white alpha PNG/BMP maskDataUrl
+        let maskDataUrl: string | undefined;
+        if (lw > 0 && lh > 0 && planeData[-2]) {
+          const maskRgba = new Uint8ClampedArray(lw * lh * 4);
+          const mArr = planeData[-2];
+          for (let i = 0; i < lw * lh; i++) {
+            const p4 = i * 4;
+            maskRgba[p4] = 255;
+            maskRgba[p4 + 1] = 255;
+            maskRgba[p4 + 2] = 255;
+            maskRgba[p4 + 3] = mArr[i] ?? 255;
+          }
+          maskDataUrl = rgbaPixelsToDataUrl(maskRgba, lw, lh);
+        }
+
+        if (meta.layerType === 'adjustment' && meta.adjustmentParams) {
+          parsedLayers.unshift({
+            id: meta.id || `psd-adj-${Date.now()}-${li}`,
+            parentId: resolvedParentId,
+            name: meta.name,
+            type: 'adjustment',
+            visible: meta.visible,
+            locked: false,
+            opacity: meta.opacity,
+            blendMode: meta.blendMode,
+            blendIf: meta.blendIf,
+            hasMask: Boolean(maskDataUrl),
+            maskEnabled: Boolean(maskDataUrl),
+            maskDataUrl,
+            adjustmentParams: meta.adjustmentParams,
+          });
+          continue;
+        }
+
+        if (meta.layerType === 'shape' && meta.shapeMeta) {
+          parsedLayers.unshift({
+            id: meta.id || `psd-shp-${Date.now()}-${li}`,
+            parentId: resolvedParentId,
+            name: meta.name,
+            type: 'shape',
+            visible: meta.visible,
+            locked: false,
+            opacity: meta.opacity,
+            blendMode: meta.blendMode,
+            blendIf: meta.blendIf,
+            effects: meta.effects,
+            hasMask: Boolean(maskDataUrl),
+            maskEnabled: Boolean(maskDataUrl),
+            maskDataUrl,
+            shapeKind: meta.shapeMeta.shapeKind ?? 'rectangle',
+            fillColor: meta.shapeMeta.fillColor ?? '#f59e0b',
+            shapeGradient: meta.shapeMeta.shapeGradient,
+            strokeColor: meta.shapeMeta.strokeColor ?? '#ffffff',
+            strokeWidth: meta.shapeMeta.strokeWidth ?? 0,
+            strokeProfile: meta.shapeMeta.strokeProfile,
+            compoundBooleanOp: meta.shapeMeta.compoundBooleanOp,
+            x: meta.shapeMeta.x ?? 0.2,
+            y: meta.shapeMeta.y ?? 0.2,
+            width: meta.shapeMeta.width ?? 0.3,
+            height: meta.shapeMeta.height ?? 0.2,
+          });
+          continue;
+        }
+
         if (lw > 0 && lh > 0 && (planeData[0] || planeData[-1])) {
           const rgba = new Uint8ClampedArray(lw * lh * 4);
           const rArr = planeData[0];
@@ -707,30 +899,31 @@ export async function parsePsdToDocument(
             rgba[p4 + 2] = bArr ? bArr[i] : 0;
             rgba[p4 + 3] = aArr ? aArr[i] : 255;
           }
-          const typedMeta = meta as ParsedLayerMeta & {
-            blendIf?: LayerItem['blendIf'];
-            effects?: LayerItem['effects'];
-            textMeta?: PsdLayerInput['textMeta'];
-          };
           parsedLayers.unshift({
-            id: `psd-lyr-${Date.now()}-${li}`,
+            id: meta.id || `psd-lyr-${Date.now()}-${li}`,
+            parentId: resolvedParentId,
             name: meta.name,
-            type: typedMeta.textMeta ? 'text' : 'image',
+            type: meta.textMeta ? 'text' : meta.layerType ?? 'image',
             visible: meta.visible,
             locked: false,
             opacity: meta.opacity,
             blendMode: meta.blendMode,
-            blendIf: typedMeta.blendIf,
-            effects: typedMeta.effects,
-            textContent: typedMeta.textMeta?.content,
-            fontFamily: typedMeta.textMeta?.fontFamily,
-            fontSize: typedMeta.textMeta?.fontSize,
-            textColor: typedMeta.textMeta?.color,
-            rasterDataUrl: typedMeta.textMeta ? undefined : rgbaPixelsToDataUrl(rgba, lw, lh),
-            x: typedMeta.textMeta ? 0.5 : meta.left / width,
-            y: typedMeta.textMeta ? 0.5 : meta.top / height,
-            width: typedMeta.textMeta ? undefined : lw / width,
-            height: typedMeta.textMeta ? undefined : lh / height,
+            blendIf: meta.blendIf,
+            effects: meta.effects,
+            hasMask: Boolean(maskDataUrl),
+            maskEnabled: Boolean(maskDataUrl),
+            maskDataUrl,
+            textContent: meta.textMeta?.content,
+            fontFamily: meta.textMeta?.fontFamily,
+            fontSize: meta.textMeta?.fontSize,
+            textColor: meta.textMeta?.color,
+            openTypeLigatures: meta.textMeta?.openTypeLigatures,
+            stylisticSet: meta.textMeta?.stylisticSet,
+            rasterDataUrl: meta.textMeta ? undefined : rgbaPixelsToDataUrl(rgba, lw, lh),
+            x: meta.textMeta ? 0.5 : meta.left / width,
+            y: meta.textMeta ? 0.5 : meta.top / height,
+            width: meta.textMeta ? undefined : lw / width,
+            height: meta.textMeta ? undefined : lh / height,
           });
         }
       }
@@ -832,10 +1025,14 @@ function escapeXmlAttr(s: string): string {
 export function encodeDocumentToSvg(doc: PhotoDocument, flattenedRasterDataUrl: string): Blob {
   const w = Math.max(1, Math.round(doc.width));
   const h = Math.max(1, Math.round(doc.height));
+  const defs: string[] = [];
   const parts: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
     `  <title>${escapeXmlAttr(doc.name)}</title>`,
+  ];
+
+  const bodyParts: string[] = [
     `  <image id="base-raster" href="${flattenedRasterDataUrl}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" />`,
   ];
 
@@ -847,7 +1044,27 @@ export function encodeDocumentToSvg(doc: PhotoDocument, flattenedRasterDataUrl: 
       const sy = ((layer.y ?? 0.2) * h).toFixed(1);
       const sw = ((layer.width ?? 0.3) * w).toFixed(1);
       const sh = ((layer.height ?? 0.2) * h).toFixed(1);
-      const fill = escapeXmlAttr(layer.fillColor ?? '#f59e0b');
+      let fill = escapeXmlAttr(layer.fillColor ?? '#f59e0b');
+      if (layer.shapeGradient && layer.shapeGradient.type !== 'solid' && layer.shapeGradient.stops.length >= 2) {
+        const gradId = `grad-${layer.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const stopXml = layer.shapeGradient.stops
+          .map(
+            (st) =>
+              `      <stop offset="${Math.round(Math.max(0, Math.min(1, st.offset)) * 100)}%" stop-color="${escapeXmlAttr(st.color)}" />`
+          )
+          .join('\n');
+        if (layer.shapeGradient.type === 'radial') {
+          defs.push(`    <radialGradient id="${gradId}" cx="50%" cy="50%" r="60%">\n${stopXml}\n    </radialGradient>`);
+        } else {
+          const rad = ((layer.shapeGradient.angleDeg ?? 90) * Math.PI) / 180;
+          const x2 = Math.round(50 + Math.cos(rad) * 50);
+          const y2 = Math.round(50 + Math.sin(rad) * 50);
+          defs.push(
+            `    <linearGradient id="${gradId}" x1="${100 - x2}%" y1="${100 - y2}%" x2="${x2}%" y2="${y2}%">\n${stopXml}\n    </linearGradient>`
+          );
+        }
+        fill = `url(#${gradId})`;
+      }
       const stroke = escapeXmlAttr(layer.strokeColor ?? 'none');
       const swPx = layer.strokeWidth ?? 0;
       if (layer.shapeKind === 'circle') {
@@ -855,12 +1072,12 @@ export function encodeDocumentToSvg(doc: PhotoDocument, flattenedRasterDataUrl: 
         const cy = ((layer.y ?? 0.2) * h + ((layer.height ?? 0.2) * h) / 2).toFixed(1);
         const rx = (((layer.width ?? 0.3) * w) / 2).toFixed(1);
         const ry = (((layer.height ?? 0.2) * h) / 2).toFixed(1);
-        parts.push(
+        bodyParts.push(
           `  <ellipse id="${escapeXmlAttr(layer.id)}" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${stroke}" stroke-width="${swPx}" opacity="${op}" />`
         );
       } else {
         const rad = layer.shapeCornerRadius ?? (layer.shapeKind === 'rounded' || layer.shapeKind === 'badge' ? 18 : 0);
-        parts.push(
+        bodyParts.push(
           `  <rect id="${escapeXmlAttr(layer.id)}" x="${sx}" y="${sy}" width="${sw}" height="${sh}" rx="${rad}" fill="${fill}" stroke="${stroke}" stroke-width="${swPx}" opacity="${op}" />`
         );
       }
@@ -872,8 +1089,17 @@ export function encodeDocumentToSvg(doc: PhotoDocument, flattenedRasterDataUrl: 
         (layer.textStrokeWidth ?? 0) > 0
           ? ` stroke="${escapeXmlAttr(layer.textStrokeColor ?? '#000000')}" stroke-width="${layer.textStrokeWidth}" paint-order="stroke"`
           : '';
-      parts.push(
-        `  <text id="${escapeXmlAttr(layer.id)}" x="${tx}" y="${ty}" text-anchor="${anchor}" dominant-baseline="central" font-family="${escapeXmlAttr(layer.fontFamily ?? 'Plus Jakarta Sans')}" font-size="${layer.fontSize ?? 48}" font-weight="${layer.fontWeight ?? 'bold'}" fill="${escapeXmlAttr(layer.textColor ?? '#ffffff')}"${strokeAttr} opacity="${op}">${escapeXmlAttr(layer.textContent)}</text>`
+      const styleExtras: string[] = [];
+      if (layer.openTypeLigatures === false) styleExtras.push('font-variant-ligatures:none');
+      else if (layer.openTypeLigatures) styleExtras.push('font-variant-ligatures:common-ligatures');
+      if (layer.stylisticSet === 'small-caps' || layer.stylisticSet === 'all-small') {
+        styleExtras.push(`font-variant-caps:${layer.stylisticSet}`);
+      } else if (layer.stylisticSet === 'tabular-nums') {
+        styleExtras.push('font-variant-numeric:tabular-nums');
+      }
+      const styleAttr = styleExtras.length > 0 ? ` style="${styleExtras.join(';')}"` : '';
+      bodyParts.push(
+        `  <text id="${escapeXmlAttr(layer.id)}" x="${tx}" y="${ty}" text-anchor="${anchor}" dominant-baseline="central" font-family="${escapeXmlAttr(layer.fontFamily ?? 'Plus Jakarta Sans')}" font-size="${layer.fontSize ?? 48}" font-weight="${layer.fontWeight ?? 'bold'}" fill="${escapeXmlAttr(layer.textColor ?? '#ffffff')}"${strokeAttr}${styleAttr} opacity="${op}">${escapeXmlAttr(layer.textContent)}</text>`
       );
     }
   }
@@ -884,10 +1110,13 @@ export function encodeDocumentToSvg(doc: PhotoDocument, flattenedRasterDataUrl: 
       idx === 0 ? `M ${(pt.x * w).toFixed(1)} ${(pt.y * h).toFixed(1)}` : `L ${(pt.x * w).toFixed(1)} ${(pt.y * h).toFixed(1)}`
     );
     if (vp.closed) cmds.push('Z');
-    parts.push(`  <path id="${escapeXmlAttr(vp.id)}" d="${cmds.join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2" />`);
+    bodyParts.push(`  <path id="${escapeXmlAttr(vp.id)}" d="${cmds.join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2" />`);
   }
 
-  parts.push('</svg>');
+  if (defs.length > 0) {
+    parts.push('  <defs>', ...defs, '  </defs>');
+  }
+  parts.push(...bodyParts, '</svg>');
   return new Blob([parts.join('\n')], { type: 'image/svg+xml;charset=utf-8' });
 }
 

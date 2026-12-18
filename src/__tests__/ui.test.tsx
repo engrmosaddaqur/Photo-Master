@@ -25,6 +25,10 @@ import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { TimelinePanel } from '../panels/TimelinePanel';
 import { AndroidWorkspace } from '../components/AndroidWorkspace';
 import { DesktopWorkspace } from '../components/DesktopWorkspace';
+import { Mockup3DModal } from '../components/Mockup3DModal';
+import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { VideoExtractModal } from '../components/VideoExtractModal';
+import { clearCrashRecoverySnapshot, saveCrashRecoverySnapshot } from '../services/opfsStorage';
 
 afterEach(() => {
   cleanup();
@@ -1878,6 +1882,345 @@ describe('UI Components Integration', () => {
     fireEvent.dragOver(trashBtn, layerDt);
     fireEvent.drop(trashBtn, layerDt);
     expect(screen.getByTestId('dd-layer-count').textContent).toBe('1');
+  });
+
+  it('supports 3D Product Mockup Studio modal, Vector Gradient & OpenType properties, Layers folder nesting + fx drag-copy, and Crash Recovery banner', async () => {
+    // 1. Seed a Crash Recovery Snapshot before mounting DesktopWorkspace
+    await saveCrashRecoverySnapshot({
+      id: 'recovered-doc-99',
+      name: 'recovered-session.pmaster',
+      originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      width: 1000,
+      height: 750,
+      activePresetId: null,
+      presetIntensity: 100,
+      manualAdjustments: {},
+      layers: [
+        {
+          id: 'rec-l1',
+          name: 'Base',
+          type: 'image',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'source-over',
+        },
+      ],
+      selectedLayerId: 'rec-l1',
+      crop: null,
+      history: [],
+      historyIndex: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const PillarHarness: React.FC = () => {
+      const {
+        activeDoc,
+        addLayer,
+        setMockup3dModalOpen,
+        mockup3dModalOpen,
+        updateLayerProps,
+      } = useEditor();
+      return (
+        <div>
+          <button type="button" onClick={() => addLayer('group', { name: 'UI Group' })}>
+            Add Test Group
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              addLayer('shape', {
+                name: 'Vector Badge',
+                shapeKind: 'rounded',
+                fillColor: '#38bdf8',
+                effects: {
+                  dropShadow: {
+                    enabled: true,
+                    offsetX: 4,
+                    offsetY: 6,
+                    blur: 14,
+                    color: '#000000',
+                    opacity: 65,
+                  },
+                },
+              })
+            }
+          >
+            Add Vector Badge
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              addLayer('text', {
+                name: 'Editorial Type',
+                textContent: 'fi fl Craft',
+                openTypeLigatures: true,
+              })
+            }
+          >
+            Add Editorial Type
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = activeDoc?.layers.find((l) => l.name === 'Original Photo');
+              if (target) updateLayerProps(target.id, { effects: undefined }, false);
+              setMockup3dModalOpen(true);
+            }}
+          >
+            Open 3D Mockup
+          </button>
+          <span data-testid="layer-summary">
+            {activeDoc?.layers.map((l) => `${l.name}:${l.parentId ?? 'root'}:${Boolean(l.effects?.dropShadow?.enabled)}`).join('|') ?? ''}
+          </span>
+          <Mockup3DModal open={mockup3dModalOpen} onClose={() => setMockup3dModalOpen(false)} />
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <OpenDocHarness />
+        <PillarHarness />
+        <DesktopWorkspace />
+        <PropertiesPanel />
+        <ColorPanel />
+      </EditorProvider>
+    );
+
+    // Crash Recovery Banner appears & restores snapshot cleanly
+    const restoreBtn = await screen.findByRole('button', { name: /Restore Unsaved Session/i });
+    fireEvent.click(restoreBtn);
+    await waitFor(() => expect(screen.getByTestId('active-doc-name').textContent).toBe('recovered-session.pmaster'));
+    await clearCrashRecoverySnapshot();
+
+    // Open standard test doc & switch to Compositing workspace
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+    fireEvent.change(screen.getByLabelText('Workspace Preset'), { target: { value: 'Compositing' } });
+
+    // Add Group Folder + Vector Shape (with fx) + Text layer
+    fireEvent.click(screen.getByRole('button', { name: 'Add Test Group' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Vector Badge' }));
+
+    // Vector Shape Gradient Fill + Stroke Profile + Boolean Mode controls in PropertiesPanel
+    expect(await screen.findByText('Vector Fill Gradient')).toBeTruthy();
+    expect(screen.getByLabelText('Shape Stroke Profile')).toBeTruthy();
+    expect(screen.getByLabelText('Compound Boolean Operation')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^linear$/i }));
+
+    // Drag a ColorPanel swatch onto Gradient Stop #0
+    const gradSwatch = screen.getByLabelText('Color Swatch #10b981');
+    const stopDropTarget = await screen.findByLabelText('Gradient Stop 1 Color');
+    const gradStore: Record<string, string> = {};
+    const gradDt = {
+      dataTransfer: {
+        types: ['application/x-pm-color'],
+        effectAllowed: 'copy',
+        setData: (k: string, v: string) => {
+          gradStore[k] = v;
+        },
+        getData: (k: string) => gradStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(gradSwatch, gradDt);
+    fireEvent.drop(stopDropTarget, gradDt);
+
+    // ColorPanel image palette dropzone is rendered
+    expect(screen.getByText(/Drop image here or browse for 8-color palette/i)).toBeTruthy();
+
+    // OpenType Controls & Glyphs Grid on Text layer
+    fireEvent.click(screen.getByRole('button', { name: 'Add Editorial Type' }));
+    expect(await screen.findByLabelText('OpenType Ligatures')).toBeTruthy();
+    expect(screen.getByLabelText('Stylistic Set')).toBeTruthy();
+    const glyphBtn = screen.getByTitle('Insert glyph —');
+    fireEvent.click(glyphBtn);
+
+    // Drag Editorial Type layer onto UI Group folder to nest, then click Un-nest
+    const textRow = screen.getByText('Editorial Type').closest('[draggable="true"]')!;
+    const groupRow = screen.getByText('UI Group').closest('[draggable="true"]')!;
+    const nestStore: Record<string, string> = {};
+    const nestDt = {
+      altKey: false,
+      dataTransfer: {
+        types: ['text/plain'],
+        effectAllowed: 'move',
+        setData: (k: string, v: string) => {
+          nestStore[k] = v;
+        },
+        getData: (k: string) => nestStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(textRow, nestDt);
+    fireEvent.dragOver(groupRow, nestDt);
+    fireEvent.drop(groupRow, nestDt);
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Nested layer into group/i);
+
+    const unnestBtn = await screen.findByRole('button', { name: /Un-nest/i });
+    fireEvent.click(unnestBtn);
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Moved layer out of group/i);
+
+    // Drag fx badge from Vector Badge onto Original Photo to copy layer effects
+    const badgeRow = screen.getByText('Vector Badge').closest('div[draggable="true"]') as HTMLElement;
+    const fxDragChip = within(badgeRow).getByTitle(/Drag fx badge onto another layer to copy styles/i);
+    const origRow = screen.getByText('Original Photo').closest('[draggable="true"]')!;
+    const fxStore: Record<string, string> = {};
+    const fxDt = {
+      dataTransfer: {
+        types: ['application/x-pm-fx'],
+        effectAllowed: 'copy',
+        setData: (k: string, v: string) => {
+          fxStore[k] = v;
+        },
+        getData: (k: string) => fxStore[k] || '',
+      },
+    };
+    fireEvent.dragStart(fxDragChip, fxDt);
+    fireEvent.dragOver(origRow, fxDt);
+    fireEvent.drop(origRow, fxDt);
+    expect(screen.getByTestId('toast-msg').textContent).toMatch(/Copied layer styles \(fx\)/i);
+
+    // Soft-Proof Rendering Intent & BPC controls
+    expect(screen.getByLabelText('Soft-Proof Rendering Intent')).toBeTruthy();
+    expect(screen.getByLabelText('Black Point Compensation')).toBeTruthy();
+
+    // 3D Product Mockup Modal opens cleanly in jsdom & allows switching 3D model + finish
+    fireEvent.click(screen.getByRole('button', { name: 'Open 3D Mockup' }));
+    const mockupDialog = await screen.findByRole('dialog', { name: '3D Product Mockup & Extrusion Studio' });
+    expect(within(mockupDialog).getByText('3D Product Mockup & Extrusion Studio')).toBeTruthy();
+    fireEvent.click(within(mockupDialog).getByRole('button', { name: /Ceramic Mug/i }));
+    fireEvent.change(within(mockupDialog).getByLabelText('Surface Finish'), { target: { value: 'gloss-ceramic' } });
+    fireEvent.click(within(mockupDialog).getByLabelText('Close 3D Studio'));
+  });
+
+  it('supports interactive vertex editing, reorderable Smart Filters, Brush Dynamics, Ghost Overlay, Local Vault, Viewfinder & Video Extractor', async () => {
+    const NextStageHarness: React.FC = () => {
+      const {
+        addLayer,
+        saveCurrentProject,
+        setCameraModalOpen,
+        setVideoExtractModalOpen,
+        setActiveTool,
+        setShowHomeScreen,
+      } = useEditor();
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() =>
+              addLayer('shape', {
+                name: 'Editable Crest',
+                shapeKind: 'rounded',
+                x: 0.25,
+                y: 0.25,
+                width: 0.4,
+                height: 0.3,
+              })
+            }
+          >
+            Add Editable Crest
+          </button>
+          <button type="button" onClick={() => void saveCurrentProject()}>
+            Save Vault Copy
+          </button>
+          <button type="button" onClick={() => setShowHomeScreen(true)}>
+            Go Home Vault
+          </button>
+          <button type="button" onClick={() => setCameraModalOpen(true)}>
+            Open Camera Modal
+          </button>
+          <button type="button" onClick={() => setVideoExtractModalOpen(true)}>
+            Open Video Modal
+          </button>
+          <button type="button" onClick={() => setActiveTool('clone-stamp')}>
+            Arm Clone Tool
+          </button>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <GlobalShortcuts />
+        <OpenDocHarness />
+        <NextStageHarness />
+        <CameraCaptureModal />
+        <VideoExtractModal />
+        <DesktopWorkspace />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Test Doc' }));
+    await screen.findAllByText('studio-test.jpg');
+
+    // 1. Add shape layer -> switch to Properties & click Edit Vertices -> VertexPathEditor overlay mounts
+    fireEvent.change(screen.getByLabelText('Workspace Preset'), { target: { value: 'Compositing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Editable Crest' }));
+
+    const propTabs = screen.getAllByRole('button', { name: /Properties/i });
+    fireEvent.click(propTabs[0]);
+    const editVertBtn = await screen.findByRole('button', { name: /Edit Vertices/i });
+    fireEvent.click(editVertBtn);
+
+    const vertexOverlay = await screen.findByTestId('vertex-path-editor-overlay');
+    expect(within(vertexOverlay).getByText(/Editable Crest/i)).toBeTruthy();
+    expect(within(vertexOverlay).getByText('(8 pts)')).toBeTruthy();
+
+    // Insert a vertex directly on canvas bar
+    fireEvent.click(within(vertexOverlay).getByRole('button', { name: '+ Vertex' }));
+    expect(within(vertexOverlay).getByText('(9 pts)')).toBeTruthy();
+    fireEvent.click(within(vertexOverlay).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByTestId('vertex-path-editor-overlay')).toBeNull();
+
+    // 2. Brush Dynamics new sliders & Clone Ghost Overlay button
+    fireEvent.keyDown(window, { key: 'b' });
+    fireEvent.click(screen.getByRole('button', { name: /Dynamics/i }));
+    expect(screen.getByLabelText('Brush Scatter Jitter')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Arm Clone Tool' }));
+    expect(screen.getByRole('button', { name: /Ghost Overlay/i })).toBeTruthy();
+
+    // 3. Convert Original Photo to Smart Object, add two filters, invert filter mask, reorder
+    const layersTabs = screen.getAllByRole('button', { name: /^Layers$/i });
+    fireEvent.click(layersTabs[0]);
+    const origRow = screen.getByText('Original Photo');
+    fireEvent.contextMenu(origRow);
+    fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
+    const fxBtns = screen.getAllByRole('button', { name: /^fx$/i });
+    fireEvent.click(fxBtns[0]);
+    const addFilterSelect = await screen.findByLabelText('Add Smart Filter');
+    fireEvent.change(addFilterSelect, { target: { value: 'unsharp-mask' } });
+    fireEvent.click(screen.getByLabelText('Invert Filter Mask'));
+    expect(screen.getByLabelText('Move Unsharp Mask Up')).toBeTruthy();
+
+    // 4. Studio Viewfinder toggles (Zebra, Focus Peaking, Aspect Guide, HDR Bracket button)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Camera Modal' }));
+    expect(await screen.findByText('Studio Viewfinder')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Toggle Zebra Exposure Warning'));
+    fireEvent.click(screen.getByLabelText('Toggle Focus Peaking'));
+    fireEvent.change(screen.getByLabelText('Viewfinder Aspect Guide'), { target: { value: '4:5' } });
+    expect(screen.getByLabelText('Capture 3-Shot HDR Bracket')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close camera'));
+
+    // 5. Video-to-Layers & Cinemagraph Extractor Modal
+    fireEvent.click(screen.getByRole('button', { name: 'Open Video Modal' }));
+    expect(await screen.findByText('Video-to-Layers & Cinemagraph Extractor')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Close Video Extractor'));
+
+    // 6. Save project to Local Project Vault & verify HomeScreen Vault Search / Rename / Duplicate
+    fireEvent.click(screen.getByRole('button', { name: 'Save Vault Copy' }));
+    await waitFor(() => expect(screen.getByTestId('toast-msg').textContent).toMatch(/Project saved locally/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Go Home Vault' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Your files/i }));
+    expect(await screen.findByText('Local Project Vault')).toBeTruthy();
+    expect(await screen.findByLabelText('Search vault projects')).toBeTruthy();
+    expect(screen.getByLabelText('Sort vault projects')).toBeTruthy();
+    const renameStartBtn = await screen.findByLabelText(/Start rename studio-test\.jpg/i);
+    fireEvent.click(renameStartBtn);
+    const renameInput = screen.getByLabelText(/Rename studio-test\.jpg/i) as HTMLInputElement;
+    fireEvent.change(renameInput, { target: { value: 'vault-renamed.pmaster' } });
+    fireEvent.click(screen.getByLabelText('Save project name'));
+    expect(await screen.findByText('vault-renamed.pmaster')).toBeTruthy();
   });
 });
 

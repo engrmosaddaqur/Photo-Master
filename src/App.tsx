@@ -16,12 +16,14 @@ import { SelectAndMaskModal } from './components/SelectAndMaskModal';
 import { ColorRangeModal, ContentAwareScaleModal, MeshWarpModal } from './components/ColorRangeWarpModals';
 import { RawDevelopModal } from './components/RawDevelopModal';
 import { MultiPhotoMergeModal } from './components/MultiPhotoMergeModal';
+import { VideoExtractModal } from './components/VideoExtractModal';
 import { PrintModal } from './components/PrintModal';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
+import { Mockup3DModal } from './components/Mockup3DModal';
 import { OfflineIndicator } from './components/PWAPrompts';
 
 const WorkspaceRouter: React.FC = () => {
-  const { isAndroidLayout, toastMessage } = useEditor();
+  const { isAndroidLayout, toastMessage, mockup3dModalOpen, setMockup3dModalOpen } = useEditor();
 
   return (
     <>
@@ -46,7 +48,9 @@ const WorkspaceRouter: React.FC = () => {
       <SelectAndMaskModal />
       <RawDevelopModal />
       <MultiPhotoMergeModal />
+      <VideoExtractModal />
       <PrintModal />
+      <Mockup3DModal open={mockup3dModalOpen} onClose={() => setMockup3dModalOpen(false)} />
       <OfflineIndicator />
 
       {toastMessage && (

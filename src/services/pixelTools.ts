@@ -790,14 +790,9 @@ export function synthesizeHealingLayerBuffer(
         const sx = Math.max(0, Math.min(width - 1, Math.round(x + srcDx)));
         const sy = Math.max(0, Math.min(height - 1, Math.round(y + srcDy)));
         const sIdx = (sy * width + sx) * 4;
-        // Blend source texture luminance toward target local ring luminance
-        const curIdx = (y * width + x) * 4;
-        const curLum = (sourcePixels[curIdx] + sourcePixels[curIdx + 1] + sourcePixels[curIdx + 2]) / 3;
-        const srcLum = (sourcePixels[sIdx] + sourcePixels[sIdx + 1] + sourcePixels[sIdx + 2]) / 3;
-        const lumDelta = (curLum - srcLum) * 0.25;
-        out[outIdx] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx] + lumDelta)));
-        out[outIdx + 1] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx + 1] + lumDelta)));
-        out[outIdx + 2] = Math.max(0, Math.min(255, Math.round(sourcePixels[sIdx + 2] + lumDelta)));
+        out[outIdx] = sourcePixels[sIdx];
+        out[outIdx + 1] = sourcePixels[sIdx + 1];
+        out[outIdx + 2] = sourcePixels[sIdx + 2];
         out[outIdx + 3] = Math.round(255 * falloff);
       } else {
         // Multi-angle ring sampling outside the brush radius so textures blend naturally
@@ -822,6 +817,125 @@ export function synthesizeHealingLayerBuffer(
         out[outIdx + 2] = Math.round(sumB / count);
         out[outIdx + 3] = Math.round(255 * falloff);
       }
+    }
+  }
+
+  return applyPoissonSeamlessBlendBuffer(sourcePixels, out, width, height, {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    iterations: 10,
+  });
+}
+
+/**
+ * Discrete Poisson / Laplace gradient-domain solver that preserves patch texture gradients
+ * while matching ambient color and illumination at the boundary of healed/patched pixels.
+ */
+export function applyPoissonSeamlessBlendBuffer(
+  targetPixels: Uint8ClampedArray,
+  patchPixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  opts?: {
+    minX?: number;
+    maxX?: number;
+    minY?: number;
+    maxY?: number;
+    iterations?: number;
+  }
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(patchPixels);
+  if (width < 3 || height < 3) return out;
+
+  const minX = Math.max(1, opts?.minX ?? 1);
+  const maxX = Math.min(width - 2, opts?.maxX ?? width - 2);
+  const minY = Math.max(1, opts?.minY ?? 1);
+  const maxY = Math.min(height - 2, opts?.maxY ?? height - 2);
+  const iterations = Math.max(2, Math.min(24, opts?.iterations ?? 10));
+
+  const rw = maxX - minX + 1;
+  const rh = maxY - minY + 1;
+  if (rw <= 0 || rh <= 0) return out;
+
+  const curR = new Float32Array(rw * rh);
+  const curG = new Float32Array(rw * rh);
+  const curB = new Float32Array(rw * rh);
+  const lapR = new Float32Array(rw * rh);
+  const lapG = new Float32Array(rw * rh);
+  const lapB = new Float32Array(rw * rh);
+  const inside = new Uint8Array(rw * rh);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const li = (y - minY) * rw + (x - minX);
+      const p4 = (y * width + x) * 4;
+      const onRoiBorder = x === minX || x === maxX || y === minY || y === maxY;
+      const alpha = patchPixels[p4 + 3];
+      if (alpha > 12 && !onRoiBorder) {
+        inside[li] = 1;
+        curR[li] = patchPixels[p4];
+        curG[li] = patchPixels[p4 + 1];
+        curB[li] = patchPixels[p4 + 2];
+
+        const pUp = ((y - 1) * width + x) * 4;
+        const pDn = ((y + 1) * width + x) * 4;
+        const pLf = (y * width + (x - 1)) * 4;
+        const pRt = (y * width + (x + 1)) * 4;
+        // Source guidance gradient Laplacian (masked by patch alpha)
+        const s0r = patchPixels[p4];
+        const s0g = patchPixels[p4 + 1];
+        const s0b = patchPixels[p4 + 2];
+        const nR = (patchPixels[pUp + 3] > 0 ? patchPixels[pUp] : s0r) +
+                   (patchPixels[pDn + 3] > 0 ? patchPixels[pDn] : s0r) +
+                   (patchPixels[pLf + 3] > 0 ? patchPixels[pLf] : s0r) +
+                   (patchPixels[pRt + 3] > 0 ? patchPixels[pRt] : s0r);
+        const nG = (patchPixels[pUp + 3] > 0 ? patchPixels[pUp + 1] : s0g) +
+                   (patchPixels[pDn + 3] > 0 ? patchPixels[pDn + 1] : s0g) +
+                   (patchPixels[pLf + 3] > 0 ? patchPixels[pLf + 1] : s0g) +
+                   (patchPixels[pRt + 3] > 0 ? patchPixels[pRt + 1] : s0g);
+        const nB = (patchPixels[pUp + 3] > 0 ? patchPixels[pUp + 2] : s0b) +
+                   (patchPixels[pDn + 3] > 0 ? patchPixels[pDn + 2] : s0b) +
+                   (patchPixels[pLf + 3] > 0 ? patchPixels[pLf + 2] : s0b) +
+                   (patchPixels[pRt + 3] > 0 ? patchPixels[pRt + 2] : s0b);
+        lapR[li] = 4 * s0r - nR;
+        lapG[li] = 4 * s0g - nG;
+        lapB[li] = 4 * s0b - nB;
+      } else {
+        curR[li] = targetPixels[p4];
+        curG[li] = targetPixels[p4 + 1];
+        curB[li] = targetPixels[p4 + 2];
+      }
+    }
+  }
+
+  // Gauss-Seidel SOR Poisson relaxation over interior pixels with Dirichlet target boundaries
+  const omega = 1.55;
+  for (let it = 0; it < iterations; it++) {
+    for (let ry = 1; ry < rh - 1; ry++) {
+      for (let rx = 1; rx < rw - 1; rx++) {
+        const li = ry * rw + rx;
+        if (!inside[li]) continue;
+        const gsR = (curR[li - 1] + curR[li + 1] + curR[li - rw] + curR[li + rw] + lapR[li]) * 0.25;
+        const gsG = (curG[li - 1] + curG[li + 1] + curG[li - rw] + curG[li + rw] + lapG[li]) * 0.25;
+        const gsB = (curB[li - 1] + curB[li + 1] + curB[li - rw] + curB[li + rw] + lapB[li]) * 0.25;
+        curR[li] = Math.max(0, Math.min(255, curR[li] + omega * (gsR - curR[li])));
+        curG[li] = Math.max(0, Math.min(255, curG[li] + omega * (gsG - curG[li])));
+        curB[li] = Math.max(0, Math.min(255, curB[li] + omega * (gsB - curB[li])));
+      }
+    }
+  }
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const li = (y - minY) * rw + (x - minX);
+      if (!inside[li]) continue;
+      const p4 = (y * width + x) * 4;
+      const aNorm = patchPixels[p4 + 3] / 255;
+      out[p4] = Math.max(0, Math.min(255, Math.round(curR[li] * aNorm + patchPixels[p4] * (1 - aNorm))));
+      out[p4 + 1] = Math.max(0, Math.min(255, Math.round(curG[li] * aNorm + patchPixels[p4 + 1] * (1 - aNorm))));
+      out[p4 + 2] = Math.max(0, Math.min(255, Math.round(curB[li] * aNorm + patchPixels[p4 + 2] * (1 - aNorm))));
     }
   }
 
@@ -2984,4 +3098,164 @@ export function computeColorRangeMaskBuffer(
       : { x: 0.2, y: 0.2, width: 0.6, height: 0.6, shape: 'wand', wandMask: { width, height, mask } };
 
   return { mask, matteRgba, selection, selectedCount };
+}
+
+/**
+ * Edge-aware Quick Selection brush kernel: uses local Sobel gradient magnitude barriers
+ * combined with color similarity around the painted cursor coordinate so selections snap cleanly
+ * to object contours without spilling over strong edges.
+ */
+export function computeEdgeAwareQuickSelectionMask(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  seedX: number,
+  seedY: number,
+  brushRadiusPx = 28,
+  tolerance = 36
+): {
+  mask: Uint8Array;
+  bounds: { x: number; y: number; width: number; height: number };
+  pixelCount: number;
+} {
+  const n = width * height;
+  const mask = new Uint8Array(n);
+  if (width <= 2 || height <= 2) {
+    return { mask, bounds: { x: 0, y: 0, width: 1, height: 1 }, pixelCount: 0 };
+  }
+
+  const cx = Math.max(0, Math.min(width - 1, Math.round(seedX)));
+  const cy = Math.max(0, Math.min(height - 1, Math.round(seedY)));
+  const c4 = (cy * width + cx) * 4;
+  const refR = pixels[c4];
+  const refG = pixels[c4 + 1];
+  const refB = pixels[c4 + 2];
+
+  const maxSearchR = Math.max(12, Math.min(Math.max(width, height), Math.round(brushRadiusPx * 3.5)));
+  const tolDist = Math.max(12, tolerance * 1.45);
+  const visited = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+
+  const startIdx = cy * width + cx;
+  queue[tail++] = startIdx;
+  visited[startIdx] = 1;
+  mask[startIdx] = 1;
+
+  let minX = cx;
+  let maxX = cx;
+  let minY = cy;
+  let maxY = cy;
+  let pixelCount = 1;
+
+  const lumaAt = (x: number, y: number) => {
+    const sx = Math.max(0, Math.min(width - 1, x));
+    const sy = Math.max(0, Math.min(height - 1, y));
+    const p = (sy * width + sx) * 4;
+    return 0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2];
+  };
+
+  while (head < tail) {
+    const cur = queue[head++];
+    const x = cur % width;
+    const y = (cur - x) / width;
+
+    const neighbors = [
+      x > 0 ? cur - 1 : -1,
+      x < width - 1 ? cur + 1 : -1,
+      y > 0 ? cur - width : -1,
+      y < height - 1 ? cur + width : -1,
+    ];
+
+    for (const nb of neighbors) {
+      if (nb < 0 || visited[nb]) continue;
+      visited[nb] = 1;
+      const nx = nb % width;
+      const ny = (nb - nx) / width;
+      if (Math.hypot(nx - cx, ny - cy) > maxSearchR) continue;
+
+      const p4 = nb * 4;
+      const colorDiff = Math.hypot(pixels[p4] - refR, pixels[p4 + 1] - refG, pixels[p4 + 2] - refB);
+      // Local Sobel gradient barrier across strong high-contrast contours
+      const gx = Math.abs(lumaAt(nx + 1, ny) - lumaAt(nx - 1, ny));
+      const gy = Math.abs(lumaAt(nx, ny + 1) - lumaAt(nx, ny - 1));
+      const edgeCost = (gx + gy) * 0.42;
+
+      if (colorDiff + edgeCost <= tolDist) {
+        mask[nb] = 1;
+        queue[tail++] = nb;
+        pixelCount++;
+        if (nx < minX) minX = nx;
+        if (nx > maxX) maxX = nx;
+        if (ny < minY) minY = ny;
+        if (ny > maxY) maxY = ny;
+      }
+    }
+  }
+
+  return {
+    mask,
+    pixelCount,
+    bounds: {
+      x: minX / width,
+      y: minY / height,
+      width: Math.max(0.01, (maxX - minX + 1) / width),
+      height: Math.max(0.01, (maxY - minY + 1) / height),
+    },
+  };
+}
+
+/**
+ * Median-cut 8-color palette extractor for dropping images onto ColorPanel swatches.
+ */
+export function extractPaletteFromRgbaBuffer(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  colorCount = 8
+): string[] {
+  const samples: Array<[number, number, number]> = [];
+  const step = Math.max(1, Math.floor((width * height) / 4096));
+  for (let i = 0; i < pixels.length; i += 4 * step) {
+    if (pixels[i + 3] < 40) continue;
+    samples.push([pixels[i], pixels[i + 1], pixels[i + 2]]);
+  }
+  if (samples.length === 0) {
+    return ['#18181b', '#f59e0b', '#38bdf8', '#f43f5e', '#10b981', '#a855f7', '#e4e4e7', '#09090b'];
+  }
+
+  let buckets: Array<Array<[number, number, number]>> = [samples];
+  while (buckets.length < colorCount) {
+    buckets.sort((a, b) => b.length - a.length);
+    const largest = buckets[0];
+    if (!largest || largest.length < 2) break;
+    buckets.shift();
+
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+    for (const [r, g, b] of largest) {
+      if (r < minR) minR = r; if (r > maxR) maxR = r;
+      if (g < minG) minG = g; if (g > maxG) maxG = g;
+      if (b < minB) minB = b; if (b > maxB) maxB = b;
+    }
+    const rRange = maxR - minR;
+    const gRange = maxG - minG;
+    const bRange = maxB - minB;
+    const ch = rRange >= gRange && rRange >= bRange ? 0 : gRange >= bRange ? 1 : 2;
+    largest.sort((a, b) => a[ch] - b[ch]);
+    const mid = Math.floor(largest.length / 2);
+    buckets.push(largest.slice(0, mid), largest.slice(mid));
+  }
+
+  return buckets.slice(0, colorCount).map((bucket) => {
+    let sr = 0, sg = 0, sb = 0;
+    for (const [r, g, b] of bucket) {
+      sr += r;
+      sg += g;
+      sb += b;
+    }
+    const len = Math.max(1, bucket.length);
+    const toHex = (v: number) => Math.max(0, Math.min(255, Math.round(v / len))).toString(16).padStart(2, '0');
+    return `#${toHex(sr)}${toHex(sg)}${toHex(sb)}`;
+  });
 }

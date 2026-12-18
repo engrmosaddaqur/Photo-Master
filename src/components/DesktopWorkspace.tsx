@@ -415,6 +415,14 @@ export const DesktopWorkspace: React.FC = () => {
     setBrushSymmetryCount,
     brushDualTip,
     setBrushDualTip,
+    brushScatter,
+    setBrushScatter,
+    brushHueJitter,
+    setBrushHueJitter,
+    brushSizeJitter,
+    setBrushSizeJitter,
+    brushAngleFollowStroke,
+    setBrushAngleFollowStroke,
     language,
     pressureSensitivity,
     setPressureSensitivity,
@@ -431,10 +439,15 @@ export const DesktopWorkspace: React.FC = () => {
     setCloneSampleAllLayers,
     cloneAligned,
     setCloneAligned,
+    cloneShowOverlay,
+    setCloneShowOverlay,
     penToolMode,
     setPenToolMode,
     editingPathId,
     setEditingPathId,
+    convertShapeToEditableVertices,
+    setVideoExtractModalOpen,
+    exportArtboardPng,
     autoSelectLayer,
     setAutoSelectLayer,
     proofProfile,
@@ -579,6 +592,14 @@ export const DesktopWorkspace: React.FC = () => {
     setColorRangeModalOpen,
     setMeshWarpModalOpen,
     setContentAwareScaleModalOpen,
+    setMockup3dModalOpen,
+    crashRecoverySnapshot,
+    restoreCrashRecovery,
+    dismissCrashRecovery,
+    softProofIntent,
+    setSoftProofIntent,
+    blackPointCompensation,
+    setBlackPointCompensation,
     setDocumentBitDepth,
     setMultiMergeModalOpen,
     smartObjectSession,
@@ -892,6 +913,7 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Open Image, RAW, PSD, SVG or .pmaster...', shortcut: 'Ctrl+O', action: () => { fileInputRef.current?.click(); close(); } },
         { label: 'Place Embedded / Stack Images...', action: () => { placeLayerInputRef.current?.click(); close(); } },
         { label: 'Multi-Photo Merge (HDR / Pano / Focus)...', action: () => { setMultiMergeModalOpen(true); close(); } },
+        { label: 'Import Video / Cinemagraph Layers...', action: () => { setVideoExtractModalOpen(true); close(); } },
         { label: 'Capture from Camera...', action: () => { setCameraModalOpen(true); close(); } },
         { label: 'Batch Process Photos...', dividerBefore: true, action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
@@ -1000,6 +1022,7 @@ export const DesktopWorkspace: React.FC = () => {
       items.push(
         { label: 'Liquify Warp Studio...', shortcut: 'Shift+Ctrl+X', action: () => { setLiquifyModalOpen(true); close(); } },
         { label: 'Frequency Separation Retouch', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
+        { label: '3D Product Mockup & Extrusion Studio...', action: () => { setMockup3dModalOpen(true); close(); } },
         { label: 'Multi-Photo Merge (HDR / Pano)...', action: () => { setMultiMergeModalOpen(true); close(); } },
         { label: 'High Pass Detail (18)', dividerBefore: true, action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 18 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Gaussian Blur', action: () => { updateManualAdjustment('creative', { blur: 4, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
@@ -1035,6 +1058,9 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Soft Proof: ProPhoto RGB (ROMM)', checked: proofProfile === 'prophoto-rgb', action: () => { setProofProfile('prophoto-rgb'); close(); } },
         { label: 'Soft Proof: CMYK Press Sim', checked: proofProfile === 'cmyk-sim', action: () => { setProofProfile('cmyk-sim'); close(); } },
         { label: 'Soft Proof: US SWOP v2 CMYK', checked: proofProfile === 'cmyk-swop', action: () => { setProofProfile('cmyk-swop'); close(); } },
+        { label: 'Proof Intent: Perceptual', checked: softProofIntent === 'perceptual', action: () => { setSoftProofIntent('perceptual'); close(); } },
+        { label: 'Proof Intent: Relative Colorimetric', checked: softProofIntent === 'relative-colorimetric', action: () => { setSoftProofIntent('relative-colorimetric'); close(); } },
+        { label: 'Proof Black Point Compensation', checked: blackPointCompensation, action: () => { setBlackPointCompensation(!blackPointCompensation); close(); } },
         { label: 'CMYK Gamut Warning', checked: showGamutWarning, action: () => { setShowGamutWarning(!showGamutWarning); close(); } },
         { label: 'Channels: Show All RGB', dividerBefore: true, action: () => { setChannelVisibility({ r: true, g: true, b: true }); close(); } },
         { label: 'Channels: Solo Red / Green / Blue', action: () => { setChannelVisibility({ r: !channelVisibility.r || (channelVisibility.r && channelVisibility.g), g: false, b: false }); setRightPanelTab('channels'); close(); } },
@@ -1168,6 +1194,34 @@ export const DesktopWorkspace: React.FC = () => {
       }}
     >
       {/* 1. UNIFIED PHOTOSHOP APPLICATION & MENU BAR */}
+      {crashRecoverySnapshot && (
+        <div
+          role="region"
+          aria-label="Crash Recovery"
+          className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/40 flex items-center justify-between gap-2 text-xs text-amber-200 shrink-0 z-50"
+        >
+          <span className="truncate font-medium">
+            Unsaved session recovered: <strong>{crashRecoverySnapshot.document.name}</strong> (
+            {new Date(crashRecoverySnapshot.savedAt).toLocaleTimeString()})
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={restoreCrashRecovery}
+              className="px-2.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] whitespace-nowrap"
+            >
+              Restore Unsaved Session
+            </button>
+            <button
+              type="button"
+              onClick={dismissCrashRecovery}
+              className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] whitespace-nowrap"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       <nav
         onClick={(e) => e.stopPropagation()}
         className="h-8 px-2.5 flex items-center justify-between border-b border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] text-xs shrink-0 select-none relative z-50"
@@ -1899,6 +1953,18 @@ export const DesktopWorkspace: React.FC = () => {
                       className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] text-[11px] font-medium whitespace-nowrap"
                     >
                       Sample: {cloneSampleAllLayers ? 'All Layers' : 'Current'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCloneShowOverlay(!cloneShowOverlay)}
+                      title="Show live Clone Source Ghost Overlay inside brush ring"
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
+                        cloneShowOverlay
+                          ? 'bg-amber-500 text-zinc-950 font-semibold'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500'
+                      }`}
+                    >
+                      Ghost Overlay
                     </button>
                   </div>
                 )}
@@ -2720,6 +2786,15 @@ export const DesktopWorkspace: React.FC = () => {
                         Load Saved Path
                       </button>
                     )}
+                    {selectedLayer?.type === 'shape' && (
+                      <button
+                        type="button"
+                        onClick={() => convertShapeToEditableVertices(selectedLayer.id)}
+                        className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-semibold whitespace-nowrap"
+                      >
+                        Edit Shape Vertices
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -2824,7 +2899,61 @@ export const DesktopWorkspace: React.FC = () => {
                   className="w-full studio-slider"
                 />
               </label>
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-500">
+                  <span>Scatter Jitter</span>
+                  <span className="font-mono-nums">{brushScatter}%</span>
+                </div>
+                <input
+                  aria-label="Brush Scatter Jitter"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={brushScatter}
+                  onChange={(e) => setBrushScatter(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-500">
+                  <span>Size Jitter</span>
+                  <span className="font-mono-nums">{brushSizeJitter}%</span>
+                </div>
+                <input
+                  aria-label="Brush Size Jitter"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={brushSizeJitter}
+                  onChange={(e) => setBrushSizeJitter(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
+              <label className="block space-y-1">
+                <div className="flex justify-between text-[11px] text-zinc-500">
+                  <span>Hue Jitter</span>
+                  <span className="font-mono-nums">{brushHueJitter}%</span>
+                </div>
+                <input
+                  aria-label="Brush Hue Jitter"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={brushHueJitter}
+                  onChange={(e) => setBrushHueJitter(Number(e.target.value))}
+                  className="w-full studio-slider"
+                />
+              </label>
               <label className="flex items-center justify-between text-[11px] text-zinc-500 pt-1 border-t border-zinc-200 dark:border-zinc-700">
+                <span>Angle Follows Stroke</span>
+                <input
+                  type="checkbox"
+                  checked={brushAngleFollowStroke}
+                  onChange={(e) => setBrushAngleFollowStroke(e.target.checked)}
+                  className="accent-sky-500"
+                />
+              </label>
+              <label className="flex items-center justify-between text-[11px] text-zinc-500">
                 <span>Pressure Sensitivity</span>
                 <input
                   type="checkbox"
@@ -3690,6 +3819,16 @@ export const DesktopWorkspace: React.FC = () => {
                 >
                   + Artboard
                 </button>
+                {activeDoc.activeArtboardId && (
+                  <button
+                    type="button"
+                    onClick={() => void exportArtboardPng(activeDoc.activeArtboardId!)}
+                    title="Export Selected Artboard as PNG"
+                    className="h-5 px-1.5 rounded-xs bg-sky-500/20 hover:bg-sky-500 hover:text-white text-sky-500 text-[10px] font-semibold whitespace-nowrap"
+                  >
+                    Export Artboard PNG
+                  </button>
+                )}
               </div>
             )}
 

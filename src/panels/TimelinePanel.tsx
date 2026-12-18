@@ -55,6 +55,7 @@ export const TimelinePanel: React.FC = () => {
     clearLayerAnimationTrack,
     exportAnimatedGif,
     setExportModalOpen,
+    setVideoExtractModalOpen,
   } = useEditor();
 
   if (!activeDoc) return null;
@@ -506,6 +507,13 @@ export const TimelinePanel: React.FC = () => {
           <Film className="w-3.5 h-3.5 text-amber-500" /> APNG / Video…
         </button>
       </div>
+      <button
+        type="button"
+        onClick={() => setVideoExtractModalOpen(true)}
+        className="w-full py-1.5 px-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-sky-500 text-zinc-700 dark:text-zinc-300 font-medium flex items-center justify-center gap-1.5 text-[11px]"
+      >
+        <Plus className="w-3 h-3 text-sky-400" /> Extract Video / Cinemagraph Layers…
+      </button>
     </div>
   );
 };

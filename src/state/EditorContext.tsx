@@ -21,7 +21,9 @@ import {
   CanvasGuide,
   ChannelVisibility,
   ColorBitDepth,
+  ColorSamplerProbe,
   ComparisonMode,
+  CrashRecoverySnapshot,
   CropRect,
   DocumentAnimationConfig,
   DocumentUnit,
@@ -50,6 +52,7 @@ import {
   SelectionCombineMode,
   SelectionRect,
   SnapModeFlags,
+  SoftProofIntent,
   TemplateDefinition,
   ThemeMode,
   ToolId,
@@ -185,7 +188,16 @@ import {
   refineHairEdgeMattingBuffer,
 } from '../services/localNeuralModels';
 import { runSafePixelScriptBuffer } from '../services/filterScriptSandbox';
-import { hasNativeDesktopFs, readNativeLaunchFiles } from '../services/nativeBridge';
+import {
+  hasNativeDesktopFs,
+  readNativeLaunchFiles,
+  registerNativeDeepLinkHandler,
+} from '../services/nativeBridge';
+import {
+  computeVerticesBoundingBox,
+  convertShapeLayerToVertices,
+} from '../services/vertexGeometry';
+import { extractArtboardRegionCanvas } from '../layers/compositorWorkerClient';
 import {
   BUILTIN_WORKSPACE_LAYOUTS,
   DEFAULT_RIGHT_DOCK_TABS,
@@ -197,6 +209,11 @@ import {
   snapFloatingPanelPosition,
   WorkspaceLayoutPreset,
 } from '../services/workspaceLayout';
+import {
+  clearCrashRecoverySnapshot,
+  loadCrashRecoverySnapshot,
+  saveCrashRecoverySnapshot,
+} from '../services/opfsStorage';
 
 export interface CustomIccProfileState {
   name: string;
@@ -259,6 +276,9 @@ interface EditorContextValue {
   openProjectRecord: (project: PhotoDocument) => void;
   deleteSavedProject: (id: string) => Promise<void>;
   toggleProjectFavorite: (id: string) => void;
+  renameSavedProject: (id: string, nextName: string) => void;
+  duplicateSavedProject: (id: string) => Promise<void>;
+  updateProjectTags: (id: string, tags: string[]) => void;
   saveCurrentProject: () => Promise<void>;
   exportPmasterFile: () => string | null;
   importPmasterFile: (rawJson: string) => void;
@@ -321,6 +341,8 @@ interface EditorContextValue {
   renameLayer: (layerId: string, name: string) => void;
   moveLayerOrder: (layerId: string, direction: 'up' | 'down') => void;
   reorderLayer: (sourceLayerId: string, targetLayerId: string) => void;
+  nestLayerIntoGroup: (layerId: string, groupId: string | null) => void;
+  copyLayerEffectsToLayer: (sourceLayerId: string, targetLayerId: string) => void;
   toggleLayerVisibility: (layerId: string) => void;
   toggleLayerLock: (layerId: string) => void;
   updateLayerProps: (layerId: string, patch: Partial<LayerItem>, pushHist?: boolean) => void;
@@ -377,6 +399,14 @@ interface EditorContextValue {
   setBrushSymmetryCount: (n: number) => void;
   brushDualTip: boolean;
   setBrushDualTip: (v: boolean) => void;
+  brushScatter: number;
+  setBrushScatter: (v: number) => void;
+  brushHueJitter: number;
+  setBrushHueJitter: (v: number) => void;
+  brushSizeJitter: number;
+  setBrushSizeJitter: (v: number) => void;
+  brushAngleFollowStroke: boolean;
+  setBrushAngleFollowStroke: (v: boolean) => void;
   pressureSensitivity: boolean;
   setPressureSensitivity: (v: boolean) => void;
   pressureCurve: PressureCurveMode;
@@ -392,14 +422,33 @@ interface EditorContextValue {
   setCloneSampleAllLayers: (v: boolean) => void;
   cloneAligned: boolean;
   setCloneAligned: (v: boolean) => void;
+  cloneShowOverlay: boolean;
+  setCloneShowOverlay: (v: boolean) => void;
   penToolMode: PenToolMode;
   setPenToolMode: (m: PenToolMode) => void;
   editingPathId: string | null;
   setEditingPathId: (id: string | null) => void;
+  editingShapeLayerId: string | null;
+  setEditingShapeLayerId: (id: string | null) => void;
+  selectedVertexIndex: number | null;
+  setSelectedVertexIndex: (idx: number | null) => void;
+  convertShapeToEditableVertices: (layerId: string) => void;
+  updateShapeVertices: (layerId: string, vertices: BezierAnchor[], pushHist?: boolean, closed?: boolean) => void;
+  reorderSmartFilter: (layerId: string, filterId: string, target: 'up' | 'down' | number) => void;
   autoSelectLayer: boolean;
   setAutoSelectLayer: (v: boolean) => void;
   proofProfile: ProofProfile;
   setProofProfile: (p: ProofProfile) => void;
+  softProofIntent: SoftProofIntent;
+  setSoftProofIntent: (intent: SoftProofIntent) => void;
+  blackPointCompensation: boolean;
+  setBlackPointCompensation: (v: boolean) => void;
+  compareDocId: string | null;
+  setCompareDocId: (id: string | null) => void;
+  compareLockSync: boolean;
+  setCompareLockSync: (v: boolean) => void;
+  colorSamplerProbes: ColorSamplerProbe[];
+  setColorSamplerProbes: React.Dispatch<React.SetStateAction<ColorSamplerProbe[]>>;
   showGamutWarning: boolean;
   setShowGamutWarning: (v: boolean) => void;
   showTacWarning: boolean;
@@ -528,6 +577,8 @@ interface EditorContextValue {
   addArtboard: (name?: string, widthRatio?: number, heightRatio?: number) => void;
   selectArtboard: (id: string | null) => void;
   deleteArtboard: (id: string) => void;
+  toggleArtboardClip: (id: string) => void;
+  exportArtboardPng: (id: string) => Promise<void>;
   runFrequencySeparation: () => Promise<void>;
   applyLiquifyResult: (dataUrl: string) => void;
   applyWarpResult: (dataUrl: string, label?: string) => void;
@@ -688,6 +739,16 @@ interface EditorContextValue {
   setMeshWarpModalOpen: (v: boolean) => void;
   contentAwareScaleModalOpen: boolean;
   setContentAwareScaleModalOpen: (v: boolean) => void;
+  mockup3dModalOpen: boolean;
+  setMockup3dModalOpen: (v: boolean) => void;
+  videoExtractModalOpen: boolean;
+  setVideoExtractModalOpen: (v: boolean) => void;
+  cameraBracketPhotos: Array<{ id: string; label: string; dataUrl: string }>;
+  setCameraBracketPhotos: (frames: Array<{ id: string; label: string; dataUrl: string }>) => void;
+  openHdrBracketInMerge: (frames: Array<{ id: string; label: string; dataUrl: string }>) => void;
+  crashRecoverySnapshot: CrashRecoverySnapshot | null;
+  restoreCrashRecovery: () => void;
+  dismissCrashRecovery: () => void;
   exportWorkspaceSync: () => string;
   importWorkspaceSync: (rawJson: string) => void;
   toastMessage: string | null;
@@ -793,6 +854,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>('source-over');
   const [brushSymmetryCount, setBrushSymmetryCount] = useState<number>(1);
   const [brushDualTip, setBrushDualTip] = useState<boolean>(false);
+  const [brushScatter, setBrushScatter] = useState<number>(0);
+  const [brushHueJitter, setBrushHueJitter] = useState<number>(0);
+  const [brushSizeJitter, setBrushSizeJitter] = useState<number>(0);
+  const [brushAngleFollowStroke, setBrushAngleFollowStroke] = useState<boolean>(true);
   const [pressureSensitivity, setPressureSensitivity] = useState<boolean>(true);
   const [pressureCurve, setPressureCurve] = useState<PressureCurveMode>(() =>
     loadLocalMeta<PressureCurveMode>('pressure_curve', 'linear')
@@ -819,10 +884,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [eyedropperSampleSize, setEyedropperSampleSize] = useState<EyedropperSampleSize>('point');
   const [cloneSampleAllLayers, setCloneSampleAllLayers] = useState<boolean>(true);
   const [cloneAligned, setCloneAligned] = useState<boolean>(true);
+  const [cloneShowOverlay, setCloneShowOverlay] = useState<boolean>(true);
   const [penToolMode, setPenToolMode] = useState<PenToolMode>('path');
   const [editingPathId, setEditingPathId] = useState<string | null>(null);
+  const [editingShapeLayerId, setEditingShapeLayerId] = useState<string | null>(null);
+  const [selectedVertexIndex, setSelectedVertexIndex] = useState<number | null>(null);
   const [autoSelectLayer, setAutoSelectLayer] = useState<boolean>(true);
   const [proofProfile, setProofProfile] = useState<ProofProfile>('srgb');
+  const [softProofIntent, setSoftProofIntent] = useState<SoftProofIntent>('relative-colorimetric');
+  const [blackPointCompensation, setBlackPointCompensation] = useState<boolean>(true);
+  const [compareDocId, setCompareDocId] = useState<string | null>(null);
+  const [compareLockSync, setCompareLockSync] = useState<boolean>(true);
+  const [colorSamplerProbes, setColorSamplerProbes] = useState<ColorSamplerProbe[]>([]);
   const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
   const [dodgeBurnMode, setDodgeBurnMode] = useState<'dodge' | 'burn' | 'sponge'>('dodge');
   const [quickMaskMode, setQuickMaskMode] = useState<boolean>(false);
@@ -967,6 +1040,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [colorRangeModalOpen, setColorRangeModalOpen] = useState<boolean>(false);
   const [meshWarpModalOpen, setMeshWarpModalOpen] = useState<boolean>(false);
   const [contentAwareScaleModalOpen, setContentAwareScaleModalOpen] = useState<boolean>(false);
+  const [mockup3dModalOpen, setMockup3dModalOpen] = useState<boolean>(false);
+  const [videoExtractModalOpen, setVideoExtractModalOpen] = useState<boolean>(false);
+  const [cameraBracketPhotos, setCameraBracketPhotos] = useState<Array<{ id: string; label: string; dataUrl: string }>>([]);
+  const [crashRecoverySnapshot, setCrashRecoverySnapshot] = useState<CrashRecoverySnapshot | null>(null);
   const [smartObjectSession, setSmartObjectSession] = useState<SmartObjectSession | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -1770,7 +1847,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [importWorkspaceSync, recordGlobalHistory, showToast]);
 
   useEffect(() => {
-    if (!hasNativeDesktopFs()) return;
+    const disposeDeepLinks = registerNativeDeepLinkHandler((files) => {
+      if (files.length > 0) void importImageFiles(files);
+    });
+    if (!hasNativeDesktopFs()) return disposeDeepLinks;
     let cancelled = false;
     void readNativeLaunchFiles().then((files) => {
       if (!cancelled && files.length > 0) {
@@ -1779,8 +1859,21 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     return () => {
       cancelled = true;
+      disposeDeepLinks();
     };
   }, [importImageFiles]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadCrashRecoverySnapshot().then((snap) => {
+      if (!cancelled && snap && snap.document) {
+        setCrashRecoverySnapshot(snap);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const closeDocument = useCallback((id: string) => {
     const next = documentsRef.current.filter((d) => d.id !== id);
@@ -1835,15 +1928,85 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   }, []);
 
+  const renameSavedProject = useCallback(
+    (id: string, nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      setSavedProjects((prev) =>
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          const updated = { ...p, name: trimmed, updatedAt: Date.now() };
+          void saveProjectToDb(updated);
+          return updated;
+        })
+      );
+      setDocuments((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, name: trimmed, updatedAt: Date.now() } : d))
+      );
+      showToast(`Renamed project to "${trimmed}"`);
+    },
+    [showToast]
+  );
+
+  const duplicateSavedProject = useCallback(
+    async (id: string) => {
+      const target =
+        savedProjects.find((p) => p.id === id) ?? documentsRef.current.find((d) => d.id === id);
+      if (!target) return;
+      const copy: PhotoDocument = {
+        ...structuredClone(target),
+        id: makeId('doc'),
+        name: `${target.name} Copy`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        isFavorite: false,
+      };
+      await saveProjectToDb(copy);
+      setSavedProjects((prev) => [copy, ...prev]);
+      showToast(`Duplicated "${target.name}"`);
+    },
+    [savedProjects, showToast]
+  );
+
+  const updateProjectTags = useCallback((id: string, tags: string[]) => {
+    const cleanTags = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean))).slice(0, 6);
+    setSavedProjects((prev) =>
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const updated = { ...p, tags: cleanTags, updatedAt: Date.now() };
+        void saveProjectToDb(updated);
+        return updated;
+      })
+    );
+  }, []);
+
   const saveCurrentProject = useCallback(async () => {
     if (!activeDoc) return;
     await saveProjectToDb(activeDoc);
+    void clearCrashRecoverySnapshot();
+    setCrashRecoverySnapshot(null);
     setSavedProjects((prev) => {
       const exists = prev.some((p) => p.id === activeDoc.id);
       return exists ? prev.map((p) => (p.id === activeDoc.id ? activeDoc : p)) : [activeDoc, ...prev];
     });
     showToast('Project saved locally');
   }, [activeDoc, showToast]);
+
+  const restoreCrashRecovery = useCallback(() => {
+    if (!crashRecoverySnapshot?.document) return;
+    const restored = { ...crashRecoverySnapshot.document, id: makeId('doc') };
+    setDocuments((prev) => [...prev, restored]);
+    setActiveDocId(restored.id);
+    setShowHomeScreen(false);
+    setCrashRecoverySnapshot(null);
+    void clearCrashRecoverySnapshot();
+    showToast(`Recovered unsaved session: ${restored.name}`);
+  }, [crashRecoverySnapshot, showToast]);
+
+  const dismissCrashRecovery = useCallback(() => {
+    setCrashRecoverySnapshot(null);
+    void clearCrashRecoverySnapshot();
+  }, []);
 
   const exportPmasterFile = useCallback(() => {
     if (!activeDoc) return null;
@@ -2869,6 +3032,54 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [mutateActiveDoc]
   );
 
+  const nestLayerIntoGroup = useCallback(
+    (layerId: string, groupId: string | null) => {
+      if (layerId === groupId) return;
+      mutateActiveDoc((doc) => {
+        const srcIdx = doc.layers.findIndex((l) => l.id === layerId);
+        if (srcIdx === -1) return doc;
+        const srcLayer = doc.layers[srcIdx];
+        if (srcLayer.type === 'group' && groupId) return doc;
+        let next = doc.layers.map((l) =>
+          l.id === layerId ? { ...l, parentId: groupId ?? undefined } : l
+        );
+        if (groupId) {
+          const updatedLayer = next.find((l) => l.id === layerId)!;
+          next = next.filter((l) => l.id !== layerId);
+          const grpIdx = next.findIndex((l) => l.id === groupId);
+          next.splice(grpIdx >= 0 ? grpIdx + 1 : 0, 0, updatedLayer);
+        }
+        return { ...doc, layers: next, selectedLayerId: layerId };
+      }, groupId ? 'Nest Layer Into Group' : 'Un-nest Layer From Group');
+      showToast(groupId ? 'Nested layer into group' : 'Moved layer out of group');
+    },
+    [mutateActiveDoc, showToast]
+  );
+
+  const copyLayerEffectsToLayer = useCallback(
+    (sourceLayerId: string, targetLayerId: string) => {
+      if (sourceLayerId === targetLayerId) return;
+      mutateActiveDoc((doc) => {
+        const src = doc.layers.find((l) => l.id === sourceLayerId);
+        if (!src) return doc;
+        return {
+          ...doc,
+          layers: doc.layers.map((l) =>
+            l.id === targetLayerId
+              ? {
+                  ...l,
+                  effects: src.effects ? structuredClone(src.effects) : undefined,
+                  blendIf: src.blendIf ? structuredClone(src.blendIf) : undefined,
+                }
+              : l
+          ),
+        };
+      }, 'Copy Layer Styles (fx)');
+      showToast('Copied layer styles (fx)');
+    },
+    [mutateActiveDoc, showToast]
+  );
+
   const toggleLayerVisibility = useCallback(
     (layerId: string) => {
       mutateActiveDoc((doc) => ({
@@ -2927,6 +3138,82 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
       }
+    },
+    [mutateActiveDoc]
+  );
+
+  const convertShapeToEditableVertices = useCallback(
+    (layerId: string) => {
+      const target = activeDoc?.layers.find((l) => l.id === layerId);
+      if (!target || target.type !== 'shape') return;
+      const vertices = convertShapeLayerToVertices(target);
+      const closed = target.shapeClosed ?? target.shapeKind !== 'line';
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) =>
+            l.id === layerId ? { ...l, shapeVertices: vertices, shapeClosed: closed } : l
+          ),
+        }),
+        'Convert Shape to Editable Vertices'
+      );
+      setEditingShapeLayerId(layerId);
+      setSelectedVertexIndex(0);
+      showToast('Vertex Editing Active — drag anchors or Bezier handles');
+    },
+    [activeDoc?.layers, mutateActiveDoc, showToast]
+  );
+
+  const updateShapeVertices = useCallback(
+    (layerId: string, vertices: BezierAnchor[], pushHist = false, closed?: boolean) => {
+      const bbox = computeVerticesBoundingBox(vertices);
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) =>
+            l.id === layerId
+              ? {
+                  ...l,
+                  shapeVertices: vertices,
+                  ...(closed !== undefined ? { shapeClosed: closed } : {}),
+                  x: bbox.x,
+                  y: bbox.y,
+                  width: bbox.width,
+                  height: bbox.height,
+                }
+              : l
+          ),
+        }),
+        pushHist ? 'Edit Vector Vertices' : undefined
+      );
+    },
+    [mutateActiveDoc]
+  );
+
+  const reorderSmartFilter = useCallback(
+    (layerId: string, filterId: string, target: 'up' | 'down' | number) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: doc.layers.map((l) => {
+            if (l.id !== layerId || !l.smartFilters) return l;
+            const list = [...l.smartFilters];
+            const fromIdx = list.findIndex((f) => f.id === filterId);
+            if (fromIdx === -1) return l;
+            const toIdx =
+              typeof target === 'number'
+                ? Math.max(0, Math.min(list.length - 1, target))
+                : target === 'up'
+                  ? Math.max(0, fromIdx - 1)
+                  : Math.min(list.length - 1, fromIdx + 1);
+            if (fromIdx === toIdx) return l;
+            const [moved] = list.splice(fromIdx, 1);
+            list.splice(toIdx, 0, moved);
+            return { ...l, smartFilters: list };
+          }),
+        }),
+        'Reorder Smart Filter'
+      );
     },
     [mutateActiveDoc]
   );
@@ -4493,6 +4780,55 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     },
     [mutateActiveDoc]
+  );
+
+  const toggleArtboardClip = useCallback(
+    (id: string) => {
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          artboards: (doc.artboards ?? []).map((a) =>
+            a.id === id ? { ...a, clipChildren: !a.clipChildren } : a
+          ),
+        }),
+        'Toggle Artboard Clipping'
+      );
+    },
+    [mutateActiveDoc]
+  );
+
+  const exportArtboardPng = useCallback(
+    async (id: string) => {
+      if (!activeDoc) return;
+      const ab = activeDoc.artboards?.find((a) => a.id === id);
+      if (!ab) return;
+      const fullCanvas = document.createElement('canvas');
+      await renderDocumentToCanvas(fullCanvas, {
+        originalDataUrl: activeDoc.originalDataUrl,
+        width: activeDoc.width,
+        height: activeDoc.height,
+        activePreset,
+        presetIntensity: activeDoc.presetIntensity,
+        manualAdjustments: activeDoc.manualAdjustments,
+        layers: activeDoc.layers,
+        crop: activeDoc.crop,
+        transform: activeDoc.transform,
+        savedPaths: activeDoc.savedPaths,
+        artboards: activeDoc.artboards,
+        docWidth: 1,
+        docHeight: 1,
+        maxPreviewDim: 2048,
+      });
+      const cropped = extractArtboardRegionCanvas(fullCanvas, ab, 1, 1);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        cropped.toBlob((b) => resolve(b), 'image/png')
+      );
+      if (blob) {
+        triggerBlobDownload(blob, `${ab.name.replace(/\s+/g, '_')}.png`);
+        showToast(`Exported ${ab.name} PNG`);
+      }
+    },
+    [activeDoc, activePreset, showToast]
   );
 
   const runFrequencySeparation = useCallback(async () => {
@@ -6817,6 +7153,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  const openHdrBracketInMerge = useCallback(
+    (frames: Array<{ id: string; label: string; dataUrl: string }>) => {
+      setCameraBracketPhotos(frames);
+      setCameraModalOpen(false);
+      setMultiMergeModalOpen(true);
+      showToast(`Loaded ${frames.length} HDR bracket frames into Photo Merge`);
+    },
+    [showToast]
+  );
+
   const value: EditorContextValue = {
     theme,
     resolvedTheme,
@@ -6841,6 +7187,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     openProjectRecord,
     deleteSavedProject,
     toggleProjectFavorite,
+    renameSavedProject,
+    duplicateSavedProject,
+    updateProjectTags,
     saveCurrentProject,
     exportPmasterFile,
     importPmasterFile,
@@ -6900,6 +7249,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     renameLayer,
     moveLayerOrder,
     reorderLayer,
+    nestLayerIntoGroup,
+    copyLayerEffectsToLayer,
     toggleLayerVisibility,
     toggleLayerLock,
     updateLayerProps,
@@ -6954,13 +7305,21 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrushSymmetryCount,
     brushDualTip,
     setBrushDualTip,
+    brushScatter,
+    setBrushScatter,
+    brushHueJitter,
+    setBrushHueJitter,
+    brushSizeJitter,
+    setBrushSizeJitter,
+    brushAngleFollowStroke,
+    setBrushAngleFollowStroke,
     language,
     setLanguage,
     gpuAccelerationEnabled,
     setGpuAccelerationEnabled,
     pressureSensitivity,
     setPressureSensitivity,
-    pressureCurve,
+    pressureCurve: pressureCurve,
     setPressureCurve: setPressureCurvePersisted,
     brushPresets,
     customBrushes,
@@ -6973,14 +7332,33 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCloneSampleAllLayers,
     cloneAligned,
     setCloneAligned,
+    cloneShowOverlay,
+    setCloneShowOverlay,
     penToolMode,
     setPenToolMode,
     editingPathId,
     setEditingPathId,
+    editingShapeLayerId,
+    setEditingShapeLayerId,
+    selectedVertexIndex,
+    setSelectedVertexIndex,
+    convertShapeToEditableVertices,
+    updateShapeVertices,
+    reorderSmartFilter,
     autoSelectLayer,
     setAutoSelectLayer,
     proofProfile,
     setProofProfile,
+    softProofIntent,
+    setSoftProofIntent,
+    blackPointCompensation,
+    setBlackPointCompensation,
+    compareDocId,
+    setCompareDocId,
+    compareLockSync,
+    setCompareLockSync,
+    colorSamplerProbes,
+    setColorSamplerProbes,
     showGamutWarning,
     setShowGamutWarning,
     showTacWarning,
@@ -7083,6 +7461,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addArtboard,
     selectArtboard,
     deleteArtboard,
+    toggleArtboardClip,
+    exportArtboardPng,
     runFrequencySeparation,
     applyLiquifyResult,
     applyWarpResult,
@@ -7232,11 +7612,29 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setMeshWarpModalOpen,
     contentAwareScaleModalOpen,
     setContentAwareScaleModalOpen,
+    mockup3dModalOpen,
+    setMockup3dModalOpen,
+    videoExtractModalOpen,
+    setVideoExtractModalOpen,
+    cameraBracketPhotos,
+    setCameraBracketPhotos,
+    openHdrBracketInMerge,
+    crashRecoverySnapshot,
+    restoreCrashRecovery,
+    dismissCrashRecovery,
     exportWorkspaceSync,
     importWorkspaceSync,
     toastMessage,
     showToast,
   };
+
+  useEffect(() => {
+    if (!activeDoc) return;
+    const timer = window.setTimeout(() => {
+      void saveCrashRecoverySnapshot(activeDoc);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [activeDoc]);
 
   return <EditorContext.Provider value={value}>{children}</EditorContext.Provider>;
 };

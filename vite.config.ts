@@ -49,6 +49,31 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          file_handlers: [
+            {
+              action: '/',
+              accept: {
+                'application/x-photomaster-project': ['.pmaster'],
+                'image/vnd.adobe.photoshop': ['.psd'],
+              },
+            },
+          ],
+          share_target: {
+            action: '/?share-target=1',
+            method: 'POST',
+            enctype: 'multipart/form-data',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+              files: [
+                {
+                  name: 'media',
+                  accept: ['image/*', '.pmaster', '.psd'],
+                },
+              ],
+            },
+          },
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
