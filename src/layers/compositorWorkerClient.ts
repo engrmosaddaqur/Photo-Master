@@ -184,3 +184,75 @@ export function extractArtboardRegionCanvas(
   }
   return out;
 }
+
+export function cancelCompositorJob(jobId: number): boolean {
+  const entry = pendingCompJobs.get(jobId);
+  if (!entry) return false;
+  pendingCompJobs.delete(jobId);
+  entry.reject();
+  return true;
+}
+
+export function cancelAllCompositorJobs(): number {
+  const count = pendingCompJobs.size;
+  for (const [, entry] of pendingCompJobs) {
+    entry.reject();
+  }
+  pendingCompJobs.clear();
+  return count;
+}
+
+export function getCompositorWorkerStats(): {
+  active: boolean;
+  failed: boolean;
+  pendingJobs: number;
+  offscreenSupported: boolean;
+} {
+  return {
+    active: Boolean(compWorker),
+    failed: compWorkerFailed,
+    pendingJobs: pendingCompJobs.size,
+    offscreenSupported: isOffscreenCompositorSupported(),
+  };
+}
+
+export interface TileBlendJob {
+  id: string;
+  baseRgba: Uint8ClampedArray;
+  topRgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+  blendMode: BlendMode;
+  opacity01: number;
+  blendIf?: BlendIfConfig;
+}
+
+/**
+ * Composites a batch of visible viewport tiles off the main thread when available,
+ * falling back seamlessly to synchronous CPU blending in headless/legacy runtimes.
+ */
+export async function compositeTileBatchAsync(
+  jobs: TileBlendJob[]
+): Promise<{
+  results: Array<{ id: string; buffer: Uint8ClampedArray; backend: 'offscreen-worker' | 'cpu' }>;
+  durationMs: number;
+}> {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const results = await Promise.all(
+    jobs.map(async (j) => {
+      const res = await blendTileInWorkerAsync(
+        j.baseRgba,
+        j.topRgba,
+        j.width,
+        j.height,
+        j.blendMode,
+        j.opacity01,
+        j.blendIf
+      );
+      return { id: j.id, buffer: res.buffer, backend: res.backend };
+    })
+  );
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return { results, durationMs: Math.max(0, t1 - t0) };
+}
+

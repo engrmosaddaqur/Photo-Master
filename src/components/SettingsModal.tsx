@@ -31,6 +31,9 @@ import {
   setWebGpuPreferred,
 } from '../preset-engine/webgpuEngine';
 import { triggerBlobDownload } from '../export/exporter';
+import { getBinaryHistoryStats } from '../services/binaryHistoryStore';
+import { getCompositorWorkerStats } from '../layers/compositorWorkerClient';
+import { BenchmarkReport, runStudioPerfBenchmark } from '../services/perfBenchmark';
 import { PWAInstallButton } from './PWAPrompts';
 
 export const SettingsModal: React.FC = () => {
@@ -383,6 +386,9 @@ export const SettingsModal: React.FC = () => {
             </div>
           </div>
 
+          {/* Diagnostics & Performance Benchmark */}
+          <DiagnosticsBenchmarkSection />
+
           {/* Footer Quick Action */}
           <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
             <button
@@ -411,3 +417,62 @@ export const SettingsModal: React.FC = () => {
     </div>
   );
 };
+
+const DiagnosticsBenchmarkSection: React.FC = () => {
+  const [report, setReport] = React.useState<BenchmarkReport | null>(null);
+  const workerStats = getCompositorWorkerStats();
+  const binStats = getBinaryHistoryStats();
+
+  return (
+    <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold text-sm">
+          <Cpu className="w-4 h-4 text-sky-500" />
+          <span>Engine Diagnostics & Benchmark</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setReport(runStudioPerfBenchmark(256, 256))}
+          className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 text-[11px] font-semibold"
+        >
+          Run Benchmark
+        </button>
+      </div>
+      <div className="grid grid-cols-3 gap-2 text-[10px]">
+        <div className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+          <div className="text-zinc-500">Offscreen Worker</div>
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+            {workerStats.offscreenSupported ? 'Supported' : 'CPU Fallback'}
+          </div>
+        </div>
+        <div className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+          <div className="text-zinc-500">Binary History</div>
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100 font-mono-nums">
+            {binStats.snapshotCount} ({Math.round(binStats.totalBytes / 1024)} KB)
+          </div>
+        </div>
+        <div className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+          <div className="text-zinc-500">OPFS Storage</div>
+          <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+            {binStats.opfsAvailable ? 'Active' : 'LRU RAM'}
+          </div>
+        </div>
+      </div>
+      {report && (
+        <div className="p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 space-y-1 text-[10px] font-mono-nums">
+          {report.metrics.map((m) => (
+            <div key={m.name} className="flex items-center justify-between gap-2">
+              <span className="text-zinc-500">{m.name}</span>
+              <span className="text-emerald-500 font-semibold">{m.durationMs} ms</span>
+            </div>
+          ))}
+          <div className="pt-1 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between font-semibold">
+            <span>Total</span>
+            <span className="text-sky-500">{report.totalMs} ms</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+

@@ -133,6 +133,7 @@ export type ToolId =
   | 'polygonal-lasso'
   | 'magnetic-lasso'
   | 'quick-selection'
+  | 'object-select'
   | 'magic-wand'
   | 'crop'
   | 'perspective-crop'
@@ -143,6 +144,7 @@ export type ToolId =
   | 'ruler'
   | 'note'
   | 'count'
+  | 'remove-tool'
   | 'healing'
   | 'healing-brush'
   | 'patch'
@@ -540,6 +542,7 @@ export interface LayerItem {
   isSmartObject?: boolean;
   smartOriginalDataUrl?: string;
   smartObjectDoc?: SmartObjectPayload;
+  linkedAssetId?: string;
   smartFilters?: SmartFilterItem[];
   filterMaskDataUrl?: string;
   filterMaskInverted?: boolean;

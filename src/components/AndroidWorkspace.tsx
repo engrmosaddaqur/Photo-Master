@@ -105,6 +105,7 @@ export const AndroidWorkspace: React.FC = () => {
     setAboutModalOpen,
     setSettingsModalOpen,
     setCameraModalOpen,
+    setVideoExtractModalOpen,
     activeTool,
     setActiveTool,
     brushSize,
@@ -328,6 +329,12 @@ export const AndroidWorkspace: React.FC = () => {
               className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
               <Images className="w-3.5 h-3.5 text-sky-500" /> Batch Studio
+            </button>
+            <button
+              onClick={() => setVideoExtractModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Film className="w-3.5 h-3.5 text-violet-500" /> Video Extract
             </button>
             <button
               onClick={async () => {

@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronRight,
   Copy,
+  Download,
   FolderOpen,
   Home,
   Image as ImageIcon,
@@ -23,6 +25,12 @@ import {
 import { useEditor } from '../state/EditorContext';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
+import {
+  createPmPackBundle,
+  downloadPmPackBundle,
+  parsePmPackBundle,
+} from '../services/bundlePackager';
+import { GuidedTourModal } from './GuidedTourModal';
 import { RightPanelTab, ToolId } from '../types/editor';
 
 type HomeNavSection = 'home' | 'learn' | 'your-files' | 'sample-photos' | 'templates';
@@ -163,6 +171,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [vaultQuery, setVaultQuery] = useState('');
   const [vaultSort, setVaultSort] = useState<'newest' | 'name' | 'favorites'>('newest');
+  const [guidedTourOpen, setGuidedTourOpen] = useState(false);
   const [vaultFilterMode, setVaultFilterMode] = useState<'all' | 'favorites'>('all');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState('');
@@ -349,6 +358,55 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             <Images className="w-4 h-4 shrink-0 text-amber-500" />
             <span>Batch Studio</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setGuidedTourOpen(true)}
+            className="w-full px-3 py-2 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-4 h-4 shrink-0 text-sky-500" />
+            <span>Guided Lessons</span>
+          </button>
+          <div className="pt-3 pb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+            Offline Bundle
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const bundle = createPmPackBundle({
+                name: activeDoc ? `${activeDoc.name.replace(/\.[^.]+$/, '')}-pack` : 'studio-pack',
+                author: 'PHOTO MASTER Studio',
+              });
+              downloadPmPackBundle(bundle);
+              showToast(`Exported offline bundle "${bundle.name}.pmpack"`);
+            }}
+            className="w-full px-3 py-1.5 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+            <span>Export .pmpack</span>
+          </button>
+          <label className="w-full px-3 py-1.5 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap cursor-pointer">
+            <Upload className="w-3.5 h-3.5 shrink-0 text-violet-500" />
+            <span>Import .pmpack</span>
+            <input
+              type="file"
+              accept=".pmpack,.json"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                try {
+                  const text = await file.text();
+                  const pack = parsePmPackBundle(text);
+                  showToast(
+                    `Imported bundle "${pack.name}" (${pack.customPresets.length} presets, ${pack.customBrushes.length} brushes)`
+                  );
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Invalid .pmpack bundle');
+                }
+              }}
+            />
+          </label>
         </nav>
 
         <div className="mt-auto pt-4 border-t border-zinc-200 dark:border-[#323237]">
@@ -965,6 +1023,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
           )}
         </div>
       </div>
+      <GuidedTourModal open={guidedTourOpen} onClose={() => setGuidedTourOpen(false)} />
     </div>
   );
 };

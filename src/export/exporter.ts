@@ -18,6 +18,7 @@ import {
   renderPrintPrepCanvas,
 } from '../services/proFormats';
 import { embedExifInJpegBlob } from '../services/exif';
+import { embedIccProfile, ExportIccProfileId } from '../services/iccProfile';
 import { exportDocumentToDxf } from '../services/vectorCad';
 import {
   encodeFramesToApng,
@@ -1043,6 +1044,25 @@ export async function exportDocumentBlob(
         blob = await embedExifInJpegBlob(blob, doc.exif);
       } catch {
         // Keep base JPEG blob if EXIF segment insertion encounters unexpected bytes
+      }
+    }
+    if ((options.format === 'png' || options.format === 'jpeg') && options.iccProfile) {
+      try {
+        const rawBytes = new Uint8Array(await blob.arrayBuffer());
+        const mappedProfile: ExportIccProfileId =
+          options.iccProfile === 'display-p3'
+            ? 'display-p3'
+            : options.iccProfile === 'adobe-rgb'
+              ? 'adobe-rgb'
+              : options.iccProfile.includes('swop') || options.iccProfile.includes('fogra')
+                ? 'cmyk-swop'
+                : 'srgb';
+        const tagged = embedIccProfile(rawBytes, mime, mappedProfile);
+        const safeCopy = new ArrayBuffer(tagged.byteLength);
+        new Uint8Array(safeCopy).set(tagged);
+        blob = new Blob([safeCopy], { type: mime });
+      } catch {
+        // Keep base blob if ICC injection encounters unexpected bytes
       }
     }
   }

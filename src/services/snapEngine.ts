@@ -23,7 +23,7 @@ export const DEFAULT_SNAP_MODES: SnapModeFlags = {
   guides: true,
   showReferenceLines: true,
   showRuleOfThirds: false,
-  showCenterAxes: true,
+  showCenterAxes: false,
   gridDivisions: 12,
   tolerancePx: 12,
 };

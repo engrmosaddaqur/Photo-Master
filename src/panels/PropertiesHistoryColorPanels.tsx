@@ -1189,6 +1189,50 @@ const SWATCHES = [
   '#38bdf8', '#2563eb', '#10b981', '#8b5cf6',
 ];
 
+function computeHarmonyHexes(hex: string): Array<{ label: string; hex: string }> {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  const hslToHex = (hueDeg: number, sat: number, lig: number) => {
+    const hh = (((hueDeg % 360) + 360) % 360) / 360;
+    const hue2rgb = (p: number, q: number, t: number) => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    const q = lig < 0.5 ? lig * (1 + sat) : lig + sat - lig * sat;
+    const p = 2 * lig - q;
+    const to2 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+    return `#${to2(hue2rgb(p, q, hh + 1 / 3))}${to2(hue2rgb(p, q, hh))}${to2(hue2rgb(p, q, hh - 1 / 3))}`;
+  };
+  const baseDeg = h * 360;
+  return [
+    { label: 'Comp', hex: hslToHex(baseDeg + 180, s, l) },
+    { label: 'Ana -30', hex: hslToHex(baseDeg - 30, s, l) },
+    { label: 'Ana +30', hex: hslToHex(baseDeg + 30, s, l) },
+    { label: 'Tri 1', hex: hslToHex(baseDeg + 120, s, l) },
+    { label: 'Tri 2', hex: hslToHex(baseDeg + 240, s, l) },
+  ];
+}
+
 export const ColorPanel: React.FC = () => {
   const { brushColor, setBrushColor, sampledColor, showToast } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
@@ -1366,6 +1410,33 @@ export const ColorPanel: React.FC = () => {
               aria-label={`Color Swatch ${hex}`}
             />
           ))}
+        </div>
+        {/* Live Color Harmonies (Complementary, Analogous, Triadic) */}
+        <div className="mt-3 pt-2.5 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] text-zinc-500">
+            <span>Color Harmonies</span>
+            <span className="font-mono-nums">{brushColor.toUpperCase()}</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {computeHarmonyHexes(brushColor).map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => setBrushColor(item.hex)}
+                title={`${item.label}: ${item.hex}`}
+                aria-label={`Harmony ${item.label} ${item.hex}`}
+                className="flex flex-col items-center gap-0.5 group"
+              >
+                <span
+                  className="w-full h-5 rounded border border-zinc-300 dark:border-zinc-700 group-hover:border-sky-400"
+                  style={{ backgroundColor: item.hex }}
+                />
+                <span className="text-[8px] text-zinc-500 truncate w-full text-center">
+                  {item.label}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
         <div
           onDragOver={(e) => {

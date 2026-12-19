@@ -2217,10 +2217,10 @@ describe('UI Components Integration', () => {
     expect(screen.getByLabelText('Sort vault projects')).toBeTruthy();
     const renameStartBtn = await screen.findByLabelText(/Start rename studio-test\.jpg/i);
     fireEvent.click(renameStartBtn);
-    const renameInput = screen.getByLabelText(/Rename studio-test\.jpg/i) as HTMLInputElement;
+    const renameInput = screen.getByLabelText('Rename studio-test.jpg') as HTMLInputElement;
     fireEvent.change(renameInput, { target: { value: 'vault-renamed.pmaster' } });
     fireEvent.click(screen.getByLabelText('Save project name'));
-    expect(await screen.findByText('vault-renamed.pmaster')).toBeTruthy();
+    expect((await screen.findAllByText('vault-renamed.pmaster')).length).toBeGreaterThanOrEqual(2);
   });
 });
 

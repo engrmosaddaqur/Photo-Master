@@ -51,7 +51,17 @@ export type TranslationKey =
   | 'mobile.tools'
   | 'mobile.adjust'
   | 'mobile.layers'
-  | 'mobile.history';
+  | 'mobile.history'
+  | 'studio.vertexEditor'
+  | 'studio.localVault'
+  | 'studio.viewfinder'
+  | 'studio.videoExtractor'
+  | 'studio.mockup3d'
+  | 'studio.offlineBundle'
+  | 'studio.guidedLessons'
+  | 'studio.smartGuides'
+  | 'studio.flattenPolygon'
+  | 'studio.gridSnap';
 
 const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
   en: {
@@ -94,6 +104,16 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'mobile.adjust': 'Adjust',
     'mobile.layers': 'Layers',
     'mobile.history': 'History',
+    'studio.vertexEditor': 'Vertex Edit Mode',
+    'studio.localVault': 'Local Project Vault',
+    'studio.viewfinder': 'Studio Viewfinder',
+    'studio.videoExtractor': 'Video-to-Layers Extractor',
+    'studio.mockup3d': '3D Product Mockup',
+    'studio.offlineBundle': 'Offline Bundle (.pmpack)',
+    'studio.guidedLessons': 'Guided Lessons',
+    'studio.smartGuides': 'Smart Guides',
+    'studio.flattenPolygon': 'Flatten Polygon',
+    'studio.gridSnap': 'Grid Snap',
   },
   bn: {
     'app.title': 'PHOTO MASTER',
@@ -135,6 +155,16 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'mobile.adjust': 'সমন্বয়',
     'mobile.layers': 'লেয়ার',
     'mobile.history': 'ইতিহাস',
+    'studio.vertexEditor': 'ভার্টেক্স এডিট মোড',
+    'studio.localVault': 'লোকাল প্রজেক্ট ভল্ট',
+    'studio.viewfinder': 'স্টুডিও ভিউফাইন্ডার',
+    'studio.videoExtractor': 'ভিডিও থেকে লেয়ার',
+    'studio.mockup3d': '৩ডি প্রোডাক্ট মকআপ',
+    'studio.offlineBundle': 'অফলাইন বান্ডেল (.pmpack)',
+    'studio.guidedLessons': 'গাইডেড লেসন',
+    'studio.smartGuides': 'স্মার্ট গাইড',
+    'studio.flattenPolygon': 'পলিগন ফ্ল্যাটেন',
+    'studio.gridSnap': 'গ্রিড স্ন্যাপ',
   },
   es: {
     'app.title': 'PHOTO MASTER',
@@ -176,6 +206,16 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'mobile.adjust': 'Ajustar',
     'mobile.layers': 'Capas',
     'mobile.history': 'Historial',
+    'studio.vertexEditor': 'Edición de Vértices',
+    'studio.localVault': 'Bóveda Local de Proyectos',
+    'studio.viewfinder': 'Visor de Estudio',
+    'studio.videoExtractor': 'Extractor de Video a Capas',
+    'studio.mockup3d': 'Maqueta 3D de Producto',
+    'studio.offlineBundle': 'Paquete Offline (.pmpack)',
+    'studio.guidedLessons': 'Lecciones Guiadas',
+    'studio.smartGuides': 'Guías Inteligentes',
+    'studio.flattenPolygon': 'Aplanar a Polígono',
+    'studio.gridSnap': 'Ajuste a Cuadrícula',
   },
   ar: {
     'app.title': 'PHOTO MASTER',
@@ -217,6 +257,16 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'mobile.adjust': 'ضبط',
     'mobile.layers': 'الطبقات',
     'mobile.history': 'السجل',
+    'studio.vertexEditor': 'وضع تعديل الرؤوس',
+    'studio.localVault': 'خزنة المشاريع المحلية',
+    'studio.viewfinder': 'محدد مشهد الاستوديو',
+    'studio.videoExtractor': 'استخراج الفيديو إلى طبقات',
+    'studio.mockup3d': 'نموذج منتج ثلاثي الأبعاد',
+    'studio.offlineBundle': 'حزمة غير متصلة (.pmpack)',
+    'studio.guidedLessons': 'دروس إرشادية',
+    'studio.smartGuides': 'أدلة ذكية',
+    'studio.flattenPolygon': 'تحويل إلى مضلع',
+    'studio.gridSnap': 'محاذاة للشبكة',
   },
 };
 

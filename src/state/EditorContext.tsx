@@ -928,13 +928,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [snapModes, setSnapModes] = useState<SnapModeFlags>(() => ({
     ...DEFAULT_SNAP_MODES,
-    ...loadLocalMeta<Partial<SnapModeFlags>>('snap_modes_v1', {}),
+    ...loadLocalMeta<Partial<SnapModeFlags>>('snap_modes_v2', {}),
   }));
   const snapToGuides = snapModes.enabled;
   const setSnapToGuides = useCallback((v: boolean) => {
     setSnapModes((prev) => {
       const next = { ...prev, enabled: v };
-      saveMetaValue('snap_modes_v1', next);
+      saveMetaValue('snap_modes_v2', next);
       return next;
     });
   }, []);
@@ -961,7 +961,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ) => {
       setSnapModes((prev) => {
         const next = { ...prev, [key]: !prev[key] };
-        saveMetaValue('snap_modes_v1', next);
+        saveMetaValue('snap_modes_v2', next);
         return next;
       });
     },
@@ -971,7 +971,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const clean = Math.max(5, Math.min(90, Math.round(deg)));
     setSnapModes((prev) => {
       const next = { ...prev, polarStepDeg: clean };
-      saveMetaValue('snap_modes_v1', next);
+      saveMetaValue('snap_modes_v2', next);
       return next;
     });
   }, []);

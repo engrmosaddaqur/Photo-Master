@@ -200,4 +200,56 @@ export class TiledImagePyramid {
     }
     return tileCanvas;
   }
+
+  getEstimatedMemoryBytes(): number {
+    let bytes = 0;
+    for (const c of this.tileCache.values()) {
+      bytes += c.width * c.height * 4;
+    }
+    return bytes;
+  }
 }
+
+export interface ViewportTilePlan extends VisibleTileWindow {
+  viewportBytesEstimate: number;
+  fullResBytesEstimate: number;
+}
+
+/**
+ * High-level viewport planner returning both the visible tile coords and memory savings estimate
+ * so CanvasStage can render large 8K-20K px canvases with minimal RAM footprint.
+ */
+export function planVisibleTiles(
+  docWidth: number,
+  docHeight: number,
+  zoom: number,
+  panX: number,
+  panY: number,
+  viewportWidth: number,
+  viewportHeight: number
+): ViewportTilePlan {
+  const safeZoom = Math.max(0.05, zoom);
+  const scaledW = Math.max(1, docWidth * safeZoom);
+  const scaledH = Math.max(1, docHeight * safeZoom);
+  const viewW = Math.max(1, viewportWidth);
+  const viewH = Math.max(1, viewportHeight);
+
+  // Compute normalized rect visible inside centered viewport
+  const leftPx = (scaledW - viewW) * 0.5 - panX;
+  const topPx = (scaledH - viewH) * 0.5 - panY;
+  const normX = Math.max(0, Math.min(1, leftPx / scaledW));
+  const normY = Math.max(0, Math.min(1, topPx / scaledH));
+  const normW = Math.max(0.02, Math.min(1 - normX, viewW / scaledW));
+  const normH = Math.max(0.02, Math.min(1 - normY, viewH / scaledH));
+
+  const window = computeVisibleTileWindow(docWidth, docHeight, safeZoom, {
+    x: normX,
+    y: normY,
+    width: normW,
+    height: normH,
+  });
+  const viewportBytesEstimate = window.visibleTiles.length * PYRAMID_TILE_SIZE * PYRAMID_TILE_SIZE * 4;
+  const fullResBytesEstimate = Math.max(1, docWidth) * Math.max(1, docHeight) * 4;
+  return { ...window, viewportBytesEstimate, fullResBytesEstimate };
+}
+

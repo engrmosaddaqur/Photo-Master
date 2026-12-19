@@ -808,3 +808,124 @@ export function applyLensfunOpticsToBuffer(
   return out;
 }
 
+/**
+ * Estimates balanced [R, G, B] gray-world white-balance gains directly from a linear Bayer/X-Trans buffer.
+ */
+export function computeAutoWhiteBalanceGains(
+  bayerLinear: Float32Array,
+  width: number,
+  height: number,
+  cfaPattern: [number, number, number, number] = CFA_DEFAULT_RGGB
+): [number, number, number] {
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let cntR = 0;
+  let cntG = 0;
+  let cntB = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * width;
+    for (let x = 0; x < width; x++) {
+      const v = bayerLinear[rowBase + x];
+      if (!Number.isFinite(v) || v < 0.02 || v > 0.96) continue;
+      const ch = cfaPattern[((y & 1) << 1) | (x & 1)];
+      if (ch === 0) {
+        sumR += v;
+        cntR++;
+      } else if (ch === 1) {
+        sumG += v;
+        cntG++;
+      } else {
+        sumB += v;
+        cntB++;
+      }
+    }
+  }
+
+  const avgR = cntR > 0 ? sumR / cntR : 0.5;
+  const avgG = cntG > 0 ? sumG / cntG : 0.5;
+  const avgB = cntB > 0 ? sumB / cntB : 0.5;
+  const ref = Math.max(0.05, avgG);
+  const clampGain = (g: number) => Math.max(0.5, Math.min(3.0, Number(g.toFixed(3))));
+  return [clampGain(ref / Math.max(0.05, avgR)), 1.0, clampGain(ref / Math.max(0.05, avgB))];
+}
+
+/**
+ * Full offline RAW development pipeline:
+ * parses DNG/TIFF IFD, normalizes black/white levels, estimates white balance (AsShotNeutral or Gray-World),
+ * runs Malvar-He-Cutler 5x5 Bayer or Fujifilm X-Trans 6x6 demosaicing, and optionally applies Lensfun optics.
+ */
+export function decodeLinearRawToRgba(
+  bytes: Uint8Array,
+  fileName = '',
+  options?: {
+    blackLevel?: number;
+    whiteLevel?: number;
+    applyLensProfile?: boolean;
+  }
+): {
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+  cfaKind: CfaDemosaicKind;
+  whiteBalanceGains: [number, number, number];
+  lensProfileLabel?: string;
+} | null {
+  const info = parseDngSensorIfd(bytes, fileName);
+  if (!info.hasLinearSensorStrip || !info.metadata.stripOffset) {
+    return null;
+  }
+  const { width, height, bitsPerSample, littleEndian, stripOffset, cfaPattern, asShotNeutral } =
+    info.metadata;
+  const safeBits: 10 | 12 | 14 | 16 =
+    bitsPerSample <= 10 ? 10 : bitsPerSample <= 12 ? 12 : bitsPerSample <= 14 ? 14 : 16;
+
+  const sampleCount = width * height;
+  const linear = unpackPackedBayerSamples(
+    bytes,
+    stripOffset,
+    sampleCount,
+    safeBits,
+    !littleEndian
+  );
+
+  // Normalize black/white levels if requested
+  const blk = Math.max(0, Math.min(0.4, options?.blackLevel ?? 0));
+  const wht = Math.max(blk + 0.2, Math.min(1, options?.whiteLevel ?? 1));
+  if (blk > 0 || wht < 1) {
+    const inv = 1 / (wht - blk);
+    for (let i = 0; i < linear.length; i++) {
+      linear[i] = Math.max(0, Math.min(1, (linear[i] - blk) * inv));
+    }
+  }
+
+  const pattern = cfaPattern ?? CFA_DEFAULT_RGGB;
+  const wbGains: [number, number, number] =
+    asShotNeutral && asShotNeutral.length === 3
+      ? [asShotNeutral[0] / asShotNeutral[1], 1.0, asShotNeutral[2] / asShotNeutral[1]]
+      : computeAutoWhiteBalanceGains(linear, width, height, pattern);
+
+  let rgba =
+    info.cfaKind === 'xtrans-6x6' && width >= 6 && height >= 6
+      ? demosaicXTrans6x6(linear, width, height, wbGains)
+      : demosaicBayerMalvar5x5(linear, width, height, pattern, wbGains);
+
+  let lensProfileLabel: string | undefined;
+  if (options?.applyLensProfile) {
+    const prof = matchLensfunProfile(`${info.metadata.make} ${info.metadata.model}`, info.metadata.lensModel);
+    rgba = applyLensfunOpticsToBuffer(rgba, width, height, prof);
+    lensProfileLabel = prof.label;
+  }
+
+  return {
+    rgba,
+    width,
+    height,
+    cfaKind: info.cfaKind,
+    whiteBalanceGains: wbGains,
+    lensProfileLabel,
+  };
+}
+
+

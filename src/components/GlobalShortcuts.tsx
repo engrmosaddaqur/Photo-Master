@@ -36,8 +36,18 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'reset-all', keys: ['Shift', 'Backspace'], action: 'Reset All Edits', description: 'Revert all adjustments to original while keeping history', category: 'Editing & History' },
   { id: 'new-doc', keys: ['Ctrl / Cmd', 'N'], action: 'New Blank Document', description: 'Create a new blank multi-layer canvas', category: 'Editing & History' },
   { id: 'save', keys: ['Ctrl / Cmd', 'S'], action: 'Save Project', description: 'Save current document locally with layers & presets', category: 'Editing & History' },
+  { id: 'save-as-psd', keys: ['Ctrl / Cmd', 'Shift', 'S'], action: 'Save As (.PSD Master)', description: 'Download layered .PSD master file with all layers intact', category: 'Editing & History' },
   { id: 'print', keys: ['Ctrl / Cmd', 'P'], action: 'Print & Prepress Studio', description: 'Configure paper size, contact sheet grid, ICC color & print or export PDF', category: 'Editing & History' },
-  { id: 'export', keys: ['Ctrl / Cmd', 'E'], action: 'Export Photograph', description: 'Open Export modal (JPG, PNG, WebP, TIFF, BMP, PDF)', category: 'Editing & History' },
+  { id: 'export', keys: ['Ctrl / Cmd', 'E'], action: 'Export Photograph', description: 'Export JPEG, PNG (transparent), WebP, PSD, SVG, or PDF', category: 'Editing & History' },
+  { id: 'export-as-ps', keys: ['Alt', 'Shift', 'Ctrl / Cmd', 'W'], action: 'Export As (Photoshop)', description: 'Open Export As dialog for web and social formats', category: 'Editing & History' },
+  { id: 'layers-f7', keys: ['F7'], action: 'Toggle Layers Panel', description: 'Show or focus the Layers panel', category: 'Editing & History' },
+  { id: 'actions-alt-f9', keys: ['Alt', 'F9'], action: 'Toggle Actions Panel', description: 'Open recorded Actions & batch automation panel', category: 'Editing & History' },
+  { id: 'levels', keys: ['Ctrl / Cmd', 'L'], action: 'Levels Adjustment', description: 'Open Levels histogram and tonal sliders', category: 'Transform & Filters' },
+  { id: 'curves', keys: ['Ctrl / Cmd', 'M'], action: 'Curves Adjustment', description: 'Open Curves tone editor', category: 'Transform & Filters' },
+  { id: 'hue-sat', keys: ['Ctrl / Cmd', 'U'], action: 'Hue / Saturation', description: 'Open Hue/Saturation & single-channel color mixer', category: 'Transform & Filters' },
+  { id: 'camera-raw', keys: ['Shift', 'Ctrl / Cmd', 'A'], action: 'Camera Raw Filter', description: 'Open Lightroom-style Camera Raw sliders', category: 'Transform & Filters' },
+  { id: 'filter-gallery', keys: ['Alt', 'Shift', 'F'], action: 'Filter Gallery & Pipeline', description: 'Open searchable 31-filter Gallery with Split Preview and Linear RGB toggle', category: 'Transform & Filters' },
+  { id: 'liquify-ps', keys: ['Shift', 'Ctrl / Cmd', 'X'], action: 'Liquify Filter', description: 'Open Liquify Warp Studio', category: 'Transform & Filters' },
   { id: 'split', keys: ['\\'], action: 'Toggle Before/After Split', description: 'Compare original vs. edited photo side by side', category: 'Editing & History' },
   { id: 'escape', keys: ['Esc'], action: 'Cancel Active Command', description: 'Close any open menu, modal, drawer, crop box, stroke, selection, or active tool', category: 'Editing & History' },
 
@@ -145,6 +155,15 @@ export interface ShortcutMatchResult {
     | 'export'
     | 'print'
     | 'save'
+    | 'save-as-psd'
+    | 'toggle-layers-panel'
+    | 'toggle-actions-panel'
+    | 'open-levels'
+    | 'open-curves'
+    | 'open-hue-sat'
+    | 'open-camera-raw'
+    | 'open-filter-gallery'
+    | 'open-liquify'
     | 'new-document'
     | 'free-transform'
     | 'select-all'
@@ -225,8 +244,35 @@ export function resolveKeyboardShortcut(params: {
   if (mod && !shiftKey && lower === 'p') {
     return { handled: true, action: 'print' };
   }
-  if (mod && lower === 's') {
+  if (mod && altKey && shiftKey && lower === 'w') {
+    return { handled: true, action: 'export' };
+  }
+  if (mod && shiftKey && lower === 's') {
+    return { handled: true, action: 'save-as-psd' };
+  }
+  if (mod && !shiftKey && lower === 's') {
     return { handled: true, action: 'save' };
+  }
+  if (mod && !shiftKey && lower === 'l') {
+    return { handled: true, action: 'open-levels' };
+  }
+  if (mod && !shiftKey && lower === 'm') {
+    return { handled: true, action: 'open-curves' };
+  }
+  if (mod && !shiftKey && lower === 'u') {
+    return { handled: true, action: 'open-hue-sat' };
+  }
+  if (mod && shiftKey && lower === 'a') {
+    return { handled: true, action: 'open-camera-raw' };
+  }
+  if (mod && shiftKey && lower === 'x') {
+    return { handled: true, action: 'open-liquify' };
+  }
+  if (!mod && !altKey && !shiftKey && key === 'F7') {
+    return { handled: true, action: 'toggle-layers-panel' };
+  }
+  if (!mod && altKey && !shiftKey && key === 'F9') {
+    return { handled: true, action: 'toggle-actions-panel' };
   }
   if (mod && lower === 'n') {
     return { handled: true, action: 'new-document' };
@@ -234,7 +280,7 @@ export function resolveKeyboardShortcut(params: {
   if (mod && lower === 't') {
     return { handled: true, action: 'free-transform' };
   }
-  if (mod && lower === 'a') {
+  if (mod && !shiftKey && lower === 'a') {
     return { handled: true, action: 'select-all' };
   }
   if (mod && lower === 'd') {
@@ -276,6 +322,9 @@ export function resolveKeyboardShortcut(params: {
   }
   if (!mod && altKey && !shiftKey && lower === 'l') {
     return { handled: true, action: 'tool', tool: 'polygonal-lasso' };
+  }
+  if (!mod && altKey && shiftKey && lower === 'f') {
+    return { handled: true, action: 'open-filter-gallery' };
   }
 
   if (!mod && !altKey) {
@@ -551,6 +600,33 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         case 'save':
           saveCurrentProject();
+          break;
+        case 'save-as-psd':
+          window.dispatchEvent(new CustomEvent('photomaster-save-psd'));
+          break;
+        case 'toggle-layers-panel':
+          window.dispatchEvent(new CustomEvent('photomaster-toggle-layers'));
+          break;
+        case 'toggle-actions-panel':
+          window.dispatchEvent(new CustomEvent('photomaster-toggle-actions'));
+          break;
+        case 'open-levels':
+          window.dispatchEvent(new CustomEvent('photomaster-open-adjustment', { detail: 'levels' }));
+          break;
+        case 'open-curves':
+          window.dispatchEvent(new CustomEvent('photomaster-open-adjustment', { detail: 'curves' }));
+          break;
+        case 'open-hue-sat':
+          window.dispatchEvent(new CustomEvent('photomaster-open-adjustment', { detail: 'hue-sat' }));
+          break;
+        case 'open-camera-raw':
+          window.dispatchEvent(new CustomEvent('photomaster-open-filter', { detail: 'camera-raw' }));
+          break;
+        case 'open-filter-gallery':
+          window.dispatchEvent(new CustomEvent('photomaster-open-filter-gallery'));
+          break;
+        case 'open-liquify':
+          setLiquifyModalOpen(true);
           break;
         case 'new-document':
           setNewDocModalOpen(true);

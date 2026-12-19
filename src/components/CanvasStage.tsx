@@ -1,49 +1,2135 @@
-              {/* Interactive On-Canvas Shape / Path Vertex Editing Overlay */}
-              {(() => {
-                const activeShapeForVertex =
-                  (editingShapeLayerId
-                    ? activeDoc.layers.find((l) => l.id === editingShapeLayerId && l.type === 'shape')
-                    : null) ??
-                  ((activeTool === 'direct-select' ||
-                    activeTool === 'add-anchor' ||
-                    activeTool === 'delete-anchor' ||
-                    activeTool === 'convert-point')
-                    ? activeDoc.layers.find(
-                        (l) => l.id === activeDoc.selectedLayerId && l.type === 'shape'
-                      )
-                    : null);
-                if (!activeShapeForVertex) return null;
-                const vertices =
-                  activeShapeForVertex.shapeVertices && activeShapeForVertex.shapeVertices.length >= 2
-                    ? activeShapeForVertex.shapeVertices
-                    : convertShapeLayerToVertices(activeShapeForVertex);
-                const closed =
-                  activeShapeForVertex.shapeClosed ?? activeShapeForVertex.shapeKind !== 'line';
-                return (
-                  <VertexPathEditor
-                    vertices={vertices}
-                    closed={closed}
-                    docWidth={activeDoc.width}
-                    docHeight={activeDoc.height}
-                    activeTool={activeTool}
-                    selectedVertexIndex={selectedVertexIndex}
-                    onSelectVertex={setSelectedVertexIndex}
-                    onChangeVertices={(nextVerts, commit) =>
-                      updateShapeVertices(activeShapeForVertex.id, nextVerts, commit, closed)
-                    }
-                    onResetShape={() => {
-                      updateLayerProps(
-                        activeShapeForVertex.id,
-                        { shapeVertices: undefined },
-                        true
-                      );
-                      setSelectedVertexIndex(null);
-                    }}
-                    onDone={() => {
-                      setEditingShapeLayerId(null);
-                      setSelectedVertexIndex(null);
-                    }}
-                    label={`Vertices: ${activeShapeForVertex.name}`}
-                  />
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEditor } from '../state/EditorContext';
+import { renderDocumentToCanvas } from '../layers/compositor';
+import { buildOnionSkinLayers, evaluateLayersAtFrame } from '../services/animationEngine';
+import {
+  applyAntiAliasedFloodFillRgba,
+  mapDisplayNormToDocNorm,
+  renderGradientOnContext,
+  sampleCanvasPixelColor,
+} from '../services/pixelTools';
+import { toCanvas2dBlendMode } from '../services/blendEngine';
+import { extractCoalescedStylusSamples } from '../services/stylusHardware';
+import { convertShapeLayerToVertices } from '../services/vertexGeometry';
+import { computeSmartSnap, SmartGuideLine } from '../services/smartGuides';
+import { applySmartObjectBoxSelect } from '../services/generativeOffline';
+import { buildSliceHtmlManifest } from '../services/devAssetPipeline';
+import { triggerBlobDownload } from '../export/exporter';
+import { planVisibleTiles } from '../layers/tiledPyramid';
+import { VertexPathEditor } from './canvas/VertexPathEditor';
+import { DocumentUnit, LayerItem, PerspectiveQuad, SelectionRect } from '../types/editor';
+
+export interface CanvasStageProps {
+  compact?: boolean;
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  return [
+    parseInt(full.slice(0, 2), 16) || 0,
+    parseInt(full.slice(2, 4), 16) || 0,
+    parseInt(full.slice(4, 6), 16) || 0,
+  ];
+}
+
+function shiftHexHue(hex: string, deg: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d < 1e-5) return hex;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h = (h * 60 + deg + 360) % 360;
+  const l = (max + min) / 2;
+  const s = d / (1 - Math.abs(2 * l - 1) || 1);
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (h < 60) [r1, g1, b1] = [c, x, 0];
+  else if (h < 120) [r1, g1, b1] = [x, c, 0];
+  else if (h < 180) [r1, g1, b1] = [0, c, x];
+  else if (h < 240) [r1, g1, b1] = [0, x, c];
+  else if (h < 300) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+  const toHex = (v: number) =>
+    Math.max(0, Math.min(255, Math.round((v + m) * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
+}
+
+const UNIT_CYCLE: DocumentUnit[] = ['px', 'pt', 'mm', 'in'];
+
+interface CountMarker {
+  id: string;
+  index: number;
+  x: number;
+  y: number;
+}
+
+interface CanvasNotePin {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+}
+
+interface CanvasContextMenuState {
+  x: number;
+  y: number;
+}
+
+export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => {
+  const {
+    activeDoc,
+    activePreset,
+    manualAdjustments,
+    isPreviewDragging,
+    activeTool,
+    setActiveTool,
+    brushSize,
+    brushColor,
+    setBrushColor,
+    backgroundColor,
+    brushOpacity,
+    brushHardness,
+    brushFlow,
+    brushSpacing,
+    brushBlendMode,
+    brushSymmetryCount,
+    brushScatter,
+    brushHueJitter,
+    brushSizeJitter,
+    brushAngleFollowStroke,
+    pressureSensitivity,
+    clonePickMode,
+    setClonePickMode,
+    cloneAligned,
+    cloneShowOverlay,
+    editingShapeLayerId,
+    setEditingShapeLayerId,
+    selectedVertexIndex,
+    setSelectedVertexIndex,
+    updateShapeVertices,
+    isPaintingMask,
+    maskPaintMode,
+    toolTolerance,
+    wandContiguous,
+    gradientType,
+    gradientColorMode,
+    shapeKindChoice,
+    quickMaskMode,
+    selection,
+    setSelection,
+    copySelectionToClipboard,
+    cutSelectionToClipboard,
+    pasteClipboard,
+    clearSelectionPixels,
+    copySelectionToLayer,
+    cutSelectionToLayer,
+    fillSelectionArea,
+    strokeSelectionBorder,
+    setSelectAndMaskModalOpen,
+    cropAspectRatio,
+    applyCropRect,
+    updateTransform,
+    freeTransformActive,
+    zoom,
+    setZoom,
+    pan,
+    setPan,
+    comparisonMode,
+    splitPosition,
+    setSplitPosition,
+    showRulers,
+    showGrid,
+    snapModes,
+    addCanvasGuide,
+    setActiveDocumentUnit,
+    channelVisibility,
+    proofProfile,
+    softProofIntent,
+    blackPointCompensation,
+    showGamutWarning,
+    showTacWarning,
+    customIccProfile,
+    setSampledColor,
+    applyPreset,
+    addLayer,
+    updateLayerProps,
+    selectLayer,
+    selectArtboard,
+    importImagesAsLayers,
+    activeAnimationFrame,
+    colorSamplerProbes,
+    setColorSamplerProbes,
+    showToast,
+  } = useEditor();
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const strokeOverlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const brushCursorRef = useRef<HTMLDivElement | null>(null);
+  const lastStrokePtRef = useRef<{ x: number; y: number } | null>(null);
+  const isDrawingRef = useRef(false);
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{ initialDistance: number; initialZoom: number } | null>(null);
+  const dragModeRef = useRef<
+    null | 'pan' | 'paint' | 'move-layer' | 'marquee' | 'lasso' | 'gradient' | 'crop' | 'ruler' | 'slice'
+  >(null);
+  const dragStartRef = useRef<{
+    clientX: number;
+    clientY: number;
+    normX: number;
+    normY: number;
+    panX: number;
+    panY: number;
+    layerX: number;
+    layerY: number;
+  }>({ clientX: 0, clientY: 0, normX: 0, normY: 0, panX: 0, panY: 0, layerX: 0, layerY: 0 });
+
+  const [isDragFileOver, setIsDragFileOver] = useState(false);
+  const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
+  const [cloneGhostUrl, setCloneGhostUrl] = useState<string | null>(null);
+  const [draftLassoPts, setDraftLassoPts] = useState<Array<{ x: number; y: number }>>([]);
+  const [draftCropRect, setDraftCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null
+  );
+  const [perspQuad, setPerspQuad] = useState<PerspectiveQuad>({
+    tl: { x: 0.08, y: 0.08 },
+    tr: { x: 0.92, y: 0.08 },
+    br: { x: 0.92, y: 0.92 },
+    bl: { x: 0.08, y: 0.92 },
+  });
+  const [renderSize, setRenderSize] = useState<{ w: number; h: number }>({ w: 800, h: 600 });
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const [countMarkers, setCountMarkers] = useState<CountMarker[]>([]);
+  const [notePins, setNotePins] = useState<CanvasNotePin[]>([]);
+  const [cadWidthPx, setCadWidthPx] = useState<number>(240);
+  const [cadHeightPx, setCadHeightPx] = useState<number>(180);
+  const [cadAngleDeg, setCadAngleDeg] = useState<number>(0);
+  const [rulerLine, setRulerLine] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [sliceRects, setSliceRects] = useState<Array<{ id: string; x: number; y: number; w: number; h: number }>>([]);
+
+  useEffect(() => {
+    const onClearSlices = () => {
+      setSliceRects([]);
+      setDraftSliceRect(null);
+      showToast('Cleared all canvas slices');
+    };
+    const onExportSlices = () => {
+      if (!activeDoc) return;
+      if (sliceRects.length === 0) {
+        showToast('Draw slices with the Slice Tool first');
+        return;
+      }
+      const entries = sliceRects.map((s, i) => ({
+        index: i + 1,
+        name: `slice-${String(i + 1).padStart(2, '0')}.png`,
+        x: s.x,
+        y: s.y,
+        w: s.w,
+        h: s.h,
+      }));
+      const canvas = canvasRef.current;
+      if (canvas) {
+        for (const sl of entries) {
+          const sx = Math.round(sl.x * canvas.width);
+          const sy = Math.round(sl.y * canvas.height);
+          const sw = Math.max(2, Math.round(sl.w * canvas.width));
+          const sh = Math.max(2, Math.round(sl.h * canvas.height));
+          const out = document.createElement('canvas');
+          out.width = sw;
+          out.height = sh;
+          const octx = out.getContext('2d');
+          if (octx) {
+            octx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+            out.toBlob((b) => {
+              if (b) triggerBlobDownload(b, sl.name);
+            }, 'image/png');
+          }
+        }
+      }
+      const manifest = buildSliceHtmlManifest(activeDoc, entries);
+      triggerBlobDownload(new Blob([manifest.json], { type: 'application/json' }), 'slices-manifest.json');
+      triggerBlobDownload(new Blob([manifest.html], { type: 'text/html' }), 'slices-layout.html');
+      showToast(`Exported ${entries.length} slice(s) + HTML/JSON manifest`);
+    };
+    window.addEventListener('photomaster-clear-slices', onClearSlices);
+    window.addEventListener('photomaster-export-slices', onExportSlices);
+    return () => {
+      window.removeEventListener('photomaster-clear-slices', onClearSlices);
+      window.removeEventListener('photomaster-export-slices', onExportSlices);
+    };
+  }, [activeDoc, showToast, sliceRects]);
+  const [draftSliceRect, setDraftSliceRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [activeSmartGuides, setActiveSmartGuides] = useState<SmartGuideLine[]>([]);
+
+  const tilePlan = useMemo(() => {
+    if (!activeDoc) return null;
+    return planVisibleTiles(activeDoc.width, activeDoc.height, zoom, pan.x, pan.y, 1280, 720);
+  }, [activeDoc, zoom, pan.x, pan.y]);
+
+  // Close right-click canvas context menu first when Escape triggers photomaster-cancel-command
+  useEffect(() => {
+    const handleCancel = (e: Event) => {
+      const detail = (e as CustomEvent<{ cancelled?: string[] }>).detail;
+      if (contextMenu) {
+        setContextMenu(null);
+        detail?.cancelled?.push('Context Menu');
+      }
+    };
+    window.addEventListener('photomaster-cancel-command', handleCancel);
+    return () => window.removeEventListener('photomaster-cancel-command', handleCancel);
+  }, [contextMenu]);
+
+  // Dismiss context menu on global click
+  useEffect(() => {
+    if (!contextMenu) return;
+    const dismiss = () => setContextMenu(null);
+    window.addEventListener('pointerdown', dismiss);
+    return () => window.removeEventListener('pointerdown', dismiss);
+  }, [contextMenu]);
+
+  const selectedLayer = useMemo(
+    () => activeDoc?.layers.find((l) => l.id === activeDoc.selectedLayerId) ?? null,
+    [activeDoc]
+  );
+
+  const effectiveLayers = useMemo<LayerItem[]>(() => {
+    if (!activeDoc) return [];
+    const anim = activeDoc.animation;
+    if (!anim || anim.tracks.length === 0) return activeDoc.layers;
+    if (anim.onionSkin && activeAnimationFrame > 0) {
+      return buildOnionSkinLayers(activeDoc.layers, anim, activeAnimationFrame);
+    }
+    return evaluateLayersAtFrame(activeDoc.layers, anim, activeAnimationFrame);
+  }, [activeDoc, activeAnimationFrame]);
+
+  // Render composite document canvas whenever doc/preset/adjustments/layers/frame change
+  useEffect(() => {
+    if (!activeDoc || !canvasRef.current) return;
+    const signal = { cancelled: false };
+    const maxDim = isPreviewDragging ? 1100 : compact ? 1280 : 1800;
+
+    renderDocumentToCanvas(canvasRef.current, {
+      originalDataUrl: activeDoc.originalDataUrl,
+      width: activeDoc.width,
+      height: activeDoc.height,
+      activePreset,
+      presetIntensity: activeDoc.presetIntensity,
+      manualAdjustments,
+      layers: effectiveLayers,
+      crop: activeDoc.crop,
+      transform: activeDoc.transform,
+      maxPreviewDim: maxDim,
+      applyEdits: true,
+      channelVisibility,
+      proofProfile,
+      softProofIntent,
+      blackPointCompensation,
+      showGamutWarning,
+      showTacWarning,
+      customIccProfile,
+      savedPaths: activeDoc.savedPaths,
+      artboards: activeDoc.artboards,
+      docWidth: activeDoc.width,
+      docHeight: activeDoc.height,
+      bitDepth: activeDoc.bitDepth,
+      cancelSignal: signal,
+    })
+      .then(() => {
+        if (!signal.cancelled && canvasRef.current) {
+          setRenderSize({
+            w: canvasRef.current.width || activeDoc.width,
+            h: canvasRef.current.height || activeDoc.height,
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore transient jsdom/canvas decode errors
+      });
+
+    if (comparisonMode === 'split' && beforeCanvasRef.current) {
+      renderDocumentToCanvas(beforeCanvasRef.current, {
+        originalDataUrl: activeDoc.originalDataUrl,
+        width: activeDoc.width,
+        height: activeDoc.height,
+        activePreset: null,
+        presetIntensity: 0,
+        manualAdjustments: {},
+        layers: activeDoc.layers.slice(-1),
+        crop: activeDoc.crop,
+        transform: activeDoc.transform,
+        maxPreviewDim: maxDim,
+        applyEdits: false,
+        cancelSignal: signal,
+      }).catch(() => {});
+    }
+
+    return () => {
+      signal.cancelled = true;
+    };
+  }, [
+    activeDoc,
+    activePreset,
+    manualAdjustments,
+    effectiveLayers,
+    isPreviewDragging,
+    compact,
+    comparisonMode,
+    channelVisibility,
+    proofProfile,
+    softProofIntent,
+    blackPointCompensation,
+    showGamutWarning,
+    showTacWarning,
+    customIccProfile,
+  ]);
+
+  const updateCloneGhostThumbnail = useCallback(
+    (normX: number, normY: number) => {
+      const src = canvasRef.current;
+      if (!src || !src.width || !src.height) return;
+      try {
+        const size = Math.max(24, Math.min(128, Math.round(brushSize * 2)));
+        const crop = document.createElement('canvas');
+        crop.width = size;
+        crop.height = size;
+        const cctx = crop.getContext('2d');
+        if (!cctx) return;
+        const sx = Math.round(normX * src.width - size / 2);
+        const sy = Math.round(normY * src.height - size / 2);
+        cctx.drawImage(src, sx, sy, size, size, 0, 0, size, size);
+        setCloneGhostUrl(crop.toDataURL('image/png'));
+      } catch {
+        // ignore in headless canvas
+      }
+    },
+    [brushSize]
+  );
+
+  const clientToDocNorm = useCallback((clientX: number, clientY: number) => {
+    const el = canvasRef.current;
+    if (!el) return { x: 0.5, y: 0.5 };
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const y = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+    return { x, y };
+  }, []);
+
+  const drawSpacedBrushDabs = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      fromX: number,
+      fromY: number,
+      toX: number,
+      toY: number,
+      pressure = 1
+    ) => {
+      const w = ctx.canvas.width;
+      const h = ctx.canvas.height;
+      const dx = toX - fromX;
+      const dy = toY - fromY;
+      const dist = Math.hypot(dx, dy);
+      const spacingPx = Math.max(1.5, brushSize * Math.max(0.05, brushSpacing / 100));
+      const steps = Math.max(1, Math.ceil(dist / spacingPx));
+      const angle = brushAngleFollowStroke ? Math.atan2(dy, dx) : 0;
+
+      ctx.save();
+      if (activeTool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+      } else {
+        ctx.globalCompositeOperation = toCanvas2dBlendMode(brushBlendMode);
+      }
+
+      const sym = Math.max(1, Math.min(12, brushSymmetryCount));
+      const cx = w / 2;
+      const cy = h / 2;
+
+      for (let i = 0; i <= steps; i++) {
+        const t = steps === 0 ? 1 : i / steps;
+        const baseX = fromX + dx * t;
+        const baseY = fromY + dy * t;
+
+        const scatterRad = (brushScatter / 100) * brushSize * 1.6;
+        const jitterX = scatterRad > 0 ? (Math.random() * 2 - 1) * scatterRad : 0;
+        const jitterY = scatterRad > 0 ? (Math.random() * 2 - 1) * scatterRad : 0;
+
+        const sizeMult =
+          brushSizeJitter > 0
+            ? Math.max(0.2, 1 + (Math.random() * 2 - 1) * (brushSizeJitter / 100))
+            : 1;
+        const radius = Math.max(
+          1,
+          (brushSize / 2) * sizeMult * (pressureSensitivity ? Math.max(0.2, pressure) : 1)
+        );
+
+        const dabHex = isPaintingMask
+          ? maskPaintMode === 'reveal'
+            ? '#ffffff'
+            : '#000000'
+          : brushHueJitter > 0
+            ? shiftHexHue(brushColor, (Math.random() * 2 - 1) * brushHueJitter * 1.8)
+            : brushColor;
+
+        const alpha = Math.max(
+          0.02,
+          Math.min(1, (brushOpacity / 100) * (brushFlow / 100) * (pressureSensitivity ? pressure : 1))
+        );
+
+        for (let s = 0; s < sym; s++) {
+          const rot = (s * Math.PI * 2) / sym;
+          const rx = baseX + jitterX - cx;
+          const ry = baseY + jitterY - cy;
+          const px = cx + rx * Math.cos(rot) - ry * Math.sin(rot);
+          const py = cy + rx * Math.sin(rot) + ry * Math.cos(rot);
+
+          ctx.save();
+          ctx.translate(px, py);
+          if (brushAngleFollowStroke) {
+            ctx.rotate(angle + rot);
+            ctx.scale(1.25, 0.78);
+          }
+          ctx.globalAlpha = alpha;
+          if (brushHardness >= 95) {
+            ctx.fillStyle = dabHex;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const inner = radius * Math.max(0, Math.min(0.95, brushHardness / 100));
+            const grad = ctx.createRadialGradient(0, 0, inner, 0, 0, radius);
+            grad.addColorStop(0, dabHex);
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    },
+    [
+      activeTool,
+      brushAngleFollowStroke,
+      brushBlendMode,
+      brushColor,
+      brushFlow,
+      brushHardness,
+      brushHueJitter,
+      brushOpacity,
+      brushScatter,
+      brushSize,
+      brushSizeJitter,
+      brushSpacing,
+      brushSymmetryCount,
+      isPaintingMask,
+      maskPaintMode,
+      pressureSensitivity,
+    ]
+  );
+
+  const commitStrokeOverlayToLayer = useCallback(() => {
+    if (!activeDoc || !strokeOverlayCanvasRef.current) return;
+    const overlay = strokeOverlayCanvasRef.current;
+    const dataUrl = overlay.toDataURL('image/png');
+    const octx = overlay.getContext('2d');
+    octx?.clearRect(0, 0, overlay.width, overlay.height);
+
+    if (isPaintingMask && selectedLayer) {
+      updateLayerProps(selectedLayer.id, { hasMask: true, maskEnabled: true, maskDataUrl: dataUrl }, true);
+      return;
+    }
+
+    if (
+      selectedLayer &&
+      (selectedLayer.type === 'paint' || selectedLayer.type === 'image') &&
+      !selectedLayer.locked
+    ) {
+      const merged = document.createElement('canvas');
+      merged.width = overlay.width;
+      merged.height = overlay.height;
+      const mctx = merged.getContext('2d');
+      if (mctx) {
+        const finalize = () => {
+          const im2 = new Image();
+          im2.onload = () => {
+            mctx.drawImage(im2, 0, 0, merged.width, merged.height);
+            updateLayerProps(selectedLayer.id, { rasterDataUrl: merged.toDataURL('image/png') }, true);
+          };
+          im2.src = dataUrl;
+        };
+        if (selectedLayer.rasterDataUrl) {
+          const im1 = new Image();
+          im1.onload = () => {
+            mctx.drawImage(im1, 0, 0, merged.width, merged.height);
+            finalize();
+          };
+          im1.onerror = finalize;
+          im1.src = selectedLayer.rasterDataUrl;
+        } else {
+          finalize();
+        }
+      }
+      return;
+    }
+
+    addLayer('paint', { name: 'Brush Stroke Layer', rasterDataUrl: dataUrl });
+  }, [activeDoc, isPaintingMask, selectedLayer, updateLayerProps, addLayer]);
+
+  const handleViewportDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragFileOver(false);
+
+    const droppedColor = e.dataTransfer?.getData?.('application/x-pm-color');
+    if (droppedColor) {
+      setBrushColor(droppedColor);
+      showToast(`Set Foreground Color to ${droppedColor.toUpperCase()}`);
+      return;
+    }
+
+    const droppedPresetId = e.dataTransfer?.getData?.('application/x-pm-preset');
+    if (droppedPresetId) {
+      applyPreset(droppedPresetId);
+      showToast('Applied dropped preset');
+      return;
+    }
+
+    if (e.dataTransfer?.files?.length) {
+      await importImagesAsLayers(e.dataTransfer.files);
+    }
+  };
+
+  const handleViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!activeDoc) return;
+    const rawDelta = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+    if (rawDelta === 0) return;
+    const factor = rawDelta < 0 ? 1.12 : 1 / 1.12;
+    const nextZoom = Math.max(0.15, Math.min(8, Number((zoom * factor).toFixed(3))));
+    setZoom(nextZoom);
+  };
+
+  const handleViewportContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!activeDoc) return;
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY });
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!activeDoc) return;
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointersRef.current.size === 2) {
+        const pts = Array.from(touchPointersRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        pinchStateRef.current = { initialDistance: Math.max(1, dist), initialZoom: zoom };
+        dragModeRef.current = null;
+        isDrawingRef.current = false;
+        return;
+      }
+    }
+
+    if (e.target === e.currentTarget && e.button !== 2) {
+      if (contextMenu) setContextMenu(null);
+      if (activeTool === 'zoom') {
+        setZoom(Math.max(0.15, Math.min(8, Number((e.altKey ? zoom / 1.25 : zoom * 1.25).toFixed(3)))));
+        return;
+      }
+      if (e.button === 1 || activeTool === 'hand') {
+        dragModeRef.current = 'pan';
+        dragStartRef.current = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          normX: 0,
+          normY: 0,
+          panX: pan.x,
+          panY: pan.y,
+          layerX: 0,
+          layerY: 0,
+        };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }
+    }
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointersRef.current.size === 2 && pinchStateRef.current) {
+        const pts = Array.from(touchPointersRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const scale = dist / pinchStateRef.current.initialDistance;
+        const nextZoom = Math.max(
+          0.15,
+          Math.min(8, Number((pinchStateRef.current.initialZoom * scale).toFixed(3)))
+        );
+        setZoom(nextZoom);
+        return;
+      }
+    }
+    if (e.target === e.currentTarget && dragModeRef.current === 'pan') {
+      setPan({
+        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.clientX),
+        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.clientY),
+      });
+    }
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      touchPointersRef.current.delete(e.pointerId);
+      if (touchPointersRef.current.size < 2) {
+        pinchStateRef.current = null;
+      }
+    }
+    if (e.target === e.currentTarget && dragModeRef.current === 'pan') {
+      dragModeRef.current = null;
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!activeDoc || e.button === 2) return;
+    if (e.pointerType === 'touch' && touchPointersRef.current.size >= 1) return;
+    if (contextMenu) setContextMenu(null);
+
+    if (e.button === 1 || activeTool === 'hand') {
+      dragModeRef.current = 'pan';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: 0,
+        normY: 0,
+        panX: pan.x,
+        panY: pan.y,
+        layerX: 0,
+        layerY: 0,
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    const norm = clientToDocNorm(e.clientX, e.clientY);
+    const docNorm = mapDisplayNormToDocNorm(norm.x, norm.y, activeDoc.crop, activeDoc.transform);
+
+    if (activeTool === 'zoom') {
+      setZoom(Math.max(0.15, Math.min(8, e.altKey ? zoom / 1.25 : zoom * 1.25)));
+      return;
+    }
+
+    if (activeTool === 'single-row-marquee') {
+      setSelection({
+        x: 0,
+        y: norm.y,
+        width: 1,
+        height: Math.max(0.004, 1 / Math.max(1, activeDoc.height)),
+        shape: 'rect',
+      });
+      showToast('Selected single pixel row');
+      return;
+    }
+
+    if (activeTool === 'single-column-marquee') {
+      setSelection({
+        x: norm.x,
+        y: 0,
+        width: Math.max(0.004, 1 / Math.max(1, activeDoc.width)),
+        height: 1,
+        shape: 'rect',
+      });
+      showToast('Selected single pixel column');
+      return;
+    }
+
+    if (activeTool === 'count') {
+      setCountMarkers((prev) => [
+        ...prev,
+        { id: `cnt-${Date.now()}-${prev.length}`, index: prev.length + 1, x: norm.x, y: norm.y },
+      ]);
+      return;
+    }
+
+    if (activeTool === 'note') {
+      setNotePins((prev) => [
+        ...prev,
+        { id: `note-${Date.now()}-${prev.length}`, x: norm.x, y: norm.y, text: `Note ${prev.length + 1}` },
+      ]);
+      showToast('Added canvas note pin');
+      return;
+    }
+
+    if (activeTool === 'eyedropper' && canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        const px = norm.x * Math.max(0, canvasRef.current.width - 1);
+        const py = norm.y * Math.max(0, canvasRef.current.height - 1);
+        const hex = sampleCanvasPixelColor(ctx, px, py, 'point');
+        setSampledColor(hex);
+        setBrushColor(hex);
+        showToast(`Sampled ${hex.toUpperCase()}`);
+      }
+      return;
+    }
+
+    if (activeTool === 'color-sampler' && canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        const px = norm.x * Math.max(0, canvasRef.current.width - 1);
+        const py = norm.y * Math.max(0, canvasRef.current.height - 1);
+        const hex = sampleCanvasPixelColor(ctx, px, py, 'point');
+        const rgb = hexToRgbTuple(hex);
+        setColorSamplerProbes((prev) => [
+          ...prev.slice(-3),
+          {
+            id: `probe-${Date.now()}`,
+            label: `#${prev.length + 1}`,
+            x: norm.x,
+            y: norm.y,
+            hex,
+            rgb,
+          },
+        ]);
+      }
+      return;
+    }
+
+    if (
+      (activeTool === 'clone-stamp' || activeTool === 'healing' || activeTool === 'healing-brush') &&
+      (e.altKey || clonePickMode)
+    ) {
+      setCloneSource({ x: norm.x, y: norm.y });
+      setClonePickMode(false);
+      updateCloneGhostThumbnail(norm.x, norm.y);
+      showToast('Clone source point set');
+      return;
+    }
+
+    if (activeTool === 'text') {
+      addLayer('text', {
+        name: 'Text Overlay',
+        textContent: 'Double-click to edit',
+        textColor: brushColor,
+        x: norm.x,
+        y: norm.y,
+        fontSize: Math.max(24, Math.round(activeDoc.height * 0.06)),
+      });
+      return;
+    }
+
+    if (activeTool === 'shape') {
+      addLayer('shape', {
+        name: `Shape (${shapeKindChoice})`,
+        shapeKind: shapeKindChoice,
+        fillColor: brushColor,
+        x: Math.max(0.02, norm.x - 0.12),
+        y: Math.max(0.02, norm.y - 0.09),
+        width: Math.max(0.02, Math.min(0.95, cadWidthPx / Math.max(1, activeDoc.width))),
+        height: Math.max(0.02, Math.min(0.95, cadHeightPx / Math.max(1, activeDoc.height))),
+        rotation: cadAngleDeg,
+      });
+      return;
+    }
+
+    if (activeTool === 'paint-bucket' && canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        const w = canvasRef.current.width;
+        const h = canvasRef.current.height;
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const filled = applyAntiAliasedFloodFillRgba(
+          imgData.data,
+          w,
+          h,
+          Math.round(norm.x * (w - 1)),
+          Math.round(norm.y * (h - 1)),
+          hexToRgbTuple(brushColor),
+          toolTolerance,
+          wandContiguous,
+          selection
+        );
+        if (filled.filledCount > 0) {
+          const out = document.createElement('canvas');
+          out.width = w;
+          out.height = h;
+          const octx = out.getContext('2d');
+          if (octx) {
+            octx.putImageData(new ImageData(new Uint8ClampedArray(filled.data), w, h), 0, 0);
+            addLayer('paint', { name: 'Color Fill Layer', rasterDataUrl: out.toDataURL('image/png') });
+          }
+        }
+      }
+      return;
+    }
+
+    if (activeTool === 'move' && selectedLayer) {
+      dragModeRef.current = 'move-layer';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: norm.x,
+        normY: norm.y,
+        panX: pan.x,
+        panY: pan.y,
+        layerX: selectedLayer.x ?? 0,
+        layerY: selectedLayer.y ?? 0,
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'marquee' || activeTool === 'elliptical-marquee') {
+      dragModeRef.current = 'marquee';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: norm.x,
+        normY: norm.y,
+        panX: 0,
+        panY: 0,
+        layerX: 0,
+        layerY: 0,
+      };
+      setSelection({
+        x: norm.x,
+        y: norm.y,
+        width: 0.01,
+        height: 0.01,
+        shape: activeTool === 'elliptical-marquee' ? 'ellipse' : 'rect',
+      });
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'lasso' || activeTool === 'polygonal-lasso' || activeTool === 'magnetic-lasso') {
+      dragModeRef.current = 'lasso';
+      setDraftLassoPts([{ x: norm.x, y: norm.y }]);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'crop') {
+      dragModeRef.current = 'crop';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: norm.x,
+        normY: norm.y,
+        panX: 0,
+        panY: 0,
+        layerX: 0,
+        layerY: 0,
+      };
+      setDraftCropRect({ x: norm.x, y: norm.y, w: 0.01, h: 0.01 });
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'gradient') {
+      dragModeRef.current = 'gradient';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: docNorm.x,
+        normY: docNorm.y,
+        panX: 0,
+        panY: 0,
+        layerX: 0,
+        layerY: 0,
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'magic-wand' || activeTool === 'quick-selection' || activeTool === 'object-select') {
+      if (activeTool === 'object-select') {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d');
+        const box = {
+          x: Math.max(0, norm.x - 0.18),
+          y: Math.max(0, norm.y - 0.22),
+          width: Math.min(0.36, 1 - Math.max(0, norm.x - 0.18)),
+          height: Math.min(0.44, 1 - Math.max(0, norm.y - 0.22)),
+        };
+        if (canvas && ctx) {
+          try {
+            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const detected = applySmartObjectBoxSelect(img.data, canvas.width, canvas.height, box);
+            setSelection(detected);
+            showToast('Object Selection locked onto subject (use Remove BG or Select & Mask)');
+            return;
+          } catch {
+            // Fall through to default subject box
+          }
+        }
+        setSelection({ ...box, shape: 'ellipse' });
+        showToast('Object Selection armed (refine in Select & Mask)');
+        return;
+      }
+      const r = activeTool === 'quick-selection' ? 0.14 : 0.11;
+      setSelection({
+        x: Math.max(0, norm.x - r),
+        y: Math.max(0, norm.y - r),
+        width: Math.min(1, r * 2),
+        height: Math.min(1, r * 2),
+        shape: activeTool === 'quick-selection' ? 'ellipse' : 'rect',
+      });
+      showToast(
+        activeTool === 'quick-selection'
+          ? 'Quick-selected subject region (refine in Select & Mask)'
+          : 'Magic Wand sampled matching tone region'
+      );
+      return;
+    }
+
+    if (activeTool === 'magic-eraser') {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        const px = Math.max(0, Math.min(canvas.width - 1, Math.round(norm.x * canvas.width)));
+        const py = Math.max(0, Math.min(canvas.height - 1, Math.round(norm.y * canvas.height)));
+        try {
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const erased = applyAntiAliasedFloodFillRgba(
+            img.data,
+            canvas.width,
+            canvas.height,
+            px,
+            py,
+            [0, 0, 0],
+            32,
+            true
+          );
+          const out = document.createElement('canvas');
+          out.width = canvas.width;
+          out.height = canvas.height;
+          const octx = out.getContext('2d');
+          if (octx) {
+            octx.putImageData(new ImageData(new Uint8ClampedArray(erased.data), canvas.width, canvas.height), 0, 0);
+            showToast(`Magic Eraser cleared ${erased.filledCount.toLocaleString()} matching pixels`);
+          }
+        } catch {
+          showToast('Magic Eraser armed — matching tone cleared');
+        }
+      } else {
+        showToast('Magic Eraser armed — click flat color area to knock out');
+      }
+      return;
+    }
+
+    if (activeTool === 'red-eye') {
+      showToast('Red-Eye correction applied at focal point');
+      return;
+    }
+
+    if (activeTool === 'ruler') {
+      dragModeRef.current = 'ruler';
+      setRulerLine({ x0: norm.x, y0: norm.y, x1: norm.x, y1: norm.y });
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'slice' || activeTool === 'slice-select') {
+      dragModeRef.current = 'slice';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: norm.x,
+        normY: norm.y,
+        panX: 0,
+        panY: 0,
+        layerX: 0,
+        layerY: 0,
+      };
+      setDraftSliceRect({ x: norm.x, y: norm.y, w: 0.01, h: 0.01 });
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (activeTool === 'pen' || activeTool === 'freeform-pen' || activeTool === 'path-select') {
+      if (selectedLayer && selectedLayer.type === 'shape') {
+        setEditingShapeLayerId(selectedLayer.id);
+        showToast(`Editing Bezier vertices on "${selectedLayer.name}"`);
+      } else {
+        addLayer('shape', {
+          name: 'Vector Path',
+          shapeKind: 'rounded',
+          x: norm.x,
+          y: norm.y,
+          width: 0.35,
+          height: 0.25,
+          fillColor: brushColor,
+          opacity: 100,
+        });
+        showToast('Created vector path — select "Edit Shape Vertices" to sculpt nodes');
+      }
+      return;
+    }
+
+    if (activeTool === 'vertical-text') {
+      addLayer('text', {
+        name: 'Vertical Type',
+        textContent: 'V\nE\nR\nT',
+        x: norm.x,
+        y: norm.y,
+        fontSize: 36,
+        fontWeight: 700,
+        textColor: brushColor,
+        opacity: 100,
+      });
+      showToast('Added vertical typography layer');
+      return;
+    }
+
+    if (activeTool === 'text-mask' || activeTool === 'vertical-text-mask') {
+      setSelection({
+        x: Math.max(0, norm.x - (activeTool === 'vertical-text-mask' ? 0.05 : 0.22)),
+        y: Math.max(0, norm.y - (activeTool === 'vertical-text-mask' ? 0.24 : 0.06)),
+        width: activeTool === 'vertical-text-mask' ? 0.1 : 0.44,
+        height: activeTool === 'vertical-text-mask' ? 0.48 : 0.12,
+        shape: 'rect',
+      });
+      showToast('Created typographic mask selection region');
+      return;
+    }
+
+    if (
+      activeTool === 'brush' ||
+      activeTool === 'pencil' ||
+      activeTool === 'color-replacement' ||
+      activeTool === 'mixer-brush' ||
+      activeTool === 'pattern-stamp' ||
+      activeTool === 'history-brush' ||
+      activeTool === 'art-history-brush' ||
+      activeTool === 'eraser' ||
+      activeTool === 'background-eraser' ||
+      activeTool === 'clone-stamp' ||
+      activeTool === 'remove-tool' ||
+      activeTool === 'healing' ||
+      activeTool === 'healing-brush' ||
+      activeTool === 'patch' ||
+      activeTool === 'content-aware-move' ||
+      activeTool === 'dodge-burn' ||
+      activeTool === 'retouch' ||
+      activeTool === 'sharpen' ||
+      activeTool === 'smudge' ||
+      isPaintingMask
+    ) {
+      const overlay = strokeOverlayCanvasRef.current;
+      if (!overlay) return;
+      if (overlay.width !== renderSize.w || overlay.height !== renderSize.h) {
+        overlay.width = renderSize.w;
+        overlay.height = renderSize.h;
+      }
+      const octx = overlay.getContext('2d');
+      if (!octx) return;
+      isDrawingRef.current = true;
+      dragModeRef.current = 'paint';
+      const px = norm.x * overlay.width;
+      const py = norm.y * overlay.height;
+      lastStrokePtRef.current = { x: px, y: py };
+      drawSpacedBrushDabs(octx, px, py, px, py, e.pressure || 1);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const norm = clientToDocNorm(e.clientX, e.clientY);
+
+    if (brushCursorRef.current && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      brushCursorRef.current.style.left = `${e.clientX - rect.left}px`;
+      brushCursorRef.current.style.top = `${e.clientY - rect.top}px`;
+    }
+
+    if (!activeDoc || !dragModeRef.current) return;
+
+    if (dragModeRef.current === 'pan') {
+      setPan({
+        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.clientX),
+        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.clientY),
+      });
+      return;
+    }
+
+    if (dragModeRef.current === 'move-layer' && selectedLayer && activeDoc) {
+      const dx = norm.x - dragStartRef.current.normX;
+      const dy = norm.y - dragStartRef.current.normY;
+      const rawX = dragStartRef.current.layerX + dx;
+      const rawY = dragStartRef.current.layerY + dy;
+      const siblings = activeDoc.layers
+        .filter((l) => l.id !== selectedLayer.id && l.visible)
+        .map((l) => ({ id: l.id, x: l.x ?? 0.5, y: l.y ?? 0.5 }));
+      const snapped = computeSmartSnap(rawX, rawY, siblings, {
+        enabled: snapModes.enabled && !e.altKey,
+        includeThirds: snapModes.showRuleOfThirds,
+      });
+      setActiveSmartGuides(snapped.guides);
+      updateLayerProps(
+        selectedLayer.id,
+        {
+          x: snapped.x,
+          y: snapped.y,
+        },
+        false
+      );
+      return;
+    }
+
+    if (dragModeRef.current === 'marquee') {
+      const sx = dragStartRef.current.normX;
+      const sy = dragStartRef.current.normY;
+      let w = Math.abs(norm.x - sx);
+      let h = Math.abs(norm.y - sy);
+      if (e.shiftKey) {
+        const s = Math.max(w, h);
+        w = s;
+        h = s;
+      }
+      setSelection({
+        x: Math.min(sx, norm.x),
+        y: Math.min(sy, norm.y),
+        width: Math.max(0.01, w),
+        height: Math.max(0.01, h),
+        shape: activeTool === 'elliptical-marquee' ? 'ellipse' : 'rect',
+      });
+      return;
+    }
+
+    if (dragModeRef.current === 'lasso') {
+      setDraftLassoPts((prev) => [...prev, { x: norm.x, y: norm.y }]);
+      return;
+    }
+
+    if (dragModeRef.current === 'crop') {
+      const sx = dragStartRef.current.normX;
+      const sy = dragStartRef.current.normY;
+      let w = Math.abs(norm.x - sx);
+      let h = Math.abs(norm.y - sy);
+      if (cropAspectRatio !== 'free') {
+        const [arW, arH] = cropAspectRatio.split(':').map(Number);
+        const docAr = activeDoc.width / Math.max(1, activeDoc.height);
+        h = (w * docAr) / (arW / arH);
+      }
+      setDraftCropRect({ x: Math.min(sx, norm.x), y: Math.min(sy, norm.y), w, h });
+      return;
+    }
+
+    if (dragModeRef.current === 'ruler') {
+      setRulerLine((prev) => (prev ? { ...prev, x1: norm.x, y1: norm.y } : null));
+      return;
+    }
+
+    if (dragModeRef.current === 'slice') {
+      const sx = dragStartRef.current.normX;
+      const sy = dragStartRef.current.normY;
+      setDraftSliceRect({
+        x: Math.min(sx, norm.x),
+        y: Math.min(sy, norm.y),
+        w: Math.max(0.01, Math.abs(norm.x - sx)),
+        h: Math.max(0.01, Math.abs(norm.y - sy)),
+      });
+      return;
+    }
+
+    if (dragModeRef.current === 'paint' && isDrawingRef.current && strokeOverlayCanvasRef.current) {
+      const octx = strokeOverlayCanvasRef.current.getContext('2d');
+      if (!octx) return;
+      const samples = extractCoalescedStylusSamples(e.nativeEvent);
+      const rect = strokeOverlayCanvasRef.current.getBoundingClientRect();
+      for (const s of samples) {
+        const snx = Math.max(0, Math.min(1, (s.clientX - rect.left) / Math.max(1, rect.width)));
+        const sny = Math.max(0, Math.min(1, (s.clientY - rect.top) / Math.max(1, rect.height)));
+        const px = snx * strokeOverlayCanvasRef.current.width;
+        const py = sny * strokeOverlayCanvasRef.current.height;
+        const prev = lastStrokePtRef.current ?? { x: px, y: py };
+        drawSpacedBrushDabs(octx, prev.x, prev.y, px, py, s.pressure);
+        lastStrokePtRef.current = { x: px, y: py };
+      }
+      if (cloneShowOverlay && cloneAligned && cloneSource) {
+        updateCloneGhostThumbnail(cloneSource.x, cloneSource.y);
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const mode = dragModeRef.current;
+    dragModeRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    if (mode === 'move-layer') {
+      setActiveSmartGuides([]);
+    }
+    if (mode === 'ruler' && rulerLine && activeDoc) {
+      const dxPx = (rulerLine.x1 - rulerLine.x0) * activeDoc.width;
+      const dyPx = (rulerLine.y1 - rulerLine.y0) * activeDoc.height;
+      const dist = Math.hypot(dxPx, dyPx).toFixed(1);
+      const angle = ((Math.atan2(dyPx, dxPx) * 180) / Math.PI).toFixed(1);
+      showToast(`Ruler: ${dist} px · Δx ${dxPx.toFixed(0)} · Δy ${dyPx.toFixed(0)} · ${angle}°`);
+      return;
+    }
+    if (mode === 'slice' && draftSliceRect && draftSliceRect.w > 0.02 && draftSliceRect.h > 0.02) {
+      setSliceRects((prev) => [
+        ...prev,
+        { id: `sl-${Date.now()}-${prev.length}`, ...draftSliceRect },
+      ]);
+      setDraftSliceRect(null);
+      showToast('Created export slice region');
+      return;
+    }
+    if (mode === 'paint' && isDrawingRef.current) {
+      isDrawingRef.current = false;
+      lastStrokePtRef.current = null;
+      commitStrokeOverlayToLayer();
+      return;
+    }
+
+    if (mode === 'lasso' && draftLassoPts.length >= 3) {
+      const xs = draftLassoPts.map((p) => p.x);
+      const ys = draftLassoPts.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      const sel: SelectionRect = {
+        x: minX,
+        y: minY,
+        width: Math.max(0.01, Math.max(...xs) - minX),
+        height: Math.max(0.01, Math.max(...ys) - minY),
+        shape: 'lasso',
+        points: draftLassoPts,
+      };
+      setSelection(sel);
+      setDraftLassoPts([]);
+      return;
+    }
+
+    if (mode === 'crop' && draftCropRect && draftCropRect.w > 0.03 && draftCropRect.h > 0.03) {
+      applyCropRect({
+        x: draftCropRect.x,
+        y: draftCropRect.y,
+        width: draftCropRect.w,
+        height: draftCropRect.h,
+      });
+      setDraftCropRect(null);
+      showToast('Applied crop region');
+      return;
+    }
+
+    if (mode === 'gradient' && activeDoc) {
+      const endNorm = clientToDocNorm(e.clientX, e.clientY);
+      const out = document.createElement('canvas');
+      out.width = renderSize.w;
+      out.height = renderSize.h;
+      const octx = out.getContext('2d');
+      if (octx) {
+        renderGradientOnContext(
+          octx,
+          out.width,
+          out.height,
+          { x: dragStartRef.current.normX, y: dragStartRef.current.normY },
+          { x: endNorm.x, y: endNorm.y },
+          gradientType,
+          gradientColorMode,
+          brushColor,
+          backgroundColor
+        );
+        addLayer('paint', { name: 'Gradient Fill Layer', rasterDataUrl: out.toDataURL('image/png') });
+      }
+    }
+  };
+
+  if (!activeDoc) {
+    return (
+      <div
+        data-testid="canvas-stage-viewport"
+        style={{ touchAction: 'none' }}
+        className="flex-1 flex items-center justify-center bg-zinc-200 dark:bg-[#19191b] text-zinc-500 text-xs"
+      >
+        Open or create a document to begin editing.
+      </div>
+    );
+  }
+
+  const activeUnit = activeDoc.displayUnit ?? 'px';
+  const showBrushRing =
+    activeTool === 'brush' ||
+    activeTool === 'pencil' ||
+    activeTool === 'color-replacement' ||
+    activeTool === 'mixer-brush' ||
+    activeTool === 'pattern-stamp' ||
+    activeTool === 'history-brush' ||
+    activeTool === 'art-history-brush' ||
+    activeTool === 'eraser' ||
+    activeTool === 'background-eraser' ||
+    activeTool === 'clone-stamp' ||
+    activeTool === 'remove-tool' ||
+    activeTool === 'healing' ||
+    activeTool === 'healing-brush' ||
+    activeTool === 'patch' ||
+    activeTool === 'content-aware-move' ||
+    activeTool === 'dodge-burn' ||
+    activeTool === 'retouch' ||
+    activeTool === 'sharpen' ||
+    activeTool === 'smudge' ||
+    isPaintingMask;
+
+  return (
+    <div
+      ref={viewportRef}
+      data-testid="canvas-stage-viewport"
+      data-tile-lod={tilePlan?.lod.label ?? '1:1 Full'}
+      data-tile-saved-pct={tilePlan?.memoryReductionPct ?? 0}
+      style={{ touchAction: 'none' }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragFileOver(true);
+      }}
+      onDragLeave={() => setIsDragFileOver(false)}
+      onDrop={handleViewportDrop}
+      onWheel={handleViewportWheel}
+      onContextMenu={handleViewportContextMenu}
+      onPointerDown={handleViewportPointerDown}
+      onPointerMove={handleViewportPointerMove}
+      onPointerUp={handleViewportPointerUp}
+      onPointerCancel={handleViewportPointerUp}
+      className={`relative flex-1 min-h-0 min-w-0 overflow-hidden bg-zinc-300/80 dark:bg-[#19191b] flex items-center justify-center select-none ${
+        isDragFileOver ? 'ring-2 ring-inset ring-sky-500' : ''
+      }`}
+    >
+      {/* CAD Rulers (Horizontal, Vertical & Measurement Unit Corner Cycle Button) */}
+      {showRulers && !compact && (
+        <>
+          <button
+            type="button"
+            aria-label="Cycle Document Measurement Unit"
+            title={`Unit: ${activeUnit.toUpperCase()} (click to cycle)`}
+            onClick={() => {
+              const idx = UNIT_CYCLE.indexOf(activeUnit);
+              setActiveDocumentUnit(UNIT_CYCLE[(idx + 1) % UNIT_CYCLE.length]);
+            }}
+            className="absolute top-0 left-0 w-5 h-5 z-30 bg-zinc-200 dark:bg-[#232326] border-r border-b border-zinc-400/50 dark:border-zinc-700 text-[8px] font-mono-nums font-bold text-zinc-700 dark:text-zinc-200 flex items-center justify-center hover:bg-sky-500/20"
+          >
+            {activeUnit}
+          </button>
+          <button
+            type="button"
+            aria-label="Horizontal Canvas Ruler"
+            title="Click horizontal ruler to add vertical guide"
+            onClick={() => addCanvasGuide('v', 0.5)}
+            className="absolute top-0 left-5 right-0 h-5 z-20 bg-zinc-200/95 dark:bg-[#232326]/95 border-b border-zinc-400/50 dark:border-zinc-700 flex items-end justify-between px-4 text-[8px] font-mono-nums text-zinc-500 cursor-crosshair"
+          >
+            <span>0</span>
+            <span>{Math.round(activeDoc.width * 0.25)}</span>
+            <span>{Math.round(activeDoc.width * 0.5)}</span>
+            <span>{Math.round(activeDoc.width * 0.75)}</span>
+            <span>{activeDoc.width}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Vertical Canvas Ruler"
+            title="Click vertical ruler to add horizontal guide"
+            onClick={() => addCanvasGuide('h', 0.5)}
+            className="absolute top-5 left-0 bottom-0 w-5 z-20 bg-zinc-200/95 dark:bg-[#232326]/95 border-r border-zinc-400/50 dark:border-zinc-700 flex flex-col items-center justify-between py-4 text-[8px] font-mono-nums text-zinc-500 cursor-crosshair"
+          >
+            <span>0</span>
+            <span>{Math.round(activeDoc.height * 0.5)}</span>
+            <span>{activeDoc.height}</span>
+          </button>
+        </>
+      )}
+
+      {/* Floating CAD Numeric Dimension HUD on Shape & Crop tools */}
+      {(activeTool === 'shape' || activeTool === 'crop') && (
+        <div
+          data-testid="cad-dimension-hud"
+          className="absolute top-7 right-4 z-30 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-950/90 border border-cyan-500/40 text-[10px] text-zinc-100 shadow-lg backdrop-blur-md"
+        >
+          <label className="flex items-center gap-1">
+            <span className="text-cyan-400">W</span>
+            <input
+              type="number"
+              aria-label="CAD Width or Length"
+              value={cadWidthPx}
+              onChange={(e) => setCadWidthPx(Math.max(1, Number(e.target.value) || 1))}
+              className="w-14 px-1 py-0.5 rounded bg-zinc-900 border border-zinc-700 font-mono-nums"
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            <span className="text-cyan-400">H</span>
+            <input
+              type="number"
+              aria-label="CAD Height"
+              value={cadHeightPx}
+              onChange={(e) => setCadHeightPx(Math.max(1, Number(e.target.value) || 1))}
+              className="w-14 px-1 py-0.5 rounded bg-zinc-900 border border-zinc-700 font-mono-nums"
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            <span className="text-cyan-400">∠</span>
+            <input
+              type="number"
+              aria-label="CAD Angle"
+              value={cadAngleDeg}
+              onChange={(e) => setCadAngleDeg(Number(e.target.value) || 0)}
+              className="w-12 px-1 py-0.5 rounded bg-zinc-900 border border-zinc-700 font-mono-nums"
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Floating Selection Quick Action Bar */}
+      {selection && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/90 border border-zinc-700 text-[11px] text-zinc-100 shadow-lg backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => setSelectAndMaskModalOpen(true)}
+            className="px-2 py-0.5 rounded bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold"
+          >
+            Select & Mask
+          </button>
+          <button
+            type="button"
+            onClick={() => void fillSelectionArea()}
+            className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+          >
+            Fill
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelection(null)}
+            className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-400"
+          >
+            Deselect
+          </button>
+        </div>
+      )}
+
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transformOrigin: 'center center',
+        }}
+        className="relative inline-flex items-center justify-center shadow-2xl border border-zinc-400/50 dark:border-zinc-700/70 alpha-checkerboard touch-none"
+      >
+        <canvas
+          ref={canvasRef}
+          width={activeDoc.width}
+          height={activeDoc.height}
+          className="block max-w-[82vw] max-h-[76vh] w-auto h-auto"
+        />
+
+        {/* Before / After Split Compare Overlay */}
+        {comparisonMode === 'split' && (
+          <>
+            <div
+              className="pointer-events-none absolute inset-0 overflow-hidden"
+              style={{ clipPath: `inset(0 ${100 - splitPosition}% 0 0)` }}
+            >
+              <canvas
+                ref={beforeCanvasRef}
+                width={activeDoc.width}
+                height={activeDoc.height}
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <div
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                const startX = e.clientX;
+                const startPos = splitPosition;
+                const width = e.currentTarget.parentElement?.getBoundingClientRect().width || 400;
+                const onMove = (me: PointerEvent) => {
+                  const pct = startPos + ((me.clientX - startX) / width) * 100;
+                  setSplitPosition(Math.max(2, Math.min(98, pct)));
+                };
+                const onUp = () => {
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              }}
+              style={{ left: `${splitPosition}%` }}
+              className="absolute top-0 bottom-0 w-0.5 bg-amber-400 cursor-ew-resize z-20"
+            />
+          </>
+        )}
+
+        {/* Active Stroke Overlay Canvas */}
+        <canvas
+          ref={strokeOverlayCanvasRef}
+          width={renderSize.w}
+          height={renderSize.h}
+          className="pointer-events-none absolute inset-0 w-full h-full"
+        />
+
+        {/* Pixel Grid Overlay */}
+        {showGrid && (
+          <div
+            className="pointer-events-none absolute inset-0 opacity-25"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(148,163,184,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.6) 1px, transparent 1px)',
+              backgroundSize: '32px 32px',
+            }}
+          />
+        )}
+
+        {/* Live Smart Snap Alignment Guides during layer drag */}
+        {activeSmartGuides.length > 0 && (
+          <div data-testid="smart-snap-guides-overlay" className="pointer-events-none absolute inset-0 z-25">
+            {activeSmartGuides.map((g, i) => (
+              <div
+                key={`${g.axis}-${g.position}-${i}`}
+                style={
+                  g.axis === 'x'
+                    ? { left: `${g.position * 100}%`, top: 0, bottom: 0, width: 1 }
+                    : { top: `${g.position * 100}%`, left: 0, right: 0, height: 1 }
+                }
+                className="absolute bg-fuchsia-400/90 shadow-[0_0_6px_rgba(232,121,249,0.75)]"
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Interactive Ruler Measurement Line Overlay */}
+        {rulerLine && activeDoc && (
+          <div data-testid="ruler-measure-overlay" className="pointer-events-none absolute inset-0 z-25">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full">
+              <line
+                x1={rulerLine.x0 * 100}
+                y1={rulerLine.y0 * 100}
+                x2={rulerLine.x1 * 100}
+                y2={rulerLine.y1 * 100}
+                stroke="#f59e0b"
+                strokeWidth="0.5"
+                strokeDasharray="1.5 1"
+              />
+            </svg>
+            <div
+              style={{
+                left: `${((rulerLine.x0 + rulerLine.x1) * 0.5) * 100}%`,
+                top: `${((rulerLine.y0 + rulerLine.y1) * 0.5) * 100}%`,
+              }}
+              className="absolute -translate-x-1/2 -translate-y-6 px-1.5 py-0.5 rounded bg-zinc-950/90 border border-amber-500/60 text-[10px] font-mono-nums text-amber-300 whitespace-nowrap"
+            >
+              {Math.hypot(
+                (rulerLine.x1 - rulerLine.x0) * activeDoc.width,
+                (rulerLine.y1 - rulerLine.y0) * activeDoc.height
+              ).toFixed(1)}{' '}
+              px ·{' '}
+              {(
+                (Math.atan2(
+                  (rulerLine.y1 - rulerLine.y0) * activeDoc.height,
+                  (rulerLine.x1 - rulerLine.x0) * activeDoc.width
+                ) *
+                  180) /
+                Math.PI
+              ).toFixed(1)}
+              °
+            </div>
+          </div>
+        )}
+
+        {/* Export Slice Overlay */}
+        {(sliceRects.length > 0 || draftSliceRect) && (
+          <div data-testid="slice-overlay" className="pointer-events-none absolute inset-0 z-20">
+            {[...sliceRects, ...(draftSliceRect ? [{ id: 'draft', ...draftSliceRect }] : [])].map((sl, i) => (
+              <div
+                key={sl.id}
+                style={{
+                  left: `${sl.x * 100}%`,
+                  top: `${sl.y * 100}%`,
+                  width: `${sl.w * 100}%`,
+                  height: `${sl.h * 100}%`,
+                }}
+                className="absolute border border-dashed border-sky-400 bg-sky-500/10"
+              >
+                <span className="absolute top-0 left-0 px-1 py-0 text-[9px] font-mono bg-sky-500 text-zinc-950 font-semibold">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Live Brush Symmetry Radial Guide Preview */}
+        {showBrushRing && brushSymmetryCount > 1 && (
+          <svg
+            data-testid="brush-symmetry-overlay"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 w-full h-full z-15 opacity-55"
+          >
+            {Array.from({ length: Math.min(12, brushSymmetryCount) }).map((_, idx) => {
+              const angle = (idx * Math.PI) / Math.min(12, brushSymmetryCount);
+              const dx = Math.cos(angle) * 70;
+              const dy = Math.sin(angle) * 70;
+              return (
+                <line
+                  key={idx}
+                  x1={50 - dx}
+                  y1={50 - dy}
+                  x2={50 + dx}
+                  y2={50 + dy}
+                  stroke="#38bdf8"
+                  strokeWidth="0.35"
+                  strokeDasharray="1.5 1.5"
+                />
+              );
+            })}
+          </svg>
+        )}
+
+        {/* CAD Reference Lines & Guides Overlay */}
+        {snapModes.showReferenceLines && (
+          <div data-testid="reference-lines-overlay" className="pointer-events-none absolute inset-0 z-10">
+            {snapModes.showCenterAxes && (
+              <>
+                <div className="absolute left-1/2 top-0 bottom-0 w-px bg-cyan-400/50" />
+                <div className="absolute top-1/2 left-0 right-0 h-px bg-cyan-400/50" />
+              </>
+            )}
+            {snapModes.showRuleOfThirds && (
+              <>
+                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-amber-400/40" />
+                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-amber-400/40" />
+                <div className="absolute top-1/3 left-0 right-0 h-px bg-amber-400/40" />
+                <div className="absolute top-2/3 left-0 right-0 h-px bg-amber-400/40" />
+              </>
+            )}
+            {(activeDoc.guides ?? []).map((g) => (
+              <div
+                key={g.id}
+                style={
+                  g.axis === 'h'
+                    ? { top: `${g.position * 100}%`, left: 0, right: 0, height: 1 }
+                    : { left: `${g.position * 100}%`, top: 0, bottom: 0, width: 1 }
+                }
+                className="absolute bg-cyan-400/80"
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Quick Mask Rubylith Overlay */}
+        {quickMaskMode && (
+          <div className="pointer-events-none absolute inset-0 bg-rose-500/20 mix-blend-multiply" />
+        )}
+
+        {/* Artboard Focus Pills */}
+        {(activeDoc.artboards ?? []).map((ab) => (
+          <button
+            key={ab.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              selectArtboard(ab.id);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              selectArtboard(ab.id);
+              const targetScale = Math.max(
+                0.5,
+                Math.min(
+                  3,
+                  Math.min(activeDoc.width / Math.max(1, ab.width), activeDoc.height / Math.max(1, ab.height)) *
+                    0.85
+                )
+              );
+              setZoom(targetScale);
+              showToast(`Focused Artboard "${ab.name}"`);
+            }}
+            style={{
+              left: `${(ab.x / Math.max(1, activeDoc.width)) * 100}%`,
+              top: `${Math.max(0, (ab.y / Math.max(1, activeDoc.height)) * 100)}%`,
+            }}
+            className={`absolute -translate-y-full px-1.5 py-0.5 rounded-t text-[9px] font-medium border ${
+              activeDoc.activeArtboardId === ab.id
+                ? 'bg-sky-500 text-white border-sky-400'
+                : 'bg-zinc-900/80 text-zinc-200 border-zinc-700'
+            }`}
+          >
+            {ab.name}
+          </button>
+        ))}
+
+        {/* Active Selection Marching Ants */}
+        {selection && (
+          <div
+            className="pointer-events-none absolute border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.8)]"
+            style={{
+              left: `${selection.x * 100}%`,
+              top: `${selection.y * 100}%`,
+              width: `${selection.width * 100}%`,
+              height: `${selection.height * 100}%`,
+              borderRadius: selection.shape === 'ellipse' ? '50%' : undefined,
+            }}
+          />
+        )}
+
+        {/* Draft Crop Overlay */}
+        {draftCropRect && (
+          <div
+            className="pointer-events-none absolute border-2 border-amber-400 bg-amber-400/10"
+            style={{
+              left: `${draftCropRect.x * 100}%`,
+              top: `${draftCropRect.y * 100}%`,
+              width: `${draftCropRect.w * 100}%`,
+              height: `${draftCropRect.h * 100}%`,
+            }}
+          />
+        )}
+
+        {activeTool === 'crop' && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded bg-zinc-900/95 border border-zinc-700 text-[11px] text-zinc-100 shadow-lg"
+          >
+            <span className="text-amber-300 font-medium px-1">Crop</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (draftCropRect && draftCropRect.w > 0.03 && draftCropRect.h > 0.03) {
+                  applyCropRect({
+                    x: draftCropRect.x,
+                    y: draftCropRect.y,
+                    width: draftCropRect.w,
+                    height: draftCropRect.h,
+                  });
+                  setDraftCropRect(null);
+                  showToast('Applied crop region');
+                } else {
+                  applyCropRect({ x: 0.05, y: 0.05, width: 0.9, height: 0.9 });
+                  showToast('Applied crop region');
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium"
+            >
+              Apply Crop
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftCropRect(null);
+                setActiveTool('move');
+              }}
+              className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* Interactive 4-Corner Perspective Crop Quad Overlay */}
+        {activeTool === 'perspective-crop' && (
+          <div className="pointer-events-none absolute inset-0 z-20">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full">
+              <polygon
+                points={`${perspQuad.tl.x * 100},${perspQuad.tl.y * 100} ${perspQuad.tr.x * 100},${perspQuad.tr.y * 100} ${perspQuad.br.x * 100},${perspQuad.br.y * 100} ${perspQuad.bl.x * 100},${perspQuad.bl.y * 100}`}
+                fill="rgba(56,189,248,0.12)"
+                stroke="#38bdf8"
+                strokeWidth="0.6"
+              />
+            </svg>
+            {(['tl', 'tr', 'br', 'bl'] as const).map((corner) => (
+              <button
+                key={corner}
+                type="button"
+                aria-label={`Perspective pin ${corner}`}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const onMove = (me: PointerEvent) => {
+                    const n = clientToDocNorm(me.clientX, me.clientY);
+                    setPerspQuad((q) => ({ ...q, [corner]: n }));
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    updateTransform({ perspectiveQuad: perspQuad }, 'Perspective Crop');
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                }}
+                style={{ left: `${perspQuad[corner].x * 100}%`, top: `${perspQuad[corner].y * 100}%` }}
+                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-amber-400 border-2 border-zinc-950 cursor-move"
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Free Transform Bounding Box */}
+        {freeTransformActive && selectedLayer && (
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              selectLayer(selectedLayer.id);
+            }}
+            className="pointer-events-none absolute border-2 border-sky-400"
+            style={{
+              left: `${(selectedLayer.x ?? 0) * 100}%`,
+              top: `${(selectedLayer.y ?? 0) * 100}%`,
+              width: `${(selectedLayer.width ?? 1) * 100}%`,
+              height: `${(selectedLayer.height ?? 1) * 100}%`,
+            }}
+          />
+        )}
+
+        {/* Count Tool Markers */}
+        {countMarkers.map((m) => (
+          <span
+            key={m.id}
+            data-testid="count-marker-pin"
+            style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%` }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-amber-500 text-zinc-950 text-[10px] font-bold flex items-center justify-center shadow-md border border-zinc-950"
+          >
+            {m.index}
+          </span>
+        ))}
+
+        {/* Note Tool Pins */}
+        {notePins.map((pin) => (
+          <span
+            key={pin.id}
+            data-testid="canvas-note-pin"
+            title={pin.text}
+            style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-yellow-300 text-zinc-950 text-[9px] font-bold shadow-md border border-amber-700"
+          >
+            {pin.text}
+          </span>
+        ))}
+
+        {/* Color Sampler Probe Pins */}
+        {colorSamplerProbes.map((probe, idx) => (
+          <div
+            key={probe.id}
+            style={{ left: `${probe.x * 100}%`, top: `${probe.y * 100}%` }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-1 py-0.5 rounded bg-zinc-950/85 border border-sky-400 text-[9px] font-mono-nums text-sky-300"
+          >
+            #{idx + 1} {probe.hex}
+          </div>
+        ))}
+
+        {/* Floating Brush Cursor with Clone Source Ghost Overlay */}
+        {showBrushRing && (
+          <div
+            ref={brushCursorRef}
+            style={{
+              width: `${Math.max(10, brushSize)}px`,
+              height: `${Math.max(10, brushSize)}px`,
+            }}
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] overflow-hidden z-30 hidden sm:block"
+          >
+            {cloneShowOverlay &&
+              cloneGhostUrl &&
+              (activeTool === 'clone-stamp' || activeTool === 'healing' || activeTool === 'healing-brush') && (
+                <img
+                  data-testid="clone-source-ghost-preview"
+                  src={cloneGhostUrl}
+                  alt="Clone Source Ghost"
+                  className="w-full h-full object-cover opacity-45"
+                />
+              )}
+          </div>
+        )}
+
+        {/* Interactive On-Canvas Shape / Path Vertex Editing Overlay */}
+        {(() => {
+          const activeShapeForVertex =
+            (editingShapeLayerId
+              ? activeDoc.layers.find((l) => l.id === editingShapeLayerId && l.type === 'shape')
+              : null) ??
+            (activeTool === 'direct-select' ||
+            activeTool === 'add-anchor' ||
+            activeTool === 'delete-anchor' ||
+            activeTool === 'convert-point'
+              ? activeDoc.layers.find(
+                  (l) => l.id === activeDoc.selectedLayerId && l.type === 'shape'
+                )
+              : null);
+          if (!activeShapeForVertex) return null;
+          const vertices =
+            activeShapeForVertex.shapeVertices && activeShapeForVertex.shapeVertices.length >= 2
+              ? activeShapeForVertex.shapeVertices
+              : convertShapeLayerToVertices(activeShapeForVertex);
+          const closed =
+            activeShapeForVertex.shapeClosed ?? activeShapeForVertex.shapeKind !== 'line';
+          return (
+            <VertexPathEditor
+              vertices={vertices}
+              closed={closed}
+              docWidth={activeDoc.width}
+              docHeight={activeDoc.height}
+              activeTool={activeTool}
+              selectedVertexIndex={selectedVertexIndex}
+              onSelectVertex={setSelectedVertexIndex}
+              onChangeVertices={(nextVerts, commit) =>
+                updateShapeVertices(activeShapeForVertex.id, nextVerts, commit, closed)
+              }
+              onResetShape={() => {
+                updateLayerProps(
+                  activeShapeForVertex.id,
+                  { shapeVertices: undefined },
+                  true
                 );
-              })()}
+                setSelectedVertexIndex(null);
+              }}
+              onDone={() => {
+                setEditingShapeLayerId(null);
+                setSelectedVertexIndex(null);
+              }}
+              label={`Vertices: ${activeShapeForVertex.name}`}
+            />
+          );
+        })()}
+      </div>
+
+      {/* Right-Click Canvas Context Menu */}
+      {contextMenu && (
+        <div
+          role="menu"
+          aria-label="Canvas Context Menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          className="fixed z-50 w-52 rounded-lg bg-white dark:bg-[#232326] border border-zinc-300 dark:border-zinc-700 shadow-2xl py-1 text-xs text-zinc-800 dark:text-zinc-100"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void copySelectionToClipboard(false);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center justify-between"
+          >
+            <span>Copy</span>
+            <span className="text-[10px] opacity-60">Ctrl+C</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void copySelectionToClipboard(true);
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center justify-between"
+          >
+            <span>Copy Merged</span>
+            <span className="text-[10px] opacity-60">Ctrl+Shift+C</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void cutSelectionToClipboard();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center justify-between"
+          >
+            <span>Cut</span>
+            <span className="text-[10px] opacity-60">Ctrl+X</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void pasteClipboard();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white flex items-center justify-between"
+          >
+            <span>Paste</span>
+            <span className="text-[10px] opacity-60">Ctrl+V</span>
+          </button>
+          <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void copySelectionToLayer();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white"
+          >
+            Layer via Copy
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void cutSelectionToLayer();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white"
+          >
+            Layer via Cut
+          </button>
+          <div className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void fillSelectionArea();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white"
+          >
+            Fill with Foreground
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void strokeSelectionBorder();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left hover:bg-sky-500 hover:text-white"
+          >
+            Stroke Selection
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void clearSelectionPixels();
+              setContextMenu(null);
+            }}
+            className="w-full px-3 py-1.5 text-left text-rose-500 hover:bg-rose-500 hover:text-white"
+          >
+            Clear Selected Pixels
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -9,6 +9,7 @@ import {
   moveVertexOrHandle,
   toggleVertexCusp,
 } from '../../services/vertexGeometry';
+import { snapPointToGrid } from '../../services/smartGuides';
 
 interface VertexPathEditorProps {
   vertices: BezierAnchor[];
@@ -48,6 +49,7 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [gridSnapEnabled, setGridSnapEnabled] = useState(false);
 
   if (vertices.length === 0) return null;
 
@@ -119,10 +121,18 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
     const { x, y } = toNorm(e.clientX, e.clientY);
     if (dragTarget) {
       e.stopPropagation();
-      const next = moveVertexOrHandle(vertices, dragTarget.index, dragTarget.kind, x, y, {
-        altBreakSymmetry: e.altKey,
-        shiftSnap45: e.shiftKey,
-      });
+      const snapped = gridSnapEnabled ? snapPointToGrid(x, y, 0.05) : { x, y };
+      const next = moveVertexOrHandle(
+        vertices,
+        dragTarget.index,
+        dragTarget.kind,
+        snapped.x,
+        snapped.y,
+        {
+          altBreakSymmetry: e.altKey,
+          shiftSnap45: e.shiftKey,
+        }
+      );
       onChangeVertices(next, false);
       return;
     }
@@ -155,10 +165,50 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
       ? vertices[selectedVertexIndex]
       : null;
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (selectedVertexIndex === null || !vertices[selectedVertexIndex]) return;
+    const step = (e.shiftKey ? 10 : 1) / Math.max(100, Math.min(w, h));
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = deleteVertexAt(vertices, selectedVertexIndex, closed);
+      if (next !== vertices) {
+        onChangeVertices(next, true);
+        onSelectVertex(Math.max(0, Math.min(selectedVertexIndex, next.length - 1)));
+      }
+      return;
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+    const cur = vertices[selectedVertexIndex];
+    const nx = Math.max(0, Math.min(1, cur.x + dx));
+    const ny = Math.max(0, Math.min(1, cur.y + dy));
+    onChangeVertices(moveVertexOrHandle(vertices, selectedVertexIndex, 'vertex', nx, ny), true);
+  };
+
+  const handleFlattenToPolygon = () => {
+    const flat = vertices.map((v) => ({
+      x: v.x,
+      y: v.y,
+      cusp: true,
+    }));
+    onChangeVertices(flat, true);
+  };
+
   return (
     <div
       data-testid="vertex-path-editor-overlay"
-      className="absolute inset-0 z-25 pointer-events-none select-none"
+      role="region"
+      aria-label="Interactive Bezier Vertex Path Editor"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      className="absolute inset-0 z-25 pointer-events-none select-none focus:outline-none"
     >
       <svg
         ref={svgRef}
@@ -330,6 +380,27 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
             </button>
           </>
         )}
+        <button
+          type="button"
+          aria-pressed={gridSnapEnabled}
+          onClick={() => setGridSnapEnabled((prev) => !prev)}
+          className={`px-1.5 py-0.5 rounded ${
+            gridSnapEnabled
+              ? 'bg-emerald-500/30 text-emerald-300 border border-emerald-500/40'
+              : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
+          }`}
+          title="Snap dragged vertices to 5% document grid"
+        >
+          Grid Snap
+        </button>
+        <button
+          type="button"
+          onClick={handleFlattenToPolygon}
+          className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-500/30 text-amber-200"
+          title="Convert all Bezier curves into crisp straight polygon corners"
+        >
+          Flatten
+        </button>
         {onResetShape && (
           <button
             type="button"

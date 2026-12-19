@@ -58,6 +58,54 @@ function encodeGrayAlphaBmpDataUrl(gray: Uint8Array, w: number, h: number): stri
 }
 
 /**
+ * Decompresses Photoshop PackBits RLE scanlines (comp === 1) inside .ABR v6+ brush sample chunks.
+ * Format: `height` big-endian uint16 row byte counts followed by PackBits-encoded scanline data.
+ */
+export function decodeAbrPackBitsRle(
+  bytes: Uint8Array,
+  startOffset: number,
+  endOffset: number,
+  width: number,
+  height: number
+): Uint8Array | null {
+  const w = Math.max(1, Math.min(256, Math.round(width)));
+  const h = Math.max(1, Math.min(256, Math.round(height)));
+  if (startOffset + h * 2 > endOffset) return null;
+
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const rowLens: number[] = [];
+  for (let r = 0; r < h; r++) {
+    rowLens.push(dv.getUint16(startOffset + r * 2, false));
+  }
+
+  const out = new Uint8Array(w * h);
+  let pos = startOffset + h * 2;
+  for (let r = 0; r < h; r++) {
+    const rowEnd = Math.min(endOffset, pos + rowLens[r]);
+    let dst = r * w;
+    const dstEnd = dst + w;
+    while (pos < rowEnd && dst < dstEnd) {
+      const nRaw = bytes[pos++];
+      const n = nRaw > 127 ? nRaw - 256 : nRaw; // int8
+      if (n >= 0) {
+        const count = n + 1;
+        for (let k = 0; k < count && pos < rowEnd && dst < dstEnd; k++) {
+          out[dst++] = bytes[pos++];
+        }
+      } else if (n !== -128) {
+        const repeatCount = 1 - n;
+        const val = pos < rowEnd ? bytes[pos++] : 0;
+        for (let k = 0; k < repeatCount && dst < dstEnd; k++) {
+          out[dst++] = val;
+        }
+      }
+    }
+    pos = rowEnd;
+  }
+  return out;
+}
+
+/**
  * Parses binary Adobe Photoshop Brush (.abr) v1/v2 and v6+ (`8BIMsamp`) files,
  * extracting brush spacing, hardness, diameter, and sampled grayscale tip bitmaps.
  */
@@ -108,6 +156,11 @@ export function parseAbrBrushBinary(bytes: Uint8Array, fileName = 'brushes.abr')
               sizePx = Math.max(12, Math.min(160, Math.max(bw, bh)));
               if (comp === 0 && depth === 8 && rectOff + 19 + bw * bh <= sEnd) {
                 tipDataUrl = encodeGrayAlphaBmpDataUrl(bytes.subarray(rectOff + 19, rectOff + 19 + bw * bh), bw, bh);
+              } else if (comp === 1 && depth === 8 && rectOff + 19 + bh * 2 <= sEnd) {
+                const decoded = decodeAbrPackBitsRle(bytes, rectOff + 19, sEnd, bw, bh);
+                if (decoded) {
+                  tipDataUrl = encodeGrayAlphaBmpDataUrl(decoded, bw, bh);
+                }
               }
             }
           }

@@ -1048,7 +1048,7 @@ describe('Next-Level Photoshop Core Engines', () => {
     expect(['offscreen-worker', 'cpu']).toContain(blended.backend);
 
     const filtered = await applySmartFiltersInWorkerAsync(base, 4, 4, [
-      { id: 'sf-1', kind: 'gaussian-blur', enabled: true, amount: 40, radius: 3 },
+      { id: 'sf-1', kind: 'gaussian-blur', name: 'Gaussian Blur', enabled: true, amount: 40, radius: 3 },
     ]);
     expect(filtered.buffer.length).toBe(base.length);
 

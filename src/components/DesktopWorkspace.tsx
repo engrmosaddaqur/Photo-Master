@@ -101,6 +101,24 @@ import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
 import { HomeScreen } from './HomeScreen';
+import { GuidedTourModal } from './GuidedTourModal';
+import { ContextualTaskBar } from './ContextualTaskBar';
+import {
+  AdjustmentStudioModal,
+  AdjustmentStudioTab,
+  FilterStudioModal,
+  FilterStudioTab,
+  GenerativeFillModal,
+} from './PhotoshopWorkflowModals';
+import { exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
+import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
+import { FilterGalleryModal } from './FilterGalleryModal';
+import { generateLayerCss, generateLayerSvg } from '../services/devAssetPipeline';
+import {
+  createPmPackBundle,
+  downloadPmPackBundle,
+  parsePmPackBundle,
+} from '../services/bundlePackager';
 import { RgbHistogram } from './RgbHistogram';
 import { PresetsPanel } from '../panels/PresetsPanel';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
@@ -189,6 +207,7 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
     groupId: 'quick-select',
     items: [
       { key: 'quick-selection', id: 'quick-selection', label: 'Quick Selection Tool', shortcut: 'W', icon: <Sparkles className="w-3.5 h-3.5" /> },
+      { key: 'object-select', id: 'object-select', label: 'Object Selection Tool', shortcut: 'W', icon: <Crosshair className="w-3.5 h-3.5" /> },
       { key: 'magic-wand', id: 'magic-wand', label: 'Magic Wand Tool', shortcut: 'W', icon: <Wand2 className="w-3.5 h-3.5" /> },
     ],
   },
@@ -216,6 +235,7 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
     groupId: 'healing',
     items: [
       { key: 'healing', id: 'healing', label: 'Spot Healing Brush Tool', shortcut: 'J', icon: <Bandage className="w-3.5 h-3.5" /> },
+      { key: 'remove-tool', id: 'remove-tool', label: 'Remove Tool', shortcut: 'J', icon: <Eraser className="w-3.5 h-3.5" /> },
       { key: 'healing-brush', id: 'healing-brush', label: 'Healing Brush Tool', shortcut: 'J', icon: <HeartHandshake className="w-3.5 h-3.5" /> },
       { key: 'patch', id: 'patch', label: 'Patch Tool', shortcut: 'J', icon: <SquareDashed className="w-3.5 h-3.5" /> },
       { key: 'content-aware-move', id: 'content-aware-move', label: 'Content-Aware Move Tool', shortcut: 'J', icon: <ArrowLeftRight className="w-3.5 h-3.5" /> },
@@ -621,6 +641,16 @@ export const DesktopWorkspace: React.FC = () => {
   const [brushDynamicsOpen, setBrushDynamicsOpen] = useState(false);
   const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, string>>({});
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+  const [guidedTourOpen, setGuidedTourOpen] = useState(false);
+  const [adjStudioOpen, setAdjStudioOpen] = useState(false);
+  const [adjStudioTab, setAdjStudioTab] = useState<AdjustmentStudioTab>('levels');
+  const [filterStudioOpen, setFilterStudioOpen] = useState(false);
+  const [filterStudioTab, setFilterStudioTab] = useState<FilterStudioTab>('camera-raw');
+  const [genFillOpen, setGenFillOpen] = useState(false);
+  const [genFillMode, setGenFillMode] = useState<'fill' | 'expand'>('fill');
+  const [devPipelineOpen, setDevPipelineOpen] = useState(false);
+  const [devPipelineTab, setDevPipelineTab] = useState<DevPipelineTab>('code');
+  const [filterGalleryOpen, setFilterGalleryOpen] = useState(false);
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
@@ -638,9 +668,90 @@ export const DesktopWorkspace: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const placeLayerInputRef = useRef<HTMLInputElement | null>(null);
   const abrInputRef = useRef<HTMLInputElement | null>(null);
+  const pmpackInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceImportInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
   const rightDockBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const saveAsLayeredPsd = async () => {
+    if (!activeDoc) return;
+    try {
+      const res = await exportDocumentBlob(activeDoc, activePreset, {
+        format: 'psd',
+        quality: 100,
+        targetWidth: activeDoc.width,
+        targetHeight: activeDoc.height,
+        filenameTemplate: '{name}-master',
+        presetName: activePreset?.name,
+        transparentBackground: true,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      showToast(`Saved layered master "${res.filename}"`);
+    } catch {
+      showToast('Unable to export .PSD file');
+    }
+  };
+
+  useEffect(() => {
+    const onOpenAdj = (e: Event) => {
+      const tab = (e as CustomEvent<AdjustmentStudioTab>).detail ?? 'levels';
+      setAdjStudioTab(tab);
+      setAdjStudioOpen(true);
+    };
+    const onOpenFilter = (e: Event) => {
+      const tab = (e as CustomEvent<FilterStudioTab>).detail ?? 'camera-raw';
+      setFilterStudioTab(tab);
+      setFilterStudioOpen(true);
+    };
+    const onOpenGenFill = (e: Event) => {
+      const mode = (e as CustomEvent<'fill' | 'expand'>).detail ?? 'fill';
+      setGenFillMode(mode);
+      setGenFillOpen(true);
+    };
+    const onToggleLayers = () => {
+      if (rightPanelTab === 'layers' && !rightPanelCollapsed) {
+        setRightPanelCollapsed(true);
+      } else {
+        setRightPanelCollapsed(false);
+        setRightPanelTab('layers');
+      }
+    };
+    const onToggleActions = () => {
+      if (rightPanelTab === 'actions' && !rightPanelCollapsed) {
+        setRightPanelCollapsed(true);
+      } else {
+        setRightPanelCollapsed(false);
+        setRightPanelTab('actions');
+      }
+    };
+    const onOpenDevPipeline = (e: Event) => {
+      const tab = (e as CustomEvent<DevPipelineTab>).detail ?? 'code';
+      setDevPipelineTab(tab);
+      setDevPipelineOpen(true);
+    };
+    const onOpenFilterGallery = () => setFilterGalleryOpen(true);
+    const onSavePsd = () => {
+      void saveAsLayeredPsd();
+    };
+    window.addEventListener('photomaster-open-adjustment', onOpenAdj);
+    window.addEventListener('photomaster-open-filter', onOpenFilter);
+    window.addEventListener('photomaster-open-genfill', onOpenGenFill);
+    window.addEventListener('photomaster-toggle-layers', onToggleLayers);
+    window.addEventListener('photomaster-toggle-actions', onToggleActions);
+    window.addEventListener('photomaster-open-dev-pipeline', onOpenDevPipeline);
+    window.addEventListener('photomaster-open-filter-gallery', onOpenFilterGallery);
+    window.addEventListener('photomaster-save-psd', onSavePsd);
+    return () => {
+      window.removeEventListener('photomaster-open-adjustment', onOpenAdj);
+      window.removeEventListener('photomaster-open-filter', onOpenFilter);
+      window.removeEventListener('photomaster-open-genfill', onOpenGenFill);
+      window.removeEventListener('photomaster-toggle-layers', onToggleLayers);
+      window.removeEventListener('photomaster-toggle-actions', onToggleActions);
+      window.removeEventListener('photomaster-open-dev-pipeline', onOpenDevPipeline);
+      window.removeEventListener('photomaster-open-filter-gallery', onOpenFilterGallery);
+      window.removeEventListener('photomaster-save-psd', onSavePsd);
+    };
+  });
 
   useEffect(() => {
     const handleCancelCommand = (e: Event) => {
@@ -918,8 +1029,20 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Batch Process Photos...', dividerBefore: true, action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally', shortcut: 'Ctrl+S', dividerBefore: true, action: () => { saveCurrentProject(); close(); } },
+        { label: 'Save As (.PSD Master)...', shortcut: 'Shift+Ctrl+S', action: () => { void saveAsLayeredPsd(); close(); } },
+        { label: 'Export Offline Bundle (.pmpack)...', action: () => {
+          const bundle = createPmPackBundle({
+            name: activeDoc ? `${activeDoc.name.replace(/\.[^.]+$/, '')}-pack` : 'studio-pack',
+          });
+          downloadPmPackBundle(bundle);
+          showToast(`Exported offline bundle "${bundle.name}.pmpack"`);
+          close();
+        } },
+        { label: 'Import Offline Bundle (.pmpack)...', action: () => { pmpackInputRef.current?.click(); close(); } },
         { label: 'Print & Prepress Studio...', shortcut: 'Ctrl+P', action: () => { openPrintModal(); close(); } },
-        { label: 'Export Photograph / PSD / SVG / PDF...', shortcut: 'Ctrl+E', action: () => { setExportModalOpen(true); close(); } },
+        { label: 'Export As (JPG / PNG / WebP / PSD / SVG / PDF)...', shortcut: 'Alt+Shift+Ctrl+W', action: () => { setExportModalOpen(true); close(); } },
+        { label: 'Generate: Image Assets (.png / @2x / .svg)...', action: () => { setDevPipelineTab('assets'); setDevPipelineOpen(true); close(); } },
+        { label: 'Dev Pipeline Studio (CSS / SVG / Slices)...', action: () => { setDevPipelineTab('code'); setDevPipelineOpen(true); close(); } },
         ...SAMPLE_PHOTOS.slice(0, 3).map((s, idx) => ({
           label: `Open Sample: ${s.name}`,
           dividerBefore: idx === 0,
@@ -940,6 +1063,7 @@ export const DesktopWorkspace: React.FC = () => {
           : []),
         { label: 'Clear Selection Pixels', shortcut: 'Del', action: () => { void clearSelectionPixels().then((ok) => { if (ok && selection) setSelection(null); }); close(); } },
         { label: 'Free Transform Layer', shortcut: 'Ctrl+T', dividerBefore: true, checked: freeTransformActive, action: () => { setFreeTransformActive(!freeTransformActive); close(); } },
+        { label: 'Generative Fill / Expand (Local)...', action: () => { setGenFillMode('fill'); setGenFillOpen(true); close(); } },
         { label: 'Content-Aware Scale...', shortcut: 'Alt+Shift+Ctrl+C', action: () => { setContentAwareScaleModalOpen(true); close(); } },
         { label: 'Mesh & Puppet Warp Studio...', shortcut: 'Ctrl+Alt+W', action: () => { setMeshWarpModalOpen(true); close(); } },
         { label: 'Layer via Copy', shortcut: 'Ctrl+J', action: () => { void copySelectionToLayer(); close(); } },
@@ -954,9 +1078,17 @@ export const DesktopWorkspace: React.FC = () => {
     } else if (menu === 'Image') {
       const currentDepth: ColorBitDepth = activeDoc?.bitDepth ?? 8;
       items.push(
-        { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', action: () => { setImageSizeModalOpen(true); close(); } },
+        { label: 'Adjustments: Levels...', shortcut: 'Ctrl+L', action: () => { setAdjStudioTab('levels'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Curves...', shortcut: 'Ctrl+M', action: () => { setAdjStudioTab('curves'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Hue / Saturation...', shortcut: 'Ctrl+U', action: () => { setAdjStudioTab('hue-sat'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Vibrance...', action: () => { setAdjStudioTab('vibrance'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Color Balance...', action: () => { setAdjStudioTab('color-balance'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Brightness / Contrast...', action: () => { setAdjStudioTab('brightness-contrast'); setAdjStudioOpen(true); close(); } },
+        { label: 'Adjustments: Exposure...', action: () => { setAdjStudioTab('exposure'); setAdjStudioOpen(true); close(); } },
+        { label: 'Image Size...', shortcut: 'Alt+Ctrl+I', dividerBefore: true, action: () => { setImageSizeModalOpen(true); close(); } },
         { label: 'AI Resolution Enhancer...', shortcut: 'Alt+Ctrl+U', action: () => { setResolutionModalOpen(true); close(); } },
         { label: 'Canvas Size...', shortcut: 'Alt+Ctrl+C', action: () => { setCanvasSizeModalOpen(true); close(); } },
+        { label: 'Variables & Data Sets (CSV)...', action: () => { setDevPipelineTab('variables'); setDevPipelineOpen(true); close(); } },
         { label: 'Mode: 8-bit / Channel', dividerBefore: true, checked: currentDepth === 8, action: () => { setDocumentBitDepth(8); close(); } },
         { label: 'Mode: 16-bit / Channel', checked: currentDepth === 16, action: () => { setDocumentBitDepth(16); close(); } },
         { label: 'Mode: 32-bit HDR / Channel', checked: currentDepth === 32, action: () => { setDocumentBitDepth(32); close(); } },
@@ -1003,6 +1135,26 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Auto-Blend Stacked Layers', action: () => { autoBlendLayers(); setRightPanelTab('layers'); close(); } },
         { label: 'Frequency Separation (Tone + Texture)', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
         { label: 'New Artboard', action: () => { addArtboard(); close(); } },
+        { label: 'Artboard Screen Presets...', action: () => { setDevPipelineTab('artboards'); setDevPipelineOpen(true); close(); } },
+        { label: 'Copy CSS (Selected Layer)', dividerBefore: true, action: () => {
+          const sel = activeDoc?.layers.find((l) => l.id === activeDoc.selectedLayerId);
+          if (sel && activeDoc) {
+            const css = generateLayerCss(sel, activeDoc.width, activeDoc.height);
+            navigator.clipboard?.writeText(css).catch(() => {});
+            showToast(`Copied CSS for "${sel.name}"`);
+          }
+          close();
+        } },
+        { label: 'Copy SVG (Selected Layer)', action: () => {
+          const sel = activeDoc?.layers.find((l) => l.id === activeDoc.selectedLayerId);
+          if (sel && activeDoc) {
+            const svg = generateLayerSvg(sel, activeDoc.width, activeDoc.height);
+            navigator.clipboard?.writeText(svg).catch(() => {});
+            showToast(`Copied SVG for "${sel.name}"`);
+          }
+          close();
+        } },
+        { label: 'Link Asset Across Screens...', action: () => { setDevPipelineTab('linked'); setDevPipelineOpen(true); close(); } },
         { label: 'Flatten and Export Layer (PNG)', action: () => { if (activeDoc) flattenAndExportLayer(activeDoc.selectedLayerId); close(); } },
         { label: 'Delete Active Layer', dividerBefore: true, action: () => { if (activeDoc) deleteLayer(activeDoc.selectedLayerId); close(); } }
       );
@@ -1011,6 +1163,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'All Canvas', shortcut: 'Ctrl+A', action: () => { setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' }); close(); } },
         { label: 'Deselect', shortcut: 'Ctrl+D', action: () => { setSelection(null); close(); } },
         { label: 'Inverse Selection', shortcut: 'Ctrl+Shift+I', action: () => { invertActiveSelection(); close(); } },
+        { label: 'Select Subject', dividerBefore: true, action: () => { setSelection({ x: 0.16, y: 0.1, width: 0.68, height: 0.8, shape: 'ellipse' }); showToast('Subject selected'); close(); } },
+        { label: 'Remove Background', action: () => { void performBackgroundRemoval(); close(); } },
         { label: 'Color Range (CIELAB)...', dividerBefore: true, action: () => { setColorRangeModalOpen(true); close(); } },
         { label: 'Select & Mask...', shortcut: 'Alt+Ctrl+R', action: () => { setSelectAndMaskModalOpen(true); close(); } },
         { label: 'Modify: Expand +8px', dividerBefore: true, action: () => { modifyActiveSelection(8); close(); } },
@@ -1020,13 +1174,19 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Filter') {
       items.push(
+        { label: 'Filter Gallery & Pipeline Studio (31 Filters)...', shortcut: 'Alt+Shift+F', action: () => { setFilterGalleryOpen(true); close(); } },
+        { label: 'Camera Raw Filter...', shortcut: 'Shift+Ctrl+A', dividerBefore: true, action: () => { setFilterStudioTab('camera-raw'); setFilterStudioOpen(true); close(); } },
+        { label: 'Lens Correction...', action: () => { setFilterStudioTab('lens-correction'); setFilterStudioOpen(true); close(); } },
         { label: 'Liquify Warp Studio...', shortcut: 'Shift+Ctrl+X', action: () => { setLiquifyModalOpen(true); close(); } },
         { label: 'Frequency Separation Retouch', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
         { label: '3D Product Mockup & Extrusion Studio...', action: () => { setMockup3dModalOpen(true); close(); } },
         { label: 'Multi-Photo Merge (HDR / Pano)...', action: () => { setMultiMergeModalOpen(true); close(); } },
-        { label: 'High Pass Detail (18)', dividerBefore: true, action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 18 }); setRightPanelTab('adjustments'); close(); } },
-        { label: 'Gaussian Blur', action: () => { updateManualAdjustment('creative', { blur: 4, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
-        { label: 'Motion Blur', action: () => { updateManualAdjustment('creative', { blur: 6, blurType: 'motion', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
+        { label: 'Gaussian Blur...', dividerBefore: true, action: () => { setFilterStudioTab('gaussian-blur'); setFilterStudioOpen(true); close(); } },
+        { label: 'Other: High Pass...', action: () => { setFilterStudioTab('high-pass'); setFilterStudioOpen(true); close(); } },
+        { label: 'Unsharp Mask / Smart Sharpen...', action: () => { setFilterStudioTab('unsharp-mask'); setFilterStudioOpen(true); close(); } },
+        { label: 'Noise Reduction...', action: () => { setFilterStudioTab('noise-reduction'); setFilterStudioOpen(true); close(); } },
+        { label: 'Add Noise (Film Grain)...', action: () => { setFilterStudioTab('add-noise'); setFilterStudioOpen(true); close(); } },
+        { label: 'Motion Blur', dividerBefore: true, action: () => { updateManualAdjustment('creative', { blur: 6, blurType: 'motion', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Lens Blur (Bokeh)', action: () => { updateManualAdjustment('creative', { blur: 5, blurType: 'lens', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Dreamy Glow', dividerBefore: true, action: () => { applyPreset('cre-dreamy-glow', 85); close(); } },
         { label: 'Pencil Sketch', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 85, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
@@ -1052,6 +1212,7 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Add Horizontal Reference (50%)', dividerBefore: true, action: () => { addCanvasGuide('h', 0.5); close(); } },
         { label: 'Add Vertical Reference (50%)', action: () => { addCanvasGuide('v', 0.5); close(); } },
         { label: 'Clear All Reference Guides', action: () => { clearCanvasGuides(); close(); } },
+        { label: 'Layout Guides & Breakpoints...', action: () => { setDevPipelineTab('guides'); setDevPipelineOpen(true); close(); } },
         { label: 'Soft Proof: sRGB (Web Standard)', dividerBefore: true, checked: proofProfile === 'srgb', action: () => { setProofProfile('srgb'); close(); } },
         { label: 'Soft Proof: Display P3', checked: proofProfile === 'display-p3', action: () => { setProofProfile('display-p3'); close(); } },
         { label: 'Soft Proof: Adobe RGB', checked: proofProfile === 'adobe-rgb', action: () => { setProofProfile('adobe-rgb'); close(); } },
@@ -1079,7 +1240,8 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Adjustments', checked: rightPanelTab === 'adjustments', action: () => { setRightPanelCollapsed(false); setRightPanelTab('adjustments'); close(); } },
         { label: 'Channels', checked: rightPanelTab === 'channels', action: () => { setRightPanelCollapsed(false); setRightPanelTab('channels'); close(); } },
         { label: 'Paths', checked: rightPanelTab === 'paths', action: () => { setRightPanelCollapsed(false); setRightPanelTab('paths'); close(); } },
-        { label: 'Actions', checked: rightPanelTab === 'actions', action: () => { setRightPanelCollapsed(false); setRightPanelTab('actions'); close(); } },
+        { label: 'Actions', shortcut: 'Alt+F9', checked: rightPanelTab === 'actions', action: () => { setRightPanelCollapsed(false); setRightPanelTab('actions'); close(); } },
+        { label: 'Developer & UI/UX Pipeline...', action: () => { setDevPipelineTab('code'); setDevPipelineOpen(true); close(); } },
         { label: 'Timeline (Motion)', checked: rightPanelTab === 'timeline', action: () => { setRightPanelCollapsed(false); setRightPanelTab('timeline'); close(); } },
         {
           label: 'Magnetic Panel Snapping',
@@ -1133,6 +1295,7 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Help') {
       items.push(
+        { label: 'Interactive Guided Lessons...', action: () => { setGuidedTourOpen(true); close(); } },
         { label: 'Studio Settings & Theme...', action: () => { setSettingsModalOpen(true); close(); } },
         { label: 'Keyboard Shortcuts', shortcut: '?', action: () => { setShortcutsModalOpen(true); close(); } },
         { label: 'Switch to Android Touch Preview', dividerBefore: true, action: () => { setPlatformMode('android'); close(); } },
@@ -3845,7 +4008,17 @@ export const DesktopWorkspace: React.FC = () => {
             </div>
           </div>
 
-          <CanvasStage />
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <CanvasStage />
+            <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center px-3 z-30">
+              <ContextualTaskBar
+                onOpenGenerativeFill={(mode) => {
+                  setGenFillMode(mode);
+                  setGenFillOpen(true);
+                }}
+              />
+            </div>
+          </div>
 
           {/* Optional Templates Overlay Drawer */}
           {showTemplatesDrawer && (
@@ -4570,6 +4743,50 @@ export const DesktopWorkspace: React.FC = () => {
           e.target.value = '';
         }}
         className="hidden"
+      />
+      <input
+        ref={pmpackInputRef}
+        type="file"
+        accept=".pmpack,.json"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          try {
+            const pack = parsePmPackBundle(await f.text());
+            showToast(
+              `Imported bundle "${pack.name}" (${pack.customPresets.length} presets, ${pack.customBrushes.length} brushes)`
+            );
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Invalid .pmpack bundle');
+          }
+        }}
+        className="hidden"
+      />
+      <GuidedTourModal open={guidedTourOpen} onClose={() => setGuidedTourOpen(false)} />
+      <AdjustmentStudioModal
+        open={adjStudioOpen}
+        initialTab={adjStudioTab}
+        onClose={() => setAdjStudioOpen(false)}
+      />
+      <FilterStudioModal
+        open={filterStudioOpen}
+        initialTab={filterStudioTab}
+        onClose={() => setFilterStudioOpen(false)}
+      />
+      <GenerativeFillModal
+        open={genFillOpen}
+        initialMode={genFillMode}
+        onClose={() => setGenFillOpen(false)}
+      />
+      <DevPipelineModal
+        open={devPipelineOpen}
+        initialTab={devPipelineTab}
+        onClose={() => setDevPipelineOpen(false)}
+      />
+      <FilterGalleryModal
+        open={filterGalleryOpen}
+        onClose={() => setFilterGalleryOpen(false)}
       />
     </div>
   );

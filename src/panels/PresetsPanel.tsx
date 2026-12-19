@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Check,
   Copy,
   Download,
   Images,
@@ -12,10 +13,16 @@ import {
   Trash2,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { PRESET_CATEGORIES } from '../presets/library';
 import { serializePresetPackage, triggerBlobDownload } from '../export/exporter';
+import {
+  createPmPackBundle,
+  downloadPmPackBundle,
+  parsePmPackBundle,
+} from '../services/bundlePackager';
 import { PresetCategory, PresetDefinition } from '../types/editor';
 
 export const PresetsPanel: React.FC = () => {
@@ -63,8 +70,11 @@ export const PresetsPanel: React.FC = () => {
   const [customCat, setCustomCat] = useState<PresetDefinition['category']>('My Presets');
   const [customCollection, setCustomCollection] = useState('Personal');
   const [useCloudRecommend, setUseCloudRecommend] = useState(false);
+  const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const lutInputRef = useRef<HTMLInputElement | null>(null);
+  const packInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredPresets = useMemo(() => {
     let list = allPresets;
@@ -561,29 +571,78 @@ export const PresetsPanel: React.FC = () => {
                   </div>
                   <div className="p-2">
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-[11px] text-zinc-900 dark:text-zinc-100 truncate">
-                        {preset.name}
-                      </span>
-                      {preset.isCustom && (
-                        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => {
-                              const next = window.prompt('Rename preset', preset.name);
-                              if (next) renameCustomPreset(preset.id, next);
+                      {renamingPresetId === preset.id ? (
+                        <div
+                          className="flex items-center gap-1 flex-1 min-w-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={renamingValue}
+                            aria-label={`Rename ${preset.name}`}
+                            onChange={(e) => setRenamingValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && renamingValue.trim()) {
+                                renameCustomPreset(preset.id, renamingValue.trim());
+                                setRenamingPresetId(null);
+                              } else if (e.key === 'Escape') {
+                                setRenamingPresetId(null);
+                              }
                             }}
-                            className="text-[10px] text-zinc-400 hover:text-zinc-200"
-                            title="Rename"
+                            className="flex-1 min-w-0 px-1 py-0.5 text-[11px] rounded border border-sky-500 bg-zinc-900 text-zinc-100 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Save preset name"
+                            onClick={() => {
+                              if (renamingValue.trim()) {
+                                renameCustomPreset(preset.id, renamingValue.trim());
+                              }
+                              setRenamingPresetId(null);
+                            }}
+                            className="text-emerald-400 hover:text-emerald-300"
                           >
-                            Edit
+                            <Check className="w-3 h-3" />
                           </button>
                           <button
-                            onClick={() => deleteCustomPreset(preset.id)}
-                            className="text-zinc-400 hover:text-rose-400"
-                            title="Delete"
+                            type="button"
+                            aria-label="Cancel preset rename"
+                            onClick={() => setRenamingPresetId(null)}
+                            className="text-zinc-400 hover:text-zinc-200"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <X className="w-3 h-3" />
                           </button>
                         </div>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-[11px] text-zinc-900 dark:text-zinc-100 truncate">
+                            {preset.name}
+                          </span>
+                          {preset.isCustom && (
+                            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingPresetId(preset.id);
+                                  setRenamingValue(preset.name);
+                                }}
+                                className="text-[10px] text-zinc-400 hover:text-zinc-200"
+                                title="Rename preset"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteCustomPreset(preset.id)}
+                                className="text-zinc-400 hover:text-rose-400"
+                                title="Delete preset"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                     <p className="text-[10px] text-zinc-500 line-clamp-1 mt-0.5">{preset.description}</p>
@@ -642,6 +701,57 @@ export const PresetsPanel: React.FC = () => {
             <Download className="w-3 h-3" /> Export .cube LUT
           </button>
         </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/70">
+          <button
+            type="button"
+            onClick={() => packInputRef.current?.click()}
+            className="hover:text-violet-400 flex items-center gap-1 font-medium"
+            title="Import an offline .pmpack studio bundle"
+          >
+            <Upload className="w-3 h-3" /> Import .pmpack
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const bundle = createPmPackBundle({
+                name: 'my-presets-pack',
+                customPresets: customPresets as unknown as Array<Record<string, unknown>>,
+              });
+              downloadPmPackBundle(bundle);
+              showToast(`Exported ${customPresets.length} custom preset(s) to .pmpack`);
+            }}
+            className="hover:text-emerald-400 flex items-center gap-1 font-medium"
+            title="Export custom presets as a portable offline .pmpack bundle"
+          >
+            <Download className="w-3 h-3" /> Export .pmpack
+          </button>
+        </div>
+
+        <input
+          ref={packInputRef}
+          type="file"
+          accept=".pmpack,.json"
+          className="hidden"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            try {
+              const pack = parsePmPackBundle(await f.text());
+              if (pack.customPresets.length > 0) {
+                importPresetsJson(
+                  JSON.stringify({ version: 1, presets: pack.customPresets })
+                );
+              }
+              showToast(
+                `Imported .pmpack "${pack.name}" (${pack.customPresets.length} presets)`
+              );
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Invalid .pmpack bundle');
+            }
+          }}
+        />
 
         <input
           ref={importInputRef}
