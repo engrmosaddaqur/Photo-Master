@@ -76,6 +76,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
 
   { id: 'select-all', keys: ['Ctrl / Cmd', 'A'], action: 'Select All Canvas', description: 'Create a full-frame marquee selection', category: 'Selection & Crop' },
   { id: 'deselect', keys: ['Ctrl / Cmd', 'D'], action: 'Deselect', description: 'Clear active pixel selection', category: 'Selection & Crop' },
+  { id: 'reselect', keys: ['Ctrl / Cmd', 'Shift', 'D'], action: 'Reselect', description: 'Restore the previous cleared selection mask', category: 'Selection & Crop' },
   { id: 'invert-selection', keys: ['Ctrl / Cmd', 'Shift', 'I'], action: 'Inverse Selection', description: 'Invert active selection mask region', category: 'Selection & Crop' },
   { id: 'select-and-mask', keys: ['Alt', 'Ctrl / Cmd', 'R'], action: 'Select & Mask', description: 'Open interactive Select & Mask matte refinement workspace', category: 'Selection & Crop' },
   { id: 'invert-mask', keys: ['Ctrl / Cmd', 'I'], action: 'Invert Layer Mask', description: 'Invert active layer mask reveal/hide areas', category: 'Selection & Crop' },
@@ -168,6 +169,7 @@ export interface ShortcutMatchResult {
     | 'free-transform'
     | 'select-all'
     | 'deselect'
+    | 'reselect'
     | 'invert-selection'
     | 'invert-mask'
     | 'select-and-mask'
@@ -283,7 +285,10 @@ export function resolveKeyboardShortcut(params: {
   if (mod && !shiftKey && lower === 'a') {
     return { handled: true, action: 'select-all' };
   }
-  if (mod && lower === 'd') {
+  if (mod && shiftKey && lower === 'd') {
+    return { handled: true, action: 'reselect' };
+  }
+  if (mod && !shiftKey && lower === 'd') {
     return { handled: true, action: 'deselect' };
   }
   if (mod && shiftKey && lower === 'i') {
@@ -501,6 +506,7 @@ export const GlobalShortcuts: React.FC = () => {
     setComparisonMode,
     selection,
     setSelection,
+    reselectLastSelection,
     workflowModalType,
     setWorkflowModalType,
     aboutModalOpen,
@@ -641,6 +647,9 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         case 'deselect':
           setSelection(null);
+          break;
+        case 'reselect':
+          reselectLastSelection();
           break;
         case 'invert-selection':
           invertActiveSelection();
@@ -890,6 +899,7 @@ export const GlobalShortcuts: React.FC = () => {
     printModalOpen,
     quickMaskMode,
     redo,
+    reselectLastSelection,
     resetAllEdits,
     resetFgBgColors,
     resolutionModalOpen,

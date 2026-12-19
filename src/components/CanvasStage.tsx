@@ -1783,18 +1783,41 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           </button>
         ))}
 
-        {/* Active Selection Marching Ants */}
+        {/* Active Selection Marching Ants (non-destructive UI overlay) */}
         {selection && (
-          <div
-            className="pointer-events-none absolute border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.8)]"
-            style={{
-              left: `${selection.x * 100}%`,
-              top: `${selection.y * 100}%`,
-              width: `${selection.width * 100}%`,
-              height: `${selection.height * 100}%`,
-              borderRadius: selection.shape === 'ellipse' ? '50%' : undefined,
-            }}
-          />
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {selection.maskDataUrl && (
+              <img
+                src={selection.maskDataUrl}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full object-fill opacity-75"
+              />
+            )}
+            <svg
+              className="absolute"
+              style={{
+                left: `${selection.x * 100}%`,
+                top: `${selection.y * 100}%`,
+                width: `${selection.width * 100}%`,
+                height: `${selection.height * 100}%`,
+              }}
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+            >
+              {selection.shape === 'ellipse' ? (
+                <>
+                  <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                  <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
+                </>
+              ) : (
+                <>
+                  <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                  <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
+                </>
+              )}
+            </svg>
+          </div>
         )}
 
         {/* Draft Crop Overlay */}

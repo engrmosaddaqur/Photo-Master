@@ -29,6 +29,26 @@ import {
   srgbToLinear,
 } from '../services/filterPipeline';
 import {
+  combineSoftMasks,
+  computeColorRangeSoftMask,
+  computeFocusAreaMask,
+  computeGrowSelection,
+  computeSimilarSelection,
+  computeSkySegmentationMask,
+  computeSubjectSegmentationMask,
+  createSoftMask,
+  invertSoftMask,
+  modifyBorder,
+  modifyExpandContract,
+  modifyFeather,
+  modifySmooth,
+  paintQuickMaskStroke,
+  resampleSoftMask,
+  runAlphaMattingPipeline,
+  toUint8Alpha,
+  transformSelectionMask,
+} from '../services/selectEngine';
+import {
   clearBinaryHistoryForDoc,
   getBinaryHistorySnapshot,
   getBinaryHistoryStats,
@@ -518,5 +538,144 @@ describe('Completion Suite — All 6 Upgrade Groups', () => {
     expect(
       resolveKeyboardShortcut({ key: 'F', ctrlKey: false, metaKey: false, shiftKey: true, altKey: true }).action
     ).toBe('open-filter-gallery');
+  });
+
+  it('supports Soft-Mask Select Engine, Selection Algebra, Modify, Color Range, Focus Area, Subject/Sky, Transform & 3-Stage Matting', () => {
+    const w = 32;
+    const h = 32;
+    const maskA = createSoftMask(w, h, 0);
+    const maskB = createSoftMask(w, h, 0);
+    for (let y = 8; y < 24; y++) {
+      for (let x = 8; x < 24; x++) maskA.alpha[y * w + x] = 1;
+    }
+    for (let y = 14; y < 28; y++) {
+      for (let x = 14; x < 28; x++) maskB.alpha[y * w + x] = 1;
+    }
+
+    // Selection Algebra
+    const added = combineSoftMasks(maskA, maskB, 'add');
+    expect(added.alpha[9 * w + 9]).toBe(1);
+    expect(added.alpha[26 * w + 26]).toBe(1);
+    const sub = combineSoftMasks(maskA, maskB, 'subtract');
+    expect(sub.alpha[10 * w + 10]).toBe(1);
+    expect(sub.alpha[18 * w + 18]).toBe(0);
+    const inter = combineSoftMasks(maskA, maskB, 'intersect');
+    expect(inter.alpha[10 * w + 10]).toBe(0);
+    expect(inter.alpha[18 * w + 18]).toBe(1);
+    const inv = invertSoftMask(maskA);
+    expect(inv.alpha[0]).toBe(1);
+    expect(inv.alpha[12 * w + 12]).toBe(0);
+
+    // Resolution-independent resampling + uint8 round-trip
+    const up = resampleSoftMask(maskA, 64, 64);
+    expect(up.width).toBe(64);
+    expect(up.alpha).toHaveLength(64 * 64);
+    const u8 = toUint8Alpha(maskA);
+    expect(u8[12 * w + 12]).toBe(255);
+    expect(u8[0]).toBe(0);
+
+    // Edge-clamped Feather preserves full-canvas borders at 1.0 (never darkens)
+    const full = createSoftMask(w, h, 1);
+    const featheredFull = modifyFeather(full, 5);
+    expect(featheredFull.alpha[0]).toBeCloseTo(1, 3);
+    const expanded = modifyExpandContract(maskA, 2);
+    expect(expanded.alpha[6 * w + 12]).toBe(1);
+    const contracted = modifyExpandContract(maskA, -2);
+    expect(contracted.alpha[8 * w + 12]).toBe(0);
+    const border = modifyBorder(maskA, 4);
+    expect(border.alpha[8 * w + 12]).toBeGreaterThan(0.5);
+    expect(border.alpha[16 * w + 16]).toBe(0);
+    const smoothed = modifySmooth(maskA, 2);
+    expect(smoothed.alpha).toHaveLength(w * h);
+
+    // Synthetic sky + sharp foreground subject image
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const isSubject = x >= 11 && x <= 20 && y >= 10 && y <= 24;
+        const isSky = y < 12;
+        if (isSubject) {
+          rgba[idx] = (x + y) % 2 === 0 ? 220 : 180;
+          rgba[idx + 1] = 45;
+          rgba[idx + 2] = 40;
+        } else if (isSky) {
+          rgba[idx] = 110;
+          rgba[idx + 1] = 175;
+          rgba[idx + 2] = 240;
+        } else {
+          rgba[idx] = 60;
+          rgba[idx + 1] = 110;
+          rgba[idx + 2] = 65;
+        }
+        rgba[idx + 3] = 255;
+      }
+    }
+
+    // Color Range (Lab / HSV / RGB)
+    const crBlue = computeColorRangeSoftMask(rgba, w, h, {
+      preset: 'blues',
+      colorSpace: 'lab',
+      sampleRgb: [110, 175, 240],
+      fuzziness: 40,
+      range: 50,
+    });
+    expect(crBlue.alpha[2 * w + 2]).toBeGreaterThan(0.5);
+
+    // Grow & Similar
+    const seed = createSoftMask(w, h, 0);
+    seed.alpha[2 * w + 2] = 1;
+    const grown = computeGrowSelection(rgba, w, h, seed, 25, 'lab');
+    expect(grown.alpha[4 * w + 20]).toBeGreaterThan(0.5);
+    const similar = computeSimilarSelection(rgba, w, h, seed, 25, 'rgb');
+    expect(similar.alpha[4 * w + 20]).toBeGreaterThan(0.5);
+
+    // Focus Area + Subject + Sky segmentation
+    const focus = computeFocusAreaMask(rgba, w, h, {
+      inFocusRange: 65,
+      sensitivity: 70,
+      noiseCleanup: 1,
+      softness: 1,
+    });
+    expect(focus.alpha).toHaveLength(w * h);
+    const subject = computeSubjectSegmentationMask(rgba, w, h, 2);
+    expect(subject.alpha[16 * w + 16]).toBeGreaterThan(subject.alpha[2 * w + 2]);
+    const sky = computeSkySegmentationMask(rgba, w, h, 55);
+    expect(sky.alpha[2 * w + 2]).toBeGreaterThan(sky.alpha[28 * w + 2]);
+
+    // Transform Selection shifts alpha without altering source rgba
+    const shifted = transformSelectionMask(maskA, {
+      scaleX: 1,
+      scaleY: 1,
+      rotateDeg: 0,
+      translateX: 0.2,
+      translateY: 0,
+      skewX: 0,
+    });
+    expect(shifted.alpha[16 * w + 24]).toBeGreaterThan(0.5);
+
+    // 3-Stage Matting Pipeline (Trimap + Color-Line Alpha + Color Decontamination)
+    const matRes = runAlphaMattingPipeline(rgba, maskA, {
+      edgeRadius: 3,
+      smooth: 1,
+      shiftEdge: 0,
+      contrast: 15,
+      decontaminate: 70,
+      feather: 1,
+    });
+    expect(matRes.trimap).toContain(1);
+    expect(matRes.trimap).toContain(0);
+    expect(matRes.trimap).toContain(0.5);
+    expect(matRes.decontaminatedRgba).toHaveLength(w * h * 4);
+
+    // Quick Mask paint stroke
+    const painted = paintQuickMaskStroke(createSoftMask(w, h, 0), 0.5, 0.5, 0.2, 0.8, 1, 1);
+    expect(painted.alpha[16 * w + 16]).toBe(1);
+    expect(painted.alpha[0]).toBe(0);
+
+    // Reselect shortcut Ctrl+Shift+D
+    expect(
+      resolveKeyboardShortcut({ key: 'D', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action
+    ).toBe('reselect');
   });
 });

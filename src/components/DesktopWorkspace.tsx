@@ -113,6 +113,7 @@ import {
 import { exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
 import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
 import { FilterGalleryModal } from './FilterGalleryModal';
+import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
 import { generateLayerCss, generateLayerSvg } from '../services/devAssetPipeline';
 import {
   createPmPackBundle,
@@ -515,9 +516,11 @@ export const DesktopWorkspace: React.FC = () => {
     setComparisonMode,
     selection,
     setSelection,
+    reselectLastSelection,
     invertActiveSelection,
     modifyActiveSelection,
     saveActiveSelectionChannel,
+    loadSavedSelectionChannel,
     clipboard,
     copySelectionToClipboard,
     cutSelectionToClipboard,
@@ -651,6 +654,8 @@ export const DesktopWorkspace: React.FC = () => {
   const [devPipelineOpen, setDevPipelineOpen] = useState(false);
   const [devPipelineTab, setDevPipelineTab] = useState<DevPipelineTab>('code');
   const [filterGalleryOpen, setFilterGalleryOpen] = useState(false);
+  const [selectStudioOpen, setSelectStudioOpen] = useState(false);
+  const [selectStudioTab, setSelectStudioTab] = useState<SelectStudioTab>('modify');
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
@@ -1162,14 +1167,29 @@ export const DesktopWorkspace: React.FC = () => {
       items.push(
         { label: 'All Canvas', shortcut: 'Ctrl+A', action: () => { setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' }); close(); } },
         { label: 'Deselect', shortcut: 'Ctrl+D', action: () => { setSelection(null); close(); } },
+        { label: 'Reselect', shortcut: 'Ctrl+Shift+D', action: () => { reselectLastSelection(); close(); } },
         { label: 'Inverse Selection', shortcut: 'Ctrl+Shift+I', action: () => { invertActiveSelection(); close(); } },
-        { label: 'Select Subject', dividerBefore: true, action: () => { setSelection({ x: 0.16, y: 0.1, width: 0.68, height: 0.8, shape: 'ellipse' }); showToast('Subject selected'); close(); } },
+        { label: 'Select Subject', dividerBefore: true, action: () => { setSelectStudioTab('subject-sky'); setSelectStudioOpen(true); close(); } },
+        { label: 'Select Sky (Horizon-Aware)...', action: () => { setSelectStudioTab('subject-sky'); setSelectStudioOpen(true); close(); } },
+        { label: 'Focus Area (Sharpness Map)...', action: () => { setSelectStudioTab('focus-area'); setSelectStudioOpen(true); close(); } },
         { label: 'Remove Background', action: () => { void performBackgroundRemoval(); close(); } },
         { label: 'Color Range (CIELAB)...', dividerBefore: true, action: () => { setColorRangeModalOpen(true); close(); } },
-        { label: 'Select & Mask...', shortcut: 'Alt+Ctrl+R', action: () => { setSelectAndMaskModalOpen(true); close(); } },
-        { label: 'Modify: Expand +8px', dividerBefore: true, action: () => { modifyActiveSelection(8); close(); } },
+        { label: 'Color Range Studio (Lab / HSV / RGB)...', action: () => { setSelectStudioTab('color-range'); setSelectStudioOpen(true); close(); } },
+        { label: 'Grow (Contiguous BFS)...', action: () => { setSelectStudioTab('grow-similar'); setSelectStudioOpen(true); close(); } },
+        { label: 'Similar (Global Match)...', action: () => { setSelectStudioTab('grow-similar'); setSelectStudioOpen(true); close(); } },
+        { label: 'Select & Mask...', shortcut: 'Alt+Ctrl+R', dividerBefore: true, action: () => { setSelectAndMaskModalOpen(true); close(); } },
+        { label: 'Matting & Trimap Decontaminate...', action: () => { setSelectStudioTab('matting'); setSelectStudioOpen(true); close(); } },
+        { label: 'Modify: Feather / Border / Smooth...', dividerBefore: true, action: () => { setSelectStudioTab('modify'); setSelectStudioOpen(true); close(); } },
+        { label: 'Modify: Expand +8px', action: () => { modifyActiveSelection(8); close(); } },
         { label: 'Modify: Contract -8px', action: () => { modifyActiveSelection(-8); close(); } },
+        { label: 'Transform Selection...', action: () => { setSelectStudioTab('transform'); setSelectStudioOpen(true); close(); } },
         { label: 'Save Selection to Alpha Channel...', dividerBefore: true, action: () => { saveActiveSelectionChannel(); setRightPanelTab('channels'); close(); } },
+        { label: 'Load Selection from Alpha Channel...', action: () => {
+          const first = activeDoc?.savedChannels?.[0];
+          if (first) loadSavedSelectionChannel(first.id, 'replace');
+          else setRightPanelTab('channels');
+          close();
+        } },
         { label: 'Quick Mask Mode', shortcut: 'Q', checked: quickMaskMode, action: () => { setQuickMaskMode(!quickMaskMode); close(); } }
       );
     } else if (menu === 'Filter') {
@@ -4787,6 +4807,11 @@ export const DesktopWorkspace: React.FC = () => {
       <FilterGalleryModal
         open={filterGalleryOpen}
         onClose={() => setFilterGalleryOpen(false)}
+      />
+      <SelectStudioModal
+        open={selectStudioOpen}
+        initialTab={selectStudioTab}
+        onClose={() => setSelectStudioOpen(false)}
       />
     </div>
   );

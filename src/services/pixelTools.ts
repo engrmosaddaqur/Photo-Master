@@ -381,6 +381,12 @@ export function isPointInSelection(
   if (selection.shape === 'lasso' && selection.points && selection.points.length >= 3) {
     return isPointInPolygon(nx, ny, selection.points);
   }
+  if (selection.alphaMask) {
+    const { width, height, alpha } = selection.alphaMask;
+    const px = Math.max(0, Math.min(width - 1, Math.floor(nx * width)));
+    const py = Math.max(0, Math.min(height - 1, Math.floor(ny * height)));
+    return alpha[py * width + px] >= 12;
+  }
   if (selection.shape === 'wand' && selection.wandMask) {
     const { width, height, mask } = selection.wandMask;
     const px = Math.max(0, Math.min(width - 1, Math.floor(nx * width)));
@@ -2115,6 +2121,30 @@ export function buildSelectionMaskCanvas(
     }
     ctx.closePath();
     ctx.fill();
+  } else if (selection.alphaMask) {
+    const mw = selection.alphaMask.width;
+    const mh = selection.alphaMask.height;
+    const tmp = document.createElement('canvas');
+    tmp.width = mw;
+    tmp.height = mh;
+    const tCtx = tmp.getContext('2d');
+    if (tCtx) {
+      const imgData = tCtx.createImageData(mw, mh);
+      const d = imgData.data;
+      const alpha = selection.alphaMask.alpha;
+      for (let i = 0; i < alpha.length; i++) {
+        const a = alpha[i];
+        if (a > 0) {
+          const p = i * 4;
+          d[p] = 255;
+          d[p + 1] = 255;
+          d[p + 2] = 255;
+          d[p + 3] = a;
+        }
+      }
+      tCtx.putImageData(imgData, 0, 0);
+      ctx.drawImage(tmp, 0, 0, width, height);
+    }
   } else if (selection.shape === 'wand' && selection.wandMask) {
     const mw = selection.wandMask.width;
     const mh = selection.wandMask.height;

@@ -689,6 +689,15 @@ export interface CropRect {
   height: number;
 }
 
+export type SelectionAlgebraMode = 'replace' | 'add' | 'subtract' | 'intersect';
+
+export interface SelectionAlphaBuffer {
+  width: number;
+  height: number;
+  /** 8-bit soft grayscale alpha (0 = unselected, 255 = fully selected) */
+  alpha: Uint8Array;
+}
+
 export interface SelectionRect {
   x: number;
   y: number;
@@ -701,6 +710,10 @@ export interface SelectionRect {
     height: number;
     mask: Uint8Array;
   };
+  /** Optional soft 0..255 spatial-gating alpha mask for feathered/matted selections */
+  alphaMask?: SelectionAlphaBuffer;
+  /** Optional feather radius in px associated with this selection */
+  featherPx?: number;
   maskDataUrl?: string;
 }
 

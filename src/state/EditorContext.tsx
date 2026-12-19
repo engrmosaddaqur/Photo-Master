@@ -48,6 +48,7 @@ import {
   ResolutionEnhanceOptions,
   RightPanelTab,
   SavedSelectionChannel,
+  SelectionAlgebraMode,
   ScreenDisplayMode,
   SelectionCombineMode,
   SelectionRect,
@@ -77,6 +78,11 @@ import {
   saveMetaValue,
   saveProjectToDb,
 } from '../services/storage';
+import {
+  combineSoftMasks,
+  selectionRectToSoftMask,
+  softMaskToSelectionRect,
+} from '../services/selectEngine';
 import {
   applyBackgroundBackdrop,
   applyFeatherToCanvas,
@@ -498,11 +504,13 @@ interface EditorContextValue {
   setSplitPosition: (p: number) => void;
   selection: SelectionRect | null;
   setSelection: (s: SelectionRect | null) => void;
+  lastSelection: SelectionRect | null;
+  reselectLastSelection: () => void;
   clipboard: CanvasClipboardData | null;
   invertActiveSelection: () => void;
   modifyActiveSelection: (deltaPx: number) => void;
   saveActiveSelectionChannel: (name?: string) => void;
-  loadSavedSelectionChannel: (channelId: string) => void;
+  loadSavedSelectionChannel: (channelId: string, mode?: SelectionAlgebraMode) => void;
   deleteSavedSelectionChannel: (channelId: string) => void;
   copySelectionToClipboard: (merged?: boolean) => Promise<CanvasClipboardData | null>;
   cutSelectionToClipboard: () => Promise<void>;
@@ -915,7 +923,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>('none');
   const [splitPosition, setSplitPosition] = useState<number>(50);
-  const [selection, setSelection] = useState<SelectionRect | null>(null);
+  const [selection, setSelectionRaw] = useState<SelectionRect | null>(null);
+  const [lastSelection, setLastSelection] = useState<SelectionRect | null>(null);
+  const setSelection = useCallback((next: SelectionRect | null) => {
+    setSelectionRaw((prev) => {
+      if (prev && !next) setLastSelection(prev);
+      else if (next) setLastSelection(next);
+      return next;
+    });
+  }, []);
   const [clipboard, setClipboard] = useState<CanvasClipboardData | null>(null);
   const [sampledColor, setSampledColor] = useState<string>('#f59e0b');
   const [isPreviewDragging, setIsPreviewDragging] = useState<boolean>(false);
@@ -3718,6 +3734,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Cleared canvas guides');
   }, [mutateActiveDoc, showToast]);
 
+  const reselectLastSelection = useCallback(() => {
+    if (!lastSelection) {
+      showToast('No previous selection to reselect');
+      return;
+    }
+    setSelectionRaw(lastSelection);
+    showToast('Reselected previous selection');
+  }, [lastSelection, showToast]);
+
   const invertActiveSelection = useCallback(() => {
     if (!selection) {
       setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' });
@@ -3761,13 +3786,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const loadSavedSelectionChannel = useCallback(
-    (channelId: string) => {
+    (channelId: string, mode: SelectionAlgebraMode = 'replace') => {
       const ch = activeDoc?.savedChannels?.find((c) => c.id === channelId);
       if (!ch) return;
-      setSelection(structuredClone(ch.selection));
-      showToast(`Loaded selection from ${ch.name}`);
+      if (mode === 'replace' || !selection) {
+        setSelection(structuredClone(ch.selection));
+        showToast(`Loaded selection from ${ch.name}`);
+        return;
+      }
+      const existingBuf = selectionRectToSoftMask(selection, 160, 160);
+      const incomingBuf = selectionRectToSoftMask(ch.selection, 160, 160);
+      const combined = combineSoftMasks(existingBuf, incomingBuf, mode);
+      const next = softMaskToSelectionRect(combined);
+      setSelection(next);
+      showToast(`Loaded ${ch.name} (${mode})`);
     },
-    [activeDoc?.savedChannels, showToast]
+    [activeDoc?.savedChannels, selection, setSelection, showToast]
   );
 
   const deleteSavedSelectionChannel = useCallback(
@@ -7408,6 +7442,8 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSplitPosition,
     selection,
     setSelection,
+    lastSelection,
+    reselectLastSelection,
     clipboard,
     invertActiveSelection,
     modifyActiveSelection,
