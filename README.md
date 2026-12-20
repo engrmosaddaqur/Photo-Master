@@ -13,7 +13,7 @@ PHOTO MASTER is a preset-first, non-destructive AI photo editor and graphic desi
 - **4-Mode Before/After Comparison**: Split slider, Side-by-Side, Press-and-Hold Original, and Fullscreen comparison.
 - **Non-Destructive Multi-Layer Engine**: Image, Adjustment, Paint, Text, Shape, and Group layers with opacity, 10 blend modes, masks, and full Undo/Redo history.
 - **AI Photo Studio**: Offline background removal, background replacement, object removal/inpainting, sky replacement, and 2x detail upscaling—plus server-side Gemini Vision natural-language editing and assistant.
-- **Native `.pmaster` Project Format & Multi-Format Export**: Export to JPG, PNG (with transparency), WebP, BMP, TIFF, and PDF.
+- **Native `.pmd` Project Format & Multi-Format Export**: Export to JPG, PNG (with transparency), WebP, BMP, TIFF, and PDF (with legacy `.pmaster` import support).
 
 ## Quick Start
 

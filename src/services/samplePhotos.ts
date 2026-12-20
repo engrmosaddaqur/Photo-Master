@@ -19,7 +19,7 @@ export const SAMPLE_PHOTOS: SamplePhotoAsset[] = [
     id: 'sample-portrait',
     name: 'North Window Portrait.jpg',
     category: 'Portrait',
-    url: '/src/assets/images/sample_portrait_studio_1796617113378.jpg',
+    url: '/src/assets/images/smart_male_portrait_1797769747768.jpg',
     width: 960,
     height: 1280,
     recommendedWorkflow: 'portrait',

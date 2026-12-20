@@ -17,6 +17,7 @@ import {
   VectorPathItem,
 } from '../types/editor';
 import { traceBezierVerticesToContext } from '../services/vertexGeometry';
+import { renderFillGeneratorRgba } from './layerEngine';
 import { loadImageElement } from '../services/samplePhotos';
 import { warpPerspectiveCanvas } from '../services/pixelTools';
 import {
@@ -1010,6 +1011,47 @@ export async function renderDocumentToCanvas(
         }
       } else if (layer.type === 'text' && layer.textContent) {
         renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated, savedPaths);
+      } else if (layer.fillGenerator) {
+        const fgBuf = renderFillGeneratorRgba(layer.fillGenerator, renderW, renderH);
+        const fgImg = lCtx.createImageData(renderW, renderH);
+        fgImg.data.set(fgBuf);
+        lCtx.putImageData(fgImg, 0, 0);
+      }
+
+      // Apply sharp zoom-independent Vector Mask path clipping when linked
+      if (layer.vectorMaskPathId && savedPaths?.length) {
+        const vPath = savedPaths.find((p) => p.id === layer.vectorMaskPathId);
+        if (vPath && vPath.points.length >= 2) {
+          const vmTmp = acquireScratchCanvas(renderW, renderH);
+          try {
+            const vmCtx = vmTmp.getContext('2d');
+            if (vmCtx) {
+              vmCtx.beginPath();
+              vmCtx.moveTo(vPath.points[0].x * renderW, vPath.points[0].y * renderH);
+              for (let pi = 1; pi < vPath.points.length; pi++) {
+                const prev = vPath.points[pi - 1];
+                const curr = vPath.points[pi];
+                vmCtx.bezierCurveTo(
+                  (prev.outX ?? prev.x) * renderW,
+                  (prev.outY ?? prev.y) * renderH,
+                  (curr.inX ?? curr.x) * renderW,
+                  (curr.inY ?? curr.y) * renderH,
+                  curr.x * renderW,
+                  curr.y * renderH
+                );
+              }
+              if (vPath.closed) vmCtx.closePath();
+              vmCtx.fillStyle = '#ffffff';
+              vmCtx.fill();
+              lCtx.save();
+              lCtx.globalCompositeOperation = 'destination-in';
+              lCtx.drawImage(vmTmp, 0, 0);
+              lCtx.restore();
+            }
+          } finally {
+            releaseScratchCanvas(vmTmp);
+          }
+        }
       }
 
       // Apply non-destructive Smart Filters & Envelope Mesh Warp
@@ -1206,9 +1248,14 @@ export function applyLayerEffectsToCanvas(
 ): HTMLCanvasElement {
   const hasAnyEffect =
     effects?.dropShadow?.enabled ||
+    effects?.innerShadow?.enabled ||
     effects?.outerGlow?.enabled ||
+    effects?.innerGlow?.enabled ||
+    effects?.bevelEmboss?.enabled ||
     effects?.stroke?.enabled ||
-    effects?.colorOverlay?.enabled;
+    effects?.colorOverlay?.enabled ||
+    effects?.gradientOverlay?.enabled ||
+    effects?.patternOverlay?.enabled;
 
   if (!hasAnyEffect && fillOpacity >= 99) {
     return sourceCanvas;
@@ -1223,20 +1270,28 @@ export function applyLayerEffectsToCanvas(
     return sourceCanvas;
   }
 
-  // 1. Drop Shadow
+  const globalRad = (((effects?.globalLightAngle ?? 120) * Math.PI) / 180);
+  const gx = Math.cos(globalRad);
+  const gy = Math.sin(globalRad);
+  const fillScale = Math.max(0, Math.min(1, fillOpacity / 100));
+
+  // 1. Drop Shadow (outside layer; unaffected by Fill %)
   if (effects?.dropShadow?.enabled) {
     const ds = effects.dropShadow;
+    const dist = Math.hypot(ds.offsetX, ds.offsetY);
+    const ox = ds.useGlobalLight ? gx * dist : ds.offsetX;
+    const oy = ds.useGlobalLight ? gy * dist : ds.offsetY;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, ds.opacity / 100));
     ctx.shadowColor = ds.color || 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = Math.max(0, ds.blur * scale);
-    ctx.shadowOffsetX = ds.offsetX * scale;
-    ctx.shadowOffsetY = ds.offsetY * scale;
+    ctx.shadowOffsetX = ox * scale;
+    ctx.shadowOffsetY = oy * scale;
     ctx.drawImage(sourceCanvas, 0, 0);
     ctx.restore();
   }
 
-  // 2. Outer Glow
+  // 2. Outer Glow (outside layer; unaffected by Fill %)
   if (effects?.outerGlow?.enabled) {
     const og = effects.outerGlow;
     ctx.save();
@@ -1249,7 +1304,7 @@ export function applyLayerEffectsToCanvas(
     ctx.restore();
   }
 
-  // 3. Layer Stroke (8-direction radial silhouette expansion)
+  // 3. Layer Stroke (8-direction radial silhouette expansion; unaffected by Fill %)
   if (effects?.stroke?.enabled && effects.stroke.width > 0) {
     const st = effects.stroke;
     const sw = Math.max(1, Math.round(st.width * scale));
@@ -1261,20 +1316,23 @@ export function applyLayerEffectsToCanvas(
         tCtx.globalCompositeOperation = 'source-in';
         tCtx.fillStyle = st.color || '#ffffff';
         tCtx.fillRect(0, 0, w, h);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, (st.opacity ?? 100) / 100));
         const dirs = 8;
         for (let i = 0; i < dirs; i++) {
           const ang = (i * Math.PI * 2) / dirs;
           ctx.drawImage(tint, Math.cos(ang) * sw, Math.sin(ang) * sw);
         }
+        ctx.restore();
       }
     } finally {
       releaseScratchCanvas(tint);
     }
   }
 
-  // 4. Main Layer Interior scaled by Fill %
+  // 4. Main Layer Interior scaled by Fill % (keeps outer styles visible for glass/watermark effects)
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, fillOpacity / 100));
+  ctx.globalAlpha = fillScale;
   ctx.drawImage(sourceCanvas, 0, 0);
 
   // 5. Color Overlay clipped to interior alpha
@@ -1288,15 +1346,157 @@ export function applyLayerEffectsToCanvas(
         oCtx.globalCompositeOperation = 'source-in';
         oCtx.fillStyle = co.color || '#f59e0b';
         oCtx.fillRect(0, 0, w, h);
-        ctx.globalAlpha = Math.max(0, Math.min(1, (co.opacity / 100) * (fillOpacity / 100)));
+        ctx.globalAlpha = Math.max(0, Math.min(1, (co.opacity / 100) * fillScale));
         ctx.drawImage(ov, 0, 0);
       }
     } finally {
       releaseScratchCanvas(ov);
     }
   }
-  ctx.restore();
 
+  // 6. Gradient Overlay clipped to interior alpha
+  if (effects?.gradientOverlay?.enabled) {
+    const go = effects.gradientOverlay;
+    const ov = acquireScratchCanvas(w, h);
+    try {
+      const oCtx = ov.getContext('2d');
+      if (oCtx) {
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        oCtx.globalCompositeOperation = 'source-in';
+        const ang = ((go.angleDeg ?? 90) * Math.PI) / 180;
+        const grad = oCtx.createLinearGradient(
+          w * 0.5 - Math.cos(ang) * w * 0.5,
+          h * 0.5 - Math.sin(ang) * h * 0.5,
+          w * 0.5 + Math.cos(ang) * w * 0.5,
+          h * 0.5 + Math.sin(ang) * h * 0.5
+        );
+        const stops = go.stops?.length
+          ? go.stops
+          : [
+              { offset: 0, color: '#38bdf8' },
+              { offset: 1, color: '#6366f1' },
+            ];
+        for (const s of stops) grad.addColorStop(Math.max(0, Math.min(1, s.offset)), s.color);
+        oCtx.fillStyle = grad;
+        oCtx.fillRect(0, 0, w, h);
+        ctx.globalAlpha = Math.max(0, Math.min(1, (go.opacity / 100) * fillScale));
+        ctx.drawImage(ov, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(ov);
+    }
+  }
+
+  // 7. Pattern Overlay clipped to interior alpha
+  if (effects?.patternOverlay?.enabled) {
+    const po = effects.patternOverlay;
+    const ov = acquireScratchCanvas(w, h);
+    try {
+      const oCtx = ov.getContext('2d');
+      if (oCtx) {
+        const patBuf = renderFillGeneratorRgba(
+          { kind: 'pattern', patternKind: po.patternKind, scale: po.scale, color: '#ffffff' },
+          w,
+          h
+        );
+        const img = oCtx.createImageData(w, h);
+        img.data.set(patBuf);
+        oCtx.putImageData(img, 0, 0);
+        oCtx.globalCompositeOperation = 'destination-in';
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        ctx.globalAlpha = Math.max(0, Math.min(1, (po.opacity / 100) * fillScale));
+        ctx.drawImage(ov, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(ov);
+    }
+  }
+
+  // 8. Inner Shadow (clipped inside source silhouette)
+  if (effects?.innerShadow?.enabled) {
+    const is = effects.innerShadow;
+    const dist = Math.hypot(is.offsetX, is.offsetY);
+    const ox = is.useGlobalLight ? gx * dist : is.offsetX;
+    const oy = is.useGlobalLight ? gy * dist : is.offsetY;
+    const ov = acquireScratchCanvas(w, h);
+    try {
+      const oCtx = ov.getContext('2d');
+      if (oCtx) {
+        oCtx.fillStyle = is.color || '#000000';
+        oCtx.fillRect(0, 0, w, h);
+        oCtx.globalCompositeOperation = 'destination-out';
+        oCtx.drawImage(sourceCanvas, ox * scale, oy * scale);
+        oCtx.globalCompositeOperation = 'destination-in';
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        ctx.globalAlpha = Math.max(0, Math.min(1, is.opacity / 100));
+        ctx.drawImage(ov, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(ov);
+    }
+  }
+
+  // 9. Inner Glow (clipped soft edge glow inside silhouette)
+  if (effects?.innerGlow?.enabled) {
+    const ig = effects.innerGlow;
+    const ov = acquireScratchCanvas(w, h);
+    try {
+      const oCtx = ov.getContext('2d');
+      if (oCtx) {
+        oCtx.save();
+        oCtx.shadowColor = ig.color || '#fde68a';
+        oCtx.shadowBlur = Math.max(2, ig.blur * scale);
+        oCtx.fillStyle = ig.color || '#fde68a';
+        oCtx.fillRect(0, 0, w, h);
+        oCtx.globalCompositeOperation = 'destination-out';
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        oCtx.restore();
+        oCtx.globalCompositeOperation = 'destination-in';
+        oCtx.drawImage(sourceCanvas, 0, 0);
+        ctx.globalAlpha = Math.max(0, Math.min(1, ig.opacity / 100));
+        ctx.drawImage(ov, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(ov);
+    }
+  }
+
+  // 10. Bevel & Emboss (dual highlight/shadow rim driven by Global Light)
+  if (effects?.bevelEmboss?.enabled) {
+    const bv = effects.bevelEmboss;
+    const d = Math.max(1, bv.depth * scale);
+    const hl = acquireScratchCanvas(w, h);
+    const sh = acquireScratchCanvas(w, h);
+    try {
+      const hCtx = hl.getContext('2d');
+      const sCtx = sh.getContext('2d');
+      if (hCtx && sCtx) {
+        hCtx.fillStyle = '#ffffff';
+        hCtx.fillRect(0, 0, w, h);
+        hCtx.globalCompositeOperation = 'destination-out';
+        hCtx.drawImage(sourceCanvas, gx * d, gy * d);
+        hCtx.globalCompositeOperation = 'destination-in';
+        hCtx.drawImage(sourceCanvas, 0, 0);
+
+        sCtx.fillStyle = '#000000';
+        sCtx.fillRect(0, 0, w, h);
+        sCtx.globalCompositeOperation = 'destination-out';
+        sCtx.drawImage(sourceCanvas, -gx * d, -gy * d);
+        sCtx.globalCompositeOperation = 'destination-in';
+        sCtx.drawImage(sourceCanvas, 0, 0);
+
+        ctx.globalAlpha = Math.max(0, Math.min(1, bv.highlightOpacity / 100));
+        ctx.drawImage(hl, 0, 0);
+        ctx.globalAlpha = Math.max(0, Math.min(1, bv.shadowOpacity / 100));
+        ctx.drawImage(sh, 0, 0);
+      }
+    } finally {
+      releaseScratchCanvas(hl);
+      releaseScratchCanvas(sh);
+    }
+  }
+
+  ctx.restore();
   return out;
 }
 

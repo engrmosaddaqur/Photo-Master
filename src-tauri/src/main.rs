@@ -9,6 +9,7 @@ const MAX_READ_CHUNK_BYTES: usize = 16 * 1024 * 1024; // 16 MB per IPC chunk
 const MAX_WRITE_FILE_BYTES: usize = 256 * 1024 * 1024; // 256 MB hard ceiling
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
+    "pmd",
     "pmaster",
     "pmdroplet",
     "psd",

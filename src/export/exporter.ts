@@ -1148,8 +1148,15 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
   void saveNativeBinaryOrDownload(blob, filename);
 }
 
+export const DEFAULT_PROJECT_EXTENSION = '.pmd';
+
+export function isPmdProjectFilename(filename: string): boolean {
+  const lower = filename.toLowerCase();
+  return lower.endsWith('.pmd') || lower.endsWith('.pmaster');
+}
+
 /**
- * Serializes a PhotoDocument into the native .pmaster JSON format
+ * Serializes a PhotoDocument into the native .pmd JSON format (compatible with legacy .pmaster).
  */
 export function serializePmasterProject(
   doc: PhotoDocument,
@@ -1186,15 +1193,18 @@ export function serializePmasterProject(
 }
 
 /**
- * Parses and validates a .pmaster project file
+ * Parses and validates a .pmd (or legacy .pmaster) project file.
  */
 export function parsePmasterProject(rawJson: string): ProjectFilePmaster {
   const parsed = JSON.parse(rawJson) as ProjectFilePmaster;
   if (parsed?.format !== 'PHOTO_MASTER_PROJECT' || !parsed?.document?.originalDataUrl) {
-    throw new Error('Invalid .pmaster project file format.');
+    throw new Error('Invalid .pmd project file format.');
   }
   return parsed;
 }
+
+export const serializePmdProject = serializePmasterProject;
+export const parsePmdProject = parsePmasterProject;
 
 export function serializePresetPackage(presets: PresetDefinition[]): string {
   const pkg: PresetExportPackage = {

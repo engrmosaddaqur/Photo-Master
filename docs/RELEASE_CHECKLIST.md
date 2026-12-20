@@ -12,7 +12,7 @@
    - `TAURI_SIGNING_PRIVATE_KEY` & `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (for auto-updater `.sig` files)
 2. Push to `main` or run **Actions → Build Windows Desktop EXE**.
 3. On a clean Windows 10/11 machine, verify:
-   - `.pmaster`, `.png`, `.jpg`, `.psd` file-association double-click launch
+   - `.pmd` (and legacy `.pmaster`), `.png`, `.jpg`, `.psd` file-association double-click launch
    - Native Save / Export with embedded sRGB / Display P3 / AdobeRGB / SWOP ICC profile
    - Offline cold launch with airplane mode enabled
 

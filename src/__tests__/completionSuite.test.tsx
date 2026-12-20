@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   applyNoiseAndSharpenBuffer,
   applyOfflineGenerativeFill,
@@ -9,6 +9,8 @@ import {
   expandCanvasContentAware,
 } from '../services/generativeOffline';
 import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
+import { UniversalDialogManager } from '../components/UniversalDialogManager';
+import { UniversalFileDialog, openUniversalOpenDialog } from '../components/UniversalFileDialog';
 import {
   applyDataSetToLayers,
   buildLayoutGuidePositions,
@@ -48,6 +50,21 @@ import {
   toUint8Alpha,
   transformSelectionMask,
 } from '../services/selectEngine';
+import {
+  CORE_BLEND_MODES,
+  arrangeLayerOrder,
+  buildLayerTree,
+  canEditLayer,
+  compositeLayerPairPremul,
+  compositeSceneTree,
+  computeInvalidatedTiles,
+  duplicateLayerNodeCow,
+  extractMaskFromTransparencyRgba,
+  flattenLayerTree,
+  premultiplyRgba,
+  renderFillGeneratorRgba,
+  unpremultiplyRgba,
+} from '../layers/layerEngine';
 import {
   clearBinaryHistoryForDoc,
   getBinaryHistorySnapshot,
@@ -677,5 +694,216 @@ describe('Completion Suite — All 6 Upgrade Groups', () => {
     expect(
       resolveKeyboardShortcut({ key: 'D', ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }).action
     ).toBe('reselect');
+  });
+
+  it('supports Scene Graph Layer Engine, Premultiplied Alpha + 16 Blend Modes, Group Isolation, Dirty Tiles, Fill Generator, Locks, COW Duplicate & Shortcuts', () => {
+    const baseLayers = [
+      {
+        id: 'bg',
+        name: 'Background',
+        type: 'image' as const,
+        visible: true,
+        locked: false,
+        opacity: 100,
+        fillOpacity: 100,
+        blendMode: 'source-over' as const,
+      },
+      {
+        id: 'grp1',
+        name: 'Hero Group',
+        type: 'group' as const,
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'source-over' as const,
+        groupIsolation: 'normal' as const,
+      },
+      {
+        id: 'child1',
+        name: 'Card',
+        type: 'shape' as const,
+        parentId: 'grp1',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        fillOpacity: 60,
+        blendMode: 'multiply' as const,
+        x: 0.25,
+        y: 0.25,
+        width: 0.2,
+        height: 0.2,
+        lockFlags: { pixels: true, position: false },
+      },
+    ];
+
+    // 1. Hierarchical Scene Graph tree
+    const tree = buildLayerTree(baseLayers);
+    expect(tree).toHaveLength(2);
+    expect(tree[1].groupIsolation).toBe('normal');
+    expect(tree[1].children).toHaveLength(1);
+    expect(flattenLayerTree(tree).map((n) => n.id)).toEqual(['bg', 'grp1', 'child1']);
+
+    // 2. Premultiplied alpha round-trip + all 16 blend modes
+    const rawA = new Uint8ClampedArray([200, 120, 60, 128, 40, 200, 250, 255]);
+    const rawB = new Uint8ClampedArray([100, 180, 240, 200, 220, 80, 90, 255]);
+    const pA = premultiplyRgba(rawA);
+    const pB = premultiplyRgba(rawB);
+    const rt = unpremultiplyRgba(pA);
+    expect(Math.abs(rt[0] - 200)).toBeLessThanOrEqual(2);
+    expect(rt[3]).toBe(128);
+    for (const mode of CORE_BLEND_MODES) {
+      const comp = compositeLayerPairPremul(pA, pB, { mode, opacity: 90, fill: 80 });
+      expect(comp).toHaveLength(pA.length);
+    }
+
+    // Clipping mask restricts source alpha to base alpha
+    const zeroBase = premultiplyRgba(new Uint8ClampedArray([0, 0, 0, 0]));
+    const solidSrc = premultiplyRgba(new Uint8ClampedArray([255, 0, 0, 255]));
+    const clipped = compositeLayerPairPremul(zeroBase, solidSrc, {
+      mode: 'source-over',
+      clippingMask: true,
+    });
+    expect(clipped[3]).toBe(0);
+
+    // 3. Pass-Through vs Normal group isolation compositing
+    const bufs = new Map<string, Uint8ClampedArray>();
+    bufs.set('bg', new Uint8ClampedArray([240, 240, 240, 255, 100, 100, 100, 255, 50, 80, 120, 255, 10, 20, 30, 255]));
+    bufs.set('child1', new Uint8ClampedArray([128, 64, 32, 200, 128, 64, 32, 200, 128, 64, 32, 200, 128, 64, 32, 200]));
+    const outNormal = compositeSceneTree(tree, bufs, 2, 2);
+    expect(outNormal).toHaveLength(16);
+    const passTree = buildLayerTree(baseLayers.map((l) => (l.id === 'grp1' ? { ...l, groupIsolation: 'pass-through' as const } : l)));
+    const outPass = compositeSceneTree(passTree, bufs, 2, 2);
+    expect(outPass).toHaveLength(16);
+
+    // 4. Dirty Rect & Tile Invalidation
+    const movedLayers = baseLayers.map((l) => (l.id === 'child1' ? { ...l, x: 0.35 } : l));
+    const report = computeInvalidatedTiles(baseLayers, movedLayers, 1024, 1024, 256);
+    expect(report.changedLayerIds).toContain('child1');
+    expect(report.invalidatedTiles.length).toBeGreaterThan(0);
+    expect(report.invalidatedTiles.length).toBeLessThan(report.totalTiles);
+
+    // 5. Procedural Fill Generator (Solid / Gradient / Pattern)
+    expect(renderFillGeneratorRgba({ kind: 'solid', color: '#ff0000' }, 8, 8)[0]).toBe(255);
+    expect(renderFillGeneratorRgba({ kind: 'gradient', angleDeg: 0, gradientStops: [{ offset: 0, color: '#000000' }, { offset: 1, color: '#ffffff' }] }, 8, 8)).toHaveLength(256);
+    expect(renderFillGeneratorRgba({ kind: 'pattern', patternKind: 'checker', scale: 4, color: '#38bdf8' }, 8, 8)).toHaveLength(256);
+
+    // 6. Arrange Z-order, Lock Guards, COW Duplicate & Mask from Transparency
+    expect(arrangeLayerOrder(baseLayers, 'bg', 'front').map((l) => l.id)[2]).toBe('bg');
+    expect(arrangeLayerOrder(baseLayers, 'child1', 'back').map((l) => l.id)[0]).toBe('child1');
+    expect(canEditLayer(baseLayers[2], 'paint')).toBe(false);
+    expect(canEditLayer(baseLayers[2], 'transform')).toBe(true);
+    let seq = 0;
+    const dup = duplicateLayerNodeCow(baseLayers, 'grp1', (p) => `${p}_${++seq}`);
+    expect(dup.layers.length).toBe(5);
+    const alphaMask = extractMaskFromTransparencyRgba(new Uint8ClampedArray([255, 0, 0, 123]), 1, 1);
+    expect(alphaMask[0]).toBe(123);
+    expect(alphaMask[3]).toBe(255);
+
+    // 7. Stamp Visible & Arrange shortcuts
+    expect(resolveKeyboardShortcut({ key: 'E', ctrlKey: true, metaKey: false, shiftKey: true, altKey: true }).action).toBe('stamp-visible');
+    expect(resolveKeyboardShortcut({ key: ']', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('arrange-forward');
+    expect(resolveKeyboardShortcut({ key: '[', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action).toBe('arrange-backward');
+  });
+
+  it('supports universal draggable dialogs with left-mouse hold, double-click reset, and UniversalFileDialog open flow', async () => {
+    expect(
+      resolveKeyboardShortcut({ key: 'o', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }).action
+    ).toBe('open-file');
+
+    render(
+      <EditorProvider>
+        <UniversalFileDialog />
+        <UniversalDialogManager />
+      </EditorProvider>
+    );
+
+    openUniversalOpenDialog('document');
+    const dialog = await screen.findByTestId('universal-file-dialog');
+    expect(dialog).toBeTruthy();
+    expect(screen.getByText('Open from Device')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Projects (.pmd)' })).toBeTruthy();
+
+    const header = dialog.querySelector('[data-dialog-drag-handle="true"]') as HTMLElement;
+    expect(header).toBeTruthy();
+
+    // Drag with left mouse button
+    fireEvent.mouseDown(header, { button: 0, clientX: 200, clientY: 120 });
+    fireEvent.mouseMove(window, { button: 0, clientX: 320, clientY: 200 });
+    fireEvent.mouseUp(window, { button: 0, clientX: 320, clientY: 200 });
+
+    expect(dialog.style.transform).toContain('translate3d(');
+    expect(dialog.classList.contains('pm-dialog-dragged')).toBe(true);
+
+    // Double-click header resets back to center
+    fireEvent.doubleClick(header);
+    expect(dialog.style.transform).toBe('');
+    expect(dialog.classList.contains('pm-dialog-dragged')).toBe(false);
+
+    // ESC closes dialog cleanly
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('universal-file-dialog')).toBeNull());
+  });
+
+  it('opens images as a locked Background layer that cannot be moved on canvas until unlocked', async () => {
+    cleanup();
+    const BgHarness: React.FC = () => {
+      const { activeDoc, openCapturedPhoto, updateLayerProps, toggleLayerLock } = useEditor();
+      const base = activeDoc?.layers[0];
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() =>
+              void openCapturedPhoto(
+                'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+                100,
+                100,
+                'test-photo.png'
+              )
+            }
+          >
+            Open BG Photo
+          </button>
+          <button
+            type="button"
+            onClick={() => base && updateLayerProps(base.id, { x: 0.4, y: 0.3 })}
+          >
+            Try Move BG
+          </button>
+          <button
+            type="button"
+            onClick={() => base && toggleLayerLock(base.id)}
+          >
+            Toggle BG Lock
+          </button>
+          <span data-testid="bg-name">{base?.name ?? ''}</span>
+          <span data-testid="bg-locked">{String(Boolean(base?.locked))}</span>
+          <span data-testid="bg-pos-lock">{String(Boolean(base?.lockFlags?.position))}</span>
+          <span data-testid="bg-pos">{`${base?.x ?? 0},${base?.y ?? 0}`}</span>
+        </div>
+      );
+    };
+
+    render(
+      <EditorProvider>
+        <BgHarness />
+      </EditorProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open BG Photo' }));
+    await waitFor(() => expect(screen.getByTestId('bg-name').textContent).toBe('Background'));
+    expect(screen.getByTestId('bg-locked').textContent).toBe('true');
+    expect(screen.getByTestId('bg-pos-lock').textContent).toBe('true');
+
+    // Attempt to move while locked -> stays at 0,0
+    fireEvent.click(screen.getByRole('button', { name: 'Try Move BG' }));
+    expect(screen.getByTestId('bg-pos').textContent).toBe('0,0');
+
+    // Unlock -> now moves freely
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle BG Lock' }));
+    await waitFor(() => expect(screen.getByTestId('bg-locked').textContent).toBe('false'));
+    expect(screen.getByTestId('bg-pos-lock').textContent).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Try Move BG' }));
+    await waitFor(() => expect(screen.getByTestId('bg-pos').textContent).toBe('0.4,0.3'));
   });
 });

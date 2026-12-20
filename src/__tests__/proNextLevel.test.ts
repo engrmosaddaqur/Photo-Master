@@ -735,7 +735,7 @@ describe('Next-Level Photoshop Core Engines', () => {
     await clearCrashRecoverySnapshot();
     const doc: PhotoDocument = {
       id: 'crash-doc-1',
-      name: 'editorial-draft.pmaster',
+      name: 'editorial-draft.pmd',
       originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
       width: 1200,
       height: 800,
@@ -763,7 +763,7 @@ describe('Next-Level Photoshop Core Engines', () => {
     const saved = await saveCrashRecoverySnapshot(doc);
     expect(saved.docId).toBe('crash-doc-1');
     const loaded = await loadCrashRecoverySnapshot();
-    expect(loaded?.docName).toBe('editorial-draft.pmaster');
+    expect(loaded?.docName).toBe('editorial-draft.pmd');
     await clearCrashRecoverySnapshot();
     expect(await loadCrashRecoverySnapshot()).toBeNull();
   });
@@ -904,7 +904,7 @@ describe('Next-Level Photoshop Core Engines', () => {
     const svgBlob = encodeDocumentToSvg(
       {
         id: 'svg-doc',
-        name: 'vector.pmaster',
+        name: 'vector.pmd',
         originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
         width: 800,
         height: 600,

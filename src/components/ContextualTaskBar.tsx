@@ -10,6 +10,10 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import {
+  computeSubjectSegmentationMask,
+  softMaskToSelectionRect,
+} from '../services/selectEngine';
 
 export const ContextualTaskBar: React.FC<{
   onOpenGenerativeFill: (mode: 'fill' | 'expand') => void;
@@ -32,14 +36,49 @@ export const ContextualTaskBar: React.FC<{
   if (!activeDoc) return null;
 
   const selectSubject = () => {
-    setSelection({
-      x: 0.16,
-      y: 0.1,
-      width: 0.68,
-      height: 0.8,
-      shape: 'ellipse',
-    });
-    showToast('Subject selected — refine edges with Select & Mask or Remove Background');
+    const baseLayer = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId && l.rasterDataUrl);
+    const srcUrl = baseLayer?.rasterDataUrl ?? activeDoc.originalDataUrl;
+    const fallback = () => {
+      setSelection({
+        x: 0.16,
+        y: 0.1,
+        width: 0.68,
+        height: 0.8,
+        shape: 'ellipse',
+      });
+      showToast('Subject selected — refine edges with Select & Mask or Remove Background');
+    };
+    if (!srcUrl || typeof Image === 'undefined') {
+      fallback();
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const ratio = Math.min(1, 160 / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(32, Math.round((img.width || 160) * ratio));
+      const h = Math.max(32, Math.round((img.height || 160) * ratio));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (!ctx) {
+        fallback();
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      const mask = computeSubjectSegmentationMask(rgba, w, h, 3);
+      const next = softMaskToSelectionRect(mask);
+      if (next) {
+        setSelection(next);
+        showToast('Subject selected (soft alpha mask) — refine in Select & Mask or Remove BG');
+      } else {
+        fallback();
+      }
+    };
+    img.onerror = fallback;
+    img.src = srcUrl;
   };
 
   if (activeTool === 'crop' || activeTool === 'perspective-crop') {

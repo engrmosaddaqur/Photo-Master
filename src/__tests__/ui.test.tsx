@@ -431,7 +431,7 @@ describe('UI Components Integration', () => {
     // Switch to Compositing workspace to inspect LayersPanel -> convert layer to Smart Object
     const wsSelect = screen.getByLabelText('Workspace Preset') as HTMLSelectElement;
     fireEvent.change(wsSelect, { target: { value: 'Compositing' } });
-    const layerRow = screen.getByText('Original Photo');
+    const layerRow = screen.getByText('Background');
     fireEvent.contextMenu(layerRow);
     fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
     expect(screen.getByText('SO')).toBeTruthy();
@@ -1483,7 +1483,7 @@ describe('UI Components Integration', () => {
     expect(screen.getAllByText(/256px ·/).length).toBeGreaterThanOrEqual(1);
 
     // 2. Smart Object: Convert -> Edit Contents -> Nested Banner -> Save & Return
-    const layerRow = screen.getAllByText('Original Photo')[0];
+    const layerRow = screen.getAllByText('Background')[0];
     fireEvent.contextMenu(layerRow);
     fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
     const editContentsBtn = await screen.findByRole('button', { name: 'Edit Contents' });
@@ -1888,7 +1888,7 @@ describe('UI Components Integration', () => {
     // 1. Seed a Crash Recovery Snapshot before mounting DesktopWorkspace
     await saveCrashRecoverySnapshot({
       id: 'recovered-doc-99',
-      name: 'recovered-session.pmaster',
+      name: 'recovered-session.pmd',
       originalDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
       width: 1000,
       height: 750,
@@ -1964,7 +1964,7 @@ describe('UI Components Integration', () => {
           <button
             type="button"
             onClick={() => {
-              const target = activeDoc?.layers.find((l) => l.name === 'Original Photo');
+              const target = activeDoc?.layers.find((l) => l.name === 'Background');
               if (target) updateLayerProps(target.id, { effects: undefined }, false);
               setMockup3dModalOpen(true);
             }}
@@ -1992,7 +1992,7 @@ describe('UI Components Integration', () => {
     // Crash Recovery Banner appears & restores snapshot cleanly
     const restoreBtn = await screen.findByRole('button', { name: /Restore Unsaved Session/i });
     fireEvent.click(restoreBtn);
-    await waitFor(() => expect(screen.getByTestId('active-doc-name').textContent).toBe('recovered-session.pmaster'));
+    await waitFor(() => expect(screen.getByTestId('active-doc-name').textContent).toBe('recovered-session.pmd'));
     await clearCrashRecoverySnapshot();
 
     // Open standard test doc & switch to Compositing workspace
@@ -2061,10 +2061,10 @@ describe('UI Components Integration', () => {
     fireEvent.click(unnestBtn);
     expect(screen.getByTestId('toast-msg').textContent).toMatch(/Moved layer out of group/i);
 
-    // Drag fx badge from Vector Badge onto Original Photo to copy layer effects
+    // Drag fx badge from Vector Badge onto Background to copy layer effects
     const badgeRow = screen.getByText('Vector Badge').closest('div[draggable="true"]') as HTMLElement;
     const fxDragChip = within(badgeRow).getByTitle(/Drag fx badge onto another layer to copy styles/i);
-    const origRow = screen.getByText('Original Photo').closest('[draggable="true"]')!;
+    const origRow = screen.getByText('Background').closest('[draggable="true"]')!;
     const fxStore: Record<string, string> = {};
     const fxDt = {
       dataTransfer: {
@@ -2180,10 +2180,10 @@ describe('UI Components Integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Arm Clone Tool' }));
     expect(screen.getByRole('button', { name: /Ghost Overlay/i })).toBeTruthy();
 
-    // 3. Convert Original Photo to Smart Object, add two filters, invert filter mask, reorder
+    // 3. Convert Background to Smart Object, add two filters, invert filter mask, reorder
     const layersTabs = screen.getAllByRole('button', { name: /^Layers$/i });
     fireEvent.click(layersTabs[0]);
-    const origRow = screen.getByText('Original Photo');
+    const origRow = screen.getByText('Background');
     fireEvent.contextMenu(origRow);
     fireEvent.click(screen.getByRole('button', { name: /Convert to Smart Object/i }));
     const fxBtns = screen.getAllByRole('button', { name: /^fx$/i });
@@ -2218,9 +2218,9 @@ describe('UI Components Integration', () => {
     const renameStartBtn = await screen.findByLabelText(/Start rename studio-test\.jpg/i);
     fireEvent.click(renameStartBtn);
     const renameInput = screen.getByLabelText('Rename studio-test.jpg') as HTMLInputElement;
-    fireEvent.change(renameInput, { target: { value: 'vault-renamed.pmaster' } });
+    fireEvent.change(renameInput, { target: { value: 'vault-renamed.pmd' } });
     fireEvent.click(screen.getByLabelText('Save project name'));
-    expect((await screen.findAllByText('vault-renamed.pmaster')).length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText('vault-renamed.pmd')).length).toBeGreaterThanOrEqual(2);
   });
 });
 

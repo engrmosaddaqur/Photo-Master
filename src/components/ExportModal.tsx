@@ -152,8 +152,8 @@ export const ExportModal: React.FC = () => {
     if (!json) return;
     const blob = new Blob([json], { type: 'application/json' });
     const baseName = activeDoc.name.replace(/\.[^.]+$/, '');
-    triggerBlobDownload(blob, `${baseName}.pmaster`);
-    showToast(`Saved ${baseName}.pmaster`);
+    triggerBlobDownload(blob, `${baseName}.pmd`);
+    showToast(`Saved ${baseName}.pmd`);
   };
 
   return (
@@ -586,7 +586,7 @@ export const ExportModal: React.FC = () => {
               onClick={handleSavePmaster}
               className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <FileArchive className="w-3.5 h-3.5" /> Save .pmaster
+              <FileArchive className="w-3.5 h-3.5" /> Save .pmd
             </button>
             <button
               type="button"

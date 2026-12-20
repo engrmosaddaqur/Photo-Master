@@ -21,6 +21,8 @@ import { PrintModal } from './components/PrintModal';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
 import { Mockup3DModal } from './components/Mockup3DModal';
 import { OfflineIndicator } from './components/PWAPrompts';
+import { UniversalDialogManager } from './components/UniversalDialogManager';
+import { UniversalFileDialog } from './components/UniversalFileDialog';
 
 const WorkspaceRouter: React.FC = () => {
   const { isAndroidLayout, toastMessage, mockup3dModalOpen, setMockup3dModalOpen } = useEditor();
@@ -51,6 +53,8 @@ const WorkspaceRouter: React.FC = () => {
       <VideoExtractModal />
       <PrintModal />
       <Mockup3DModal open={mockup3dModalOpen} onClose={() => setMockup3dModalOpen(false)} />
+      <UniversalFileDialog />
+      <UniversalDialogManager />
       <OfflineIndicator />
 
       {toastMessage && (

@@ -447,7 +447,25 @@ export interface PresetDefinition {
   createdAt?: number;
 }
 
+export interface LayerLockFlags {
+  transparency?: boolean;
+  pixels?: boolean;
+  position?: boolean;
+  all?: boolean;
+}
+
+export interface FillGeneratorConfig {
+  kind: 'solid' | 'gradient' | 'pattern';
+  color?: string;
+  gradientStops?: GradientStop[];
+  angleDeg?: number;
+  patternKind?: PatternStampPreset;
+  scale?: number;
+}
+
 export interface LayerEffects {
+  /** Shared directional light angle in degrees (default 120) */
+  globalLightAngle?: number;
   dropShadow?: {
     enabled: boolean;
     offsetX: number;
@@ -455,11 +473,22 @@ export interface LayerEffects {
     blur: number;
     color: string;
     opacity: number;
+    useGlobalLight?: boolean;
+  };
+  innerShadow?: {
+    enabled: boolean;
+    offsetX: number;
+    offsetY: number;
+    blur: number;
+    color: string;
+    opacity: number;
+    useGlobalLight?: boolean;
   };
   stroke?: {
     enabled: boolean;
     width: number;
     color: string;
+    opacity?: number;
   };
   outerGlow?: {
     enabled: boolean;
@@ -467,9 +496,34 @@ export interface LayerEffects {
     color: string;
     opacity: number;
   };
+  innerGlow?: {
+    enabled: boolean;
+    blur: number;
+    color: string;
+    opacity: number;
+  };
+  bevelEmboss?: {
+    enabled: boolean;
+    depth: number; // 1..20
+    highlightOpacity: number; // 0..100
+    shadowOpacity: number; // 0..100
+    useGlobalLight?: boolean;
+  };
   colorOverlay?: {
     enabled: boolean;
     color: string;
+    opacity: number;
+  };
+  gradientOverlay?: {
+    enabled: boolean;
+    angleDeg: number;
+    opacity: number;
+    stops: GradientStop[];
+  };
+  patternOverlay?: {
+    enabled: boolean;
+    patternKind: PatternStampPreset;
+    scale: number;
     opacity: number;
   };
 }
@@ -480,11 +534,19 @@ export interface LayerItem {
   type: 'image' | 'adjustment' | 'paint' | 'text' | 'shape' | 'group';
   visible: boolean;
   locked: boolean;
+  /** Granular per-node Photoshop lock permissions */
+  lockFlags?: LayerLockFlags;
+  /** Group isolation compositing behavior: pass-through vs isolated normal offscreen buffer */
+  groupIsolation?: 'pass-through' | 'normal';
   opacity: number; // 0 to 100
   fillOpacity?: number; // 0 to 100 (Photoshop Fill %)
   blendMode: BlendMode;
   parentId?: string;
   clippingMask?: boolean;
+  /** Procedural resolution-independent Fill Layer generator */
+  fillGenerator?: FillGeneratorConfig;
+  /** Linked vector path ID used as sharp zoom-independent Vector Mask */
+  vectorMaskPathId?: string;
   rotation?: number; // Free Transform degrees
   skewX?: number; // Free Transform skew degrees X
   skewY?: number; // Free Transform skew degrees Y

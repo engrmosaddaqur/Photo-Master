@@ -47,6 +47,7 @@ import {
   RecommendationSummary,
   ResolutionEnhanceOptions,
   RightPanelTab,
+  FillGeneratorConfig,
   SavedSelectionChannel,
   SelectionAlgebraMode,
   ScreenDisplayMode,
@@ -78,6 +79,13 @@ import {
   saveMetaValue,
   saveProjectToDb,
 } from '../services/storage';
+import {
+  LayerArrangeDirection,
+  TileInvalidationReport,
+  arrangeLayerOrder,
+  computeInvalidatedTiles,
+  extractMaskFromTransparencyRgba,
+} from '../layers/layerEngine';
 import {
   combineSoftMasks,
   selectionRectToSoftMask,
@@ -365,6 +373,11 @@ interface EditorContextValue {
   addAdjustmentLayerPreset: (kind: AdjustmentPresetKind) => void;
   mergeDownLayer: (layerId: string) => Promise<void>;
   flattenAllLayers: () => Promise<void>;
+  stampVisibleLayer: () => Promise<void>;
+  arrangeActiveLayer: (direction: LayerArrangeDirection, layerId?: string) => void;
+  addFillLayer: (config: FillGeneratorConfig, name?: string) => void;
+  createMaskFromTransparency: (layerId?: string) => Promise<void>;
+  lastTileReport: TileInvalidationReport | null;
   groupSelectedLayer: () => void;
   toggleLayerMask: (layerId: string) => void;
   invertLayerMask: (layerId?: string) => Promise<void>;
@@ -779,10 +792,11 @@ function createDocumentFromData(
   const initialLayers: LayerItem[] = [
     {
       id: baseLayerId,
-      name: 'Original Photo',
+      name: 'Background',
       type: 'image',
       visible: true,
-      locked: false,
+      locked: true,
+      lockFlags: { all: true, position: true },
       opacity: 100,
       blendMode: 'source-over',
     },
@@ -1655,7 +1669,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         importWorkspaceSync(text);
         continue;
       }
-      if (lowerName.endsWith('.pmaster')) {
+      if (lowerName.endsWith('.pmd') || lowerName.endsWith('.pmaster')) {
         const text = await file.text();
         const parsed = parsePmasterProject(text);
         const restored: PhotoDocument = {
@@ -1670,6 +1684,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setDocuments(nextDocs);
         setActiveDocId(restored.id);
         setShowHomeScreen(false);
+        setAndroidEditorOpen(true);
         recordGlobalHistory({ label: `Open ${restored.name}`, kind: 'image', doc: restored });
         showToast(`Opened project ${restored.name}`);
         continue;
@@ -1849,6 +1864,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDocuments(nextDocs);
       setActiveDocId(doc.id);
       setShowHomeScreen(false);
+      setAndroidEditorOpen(true);
       recordGlobalHistory({ label: `Import ${loaded.name}`, kind: 'image', doc });
       setRecommendations([]);
       setRecommendationSummary(null);
@@ -3110,7 +3126,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (layerId: string) => {
       mutateActiveDoc((doc) => ({
         ...doc,
-        layers: doc.layers.map((l) => (l.id === layerId ? { ...l, locked: !l.locked } : l)),
+        layers: doc.layers.map((l) => {
+          if (l.id !== layerId) return l;
+          const nextLocked = !l.locked;
+          return {
+            ...l,
+            locked: nextLocked,
+            lockFlags: { ...(l.lockFlags ?? {}), all: nextLocked, position: nextLocked },
+          };
+        }),
       }));
     },
     [mutateActiveDoc]
@@ -3118,10 +3142,35 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateLayerProps = useCallback(
     (layerId: string, patch: Partial<LayerItem>, pushHist = false) => {
+      const hasPositionPatch =
+        patch.x !== undefined ||
+        patch.y !== undefined ||
+        patch.width !== undefined ||
+        patch.height !== undefined ||
+        patch.rotation !== undefined ||
+        patch.skewX !== undefined ||
+        patch.skewY !== undefined;
       mutateActiveDoc(
         (doc) => ({
           ...doc,
-          layers: doc.layers.map((l) => (l.id === layerId ? { ...l, ...patch } : l)),
+          layers: doc.layers.map((l) => {
+            if (l.id !== layerId) return l;
+            const isPositionLocked = Boolean(
+              l.locked || l.lockFlags?.all || l.lockFlags?.position
+            );
+            if (hasPositionPatch && isPositionLocked && patch.locked !== false) {
+              const safePatch = { ...patch };
+              delete safePatch.x;
+              delete safePatch.y;
+              delete safePatch.width;
+              delete safePatch.height;
+              delete safePatch.rotation;
+              delete safePatch.skewX;
+              delete safePatch.skewY;
+              return { ...l, ...safePatch };
+            }
+            return { ...l, ...patch };
+          }),
         }),
         pushHist ? 'Update Layer' : undefined
       );
@@ -3589,6 +3638,158 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Flattened all visible layers into Background');
   }, [activeDoc, activePreset, mutateActiveDoc, showToast]);
 
+  const [lastTileReport, setLastTileReport] = useState<TileInvalidationReport | null>(null);
+  const prevLayersRef = useRef<LayerItem[]>([]);
+  useEffect(() => {
+    if (!activeDoc) return;
+    const prev = prevLayersRef.current;
+    if (prev.length > 0 && prev !== activeDoc.layers) {
+      setLastTileReport(
+        computeInvalidatedTiles(prev, activeDoc.layers, activeDoc.width, activeDoc.height, 256)
+      );
+    }
+    prevLayersRef.current = activeDoc.layers;
+  }, [activeDoc?.layers, activeDoc?.width, activeDoc?.height]);
+
+  const stampVisibleLayer = useCallback(async () => {
+    if (!activeDoc) return;
+    const stampCanvas = document.createElement('canvas');
+    await renderDocumentToCanvas(stampCanvas, {
+      originalDataUrl: activeDoc.originalDataUrl,
+      width: activeDoc.width,
+      height: activeDoc.height,
+      activePreset,
+      presetIntensity: activeDoc.presetIntensity,
+      manualAdjustments: activeDoc.manualAdjustments,
+      layers: activeDoc.layers,
+      crop: activeDoc.crop,
+      transform: activeDoc.transform,
+      savedPaths: activeDoc.savedPaths,
+      maxPreviewDim: Math.max(activeDoc.width, activeDoc.height),
+      applyEdits: true,
+    });
+    const stampUrl = stampCanvas.toDataURL('image/png');
+    const id = makeId('layer');
+    mutateActiveDoc(
+      (doc) => ({
+        ...doc,
+        layers: [
+          ...doc.layers,
+          {
+            id,
+            name: 'Stamp Visible',
+            type: 'image',
+            visible: true,
+            locked: false,
+            opacity: 100,
+            fillOpacity: 100,
+            blendMode: 'source-over',
+            rasterDataUrl: stampUrl,
+          },
+        ],
+        selectedLayerId: id,
+      }),
+      'Stamp Visible'
+    );
+    showToast('Stamped visible layers to a new snapshot layer');
+  }, [activeDoc, activePreset, mutateActiveDoc, showToast]);
+
+  const arrangeActiveLayer = useCallback(
+    (direction: LayerArrangeDirection, layerId?: string) => {
+      if (!activeDoc) return;
+      const targetId = layerId ?? activeDoc.selectedLayerId;
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: arrangeLayerOrder(doc.layers, targetId, direction),
+        }),
+        `Arrange Layer (${direction})`
+      );
+      showToast(`Arranged layer: ${direction}`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const addFillLayer = useCallback(
+    (config: FillGeneratorConfig, name?: string) => {
+      if (!activeDoc) return;
+      const id = makeId('layer');
+      const label =
+        name ??
+        (config.kind === 'solid'
+          ? 'Solid Color Fill'
+          : config.kind === 'gradient'
+            ? 'Gradient Fill'
+            : 'Pattern Fill');
+      mutateActiveDoc(
+        (doc) => ({
+          ...doc,
+          layers: [
+            ...doc.layers,
+            {
+              id,
+              name: label,
+              type: 'paint',
+              visible: true,
+              locked: false,
+              opacity: 100,
+              fillOpacity: 100,
+              blendMode: 'source-over',
+              fillGenerator: config,
+            },
+          ],
+          selectedLayerId: id,
+        }),
+        `New Fill Layer: ${label}`
+      );
+      showToast(`Created procedural ${label} layer`);
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
+  const createMaskFromTransparency = useCallback(
+    async (layerId?: string) => {
+      if (!activeDoc) return;
+      const targetId = layerId ?? activeDoc.selectedLayerId;
+      const layer = activeDoc.layers.find((l) => l.id === targetId);
+      if (!layer) return;
+      const srcUrl = layer.rasterDataUrl ?? activeDoc.originalDataUrl;
+      if (!srcUrl) return;
+      try {
+        const img = await loadImageElement(srcUrl);
+        const w = Math.min(256, Math.max(32, img.width || 160));
+        const h = Math.min(256, Math.max(32, img.height || 160));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const maskRgba = extractMaskFromTransparencyRgba(data, w, h);
+        const mImg = ctx.createImageData(w, h);
+        mImg.data.set(maskRgba);
+        ctx.putImageData(mImg, 0, 0);
+        const maskUrl = c.toDataURL('image/png');
+        mutateActiveDoc(
+          (doc) => ({
+            ...doc,
+            layers: doc.layers.map((l) =>
+              l.id === targetId
+                ? { ...l, hasMask: true, maskEnabled: true, maskDataUrl: maskUrl }
+                : l
+            ),
+          }),
+          `Mask from Transparency: ${layer.name}`
+        );
+        showToast(`Created Layer Mask from transparency on "${layer.name}"`);
+      } catch {
+        showToast('Could not extract alpha mask from layer');
+      }
+    },
+    [activeDoc, mutateActiveDoc, showToast]
+  );
+
   // Foreground / Background swatches & Brush actions
   const swapFgBgColors = useCallback(() => {
     setBrushColor(backgroundColor);
@@ -3615,7 +3816,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanW = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(width)));
       const cleanH = Math.max(MIN_DOCUMENT_DIM, Math.min(MAX_DOCUMENT_DIM, Math.round(height)));
       const dataUrl = createBlankDocumentDataUrl(cleanW, cleanH, fillMode, customColor);
-      const doc = createDocumentFromData(name.trim() || 'Untitled.pmaster', dataUrl, cleanW, cleanH);
+      const doc = createDocumentFromData(name.trim() || 'Untitled.pmd', dataUrl, cleanW, cleanH);
       doc.dpi = options?.dpi ?? DEFAULT_DOCUMENT_DPI;
       doc.displayUnit = options?.displayUnit ?? 'px';
       const nextDocs = [...documentsRef.current, doc];
@@ -6830,7 +7031,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const doc: PhotoDocument = {
         id: makeId('doc'),
-        name: `${tpl.name}.pmaster`,
+        name: `${tpl.name}.pmd`,
         originalDataUrl: baseUrl,
         width: tpl.width,
         height: tpl.height,
@@ -7301,6 +7502,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addAdjustmentLayerPreset,
     mergeDownLayer,
     flattenAllLayers,
+    stampVisibleLayer,
+    arrangeActiveLayer,
+    addFillLayer,
+    createMaskFromTransparency,
+    lastTileReport,
     groupSelectedLayer,
     toggleLayerMask,
     invertLayerMask,

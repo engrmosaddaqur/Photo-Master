@@ -1,16 +1,24 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Bandage,
+  Box,
   Brush,
   Camera,
   Check,
   CheckSquare,
+  Code2,
+  Compass,
   Crop,
   Download,
+  Droplets,
   Eraser,
+  FilePlus2,
   Film,
   FolderKanban,
+  FolderOpen,
+  GitBranch,
   Hand,
   History as HistoryIcon,
   Home,
@@ -20,15 +28,21 @@ import {
   Layers,
   LayoutTemplate,
   Magnet,
+  Maximize2,
   Monitor,
   Moon,
   MousePointer,
   PaintBucket,
+  Palette,
+  PenTool,
+  Pencil,
   Pipette,
   Plus,
   Printer,
   Redo2,
+  Ruler,
   Save,
+  Scissors,
   Settings,
   Shapes,
   Share2,
@@ -39,6 +53,7 @@ import {
   SquareDashed,
   Stamp,
   Star,
+  StickyNote,
   Sun,
   Trash2,
   Type,
@@ -54,11 +69,30 @@ import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { translate } from '../i18n/translations';
 import { CanvasStage } from './CanvasStage';
+import { UniversalRibbon } from './UniversalRibbon';
+import { ContextualTaskBar } from './ContextualTaskBar';
+import {
+  AdjustmentStudioModal,
+  AdjustmentStudioTab,
+  FilterStudioModal,
+  FilterStudioTab,
+  GenerativeFillModal,
+} from './PhotoshopWorkflowModals';
+import { FilterGalleryModal } from './FilterGalleryModal';
+import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
+import { LayerEngineModal, LayerEngineTab } from './LayerEngineModal';
+import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
+import { GuidedTourModal } from './GuidedTourModal';
+import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
+import { exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
 import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
 import { HistoryPanel } from '../panels/HistoryPanel';
 import { TimelinePanel } from '../panels/TimelinePanel';
+import { PresetsPanel } from '../panels/PresetsPanel';
+import { ColorPanel, NavigatorPanel, PropertiesPanel } from '../panels/PropertiesHistoryColorPanels';
+import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { AndroidTabId, PresetCategory, ToolId } from '../types/editor';
 
 export const AndroidWorkspace: React.FC = () => {
@@ -116,17 +150,118 @@ export const AndroidWorkspace: React.FC = () => {
     setResolutionModalOpen,
     setSelectAndMaskModalOpen,
     setMultiMergeModalOpen,
+    setNewDocModalOpen,
+    setImageSizeModalOpen,
+    setCanvasSizeModalOpen,
+    setMockup3dModalOpen,
     snapModes,
     setSnapToGuides,
     language,
     showToast,
   } = useEditor();
 
+  type AndroidDrawerTool =
+    | 'none'
+    | 'presets'
+    | 'adjust'
+    | 'layers'
+    | 'properties'
+    | 'color'
+    | 'channels'
+    | 'paths'
+    | 'actions'
+    | 'animate'
+    | 'history'
+    | 'navigator'
+    | 'ai';
+
   const [mobileCat, setMobileCat] = useState<'Favorites' | PresetCategory>('All');
-  const [drawerTool, setDrawerTool] = useState<'none' | 'adjust' | 'layers' | 'history' | 'ai' | 'animate'>('none');
+  const [drawerTool, setDrawerTool] = useState<AndroidDrawerTool>('none');
   const [gallerySelectMode, setGallerySelectMode] = useState(false);
   const [gallerySelectedIds, setGallerySelectedIds] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Full Desktop Studio Modals state (100% parity with Windows version)
+  const [adjStudioOpen, setAdjStudioOpen] = useState(false);
+  const [adjStudioTab, setAdjStudioTab] = useState<AdjustmentStudioTab>('levels');
+  const [filterStudioOpen, setFilterStudioOpen] = useState(false);
+  const [filterStudioTab, setFilterStudioTab] = useState<FilterStudioTab>('gaussian-blur');
+  const [filterGalleryOpen, setFilterGalleryOpen] = useState(false);
+  const [selectStudioOpen, setSelectStudioOpen] = useState(false);
+  const [selectStudioTab, setSelectStudioTab] = useState<SelectStudioTab>('color-range');
+  const [layerEngineOpen, setLayerEngineOpen] = useState(false);
+  const [layerEngineTab, setLayerEngineTab] = useState<LayerEngineTab>('styles');
+  const [genFillOpen, setGenFillOpen] = useState(false);
+  const [genFillMode, setGenFillMode] = useState<'fill' | 'expand'>('fill');
+  const [devPipelineOpen, setDevPipelineOpen] = useState(false);
+  const [devPipelineTab, setDevPipelineTab] = useState<DevPipelineTab>('code');
+  const [guidedTourOpen, setGuidedTourOpen] = useState(false);
+
+  const saveAsLayeredPsd = useCallback(async () => {
+    if (!activeDoc) return;
+    try {
+      const res = await exportDocumentBlob(activeDoc, activePreset, {
+        format: 'psd',
+        quality: 100,
+        targetWidth: activeDoc.width,
+        targetHeight: activeDoc.height,
+        filenameTemplate: '{name}-master',
+        presetName: activePreset?.name,
+        transparentBackground: true,
+      });
+      triggerBlobDownload(res.blob, res.filename);
+      showToast(`Saved layered master "${res.filename}"`);
+    } catch {
+      showToast('Unable to export .PSD file');
+    }
+  }, [activeDoc, activePreset, showToast]);
+
+  useEffect(() => {
+    const onOpenAdj = (e: Event) => {
+      const tab = (e as CustomEvent<AdjustmentStudioTab>).detail ?? 'levels';
+      setAdjStudioTab(tab);
+      setAdjStudioOpen(true);
+    };
+    const onOpenFilter = (e: Event) => {
+      const tab = (e as CustomEvent<FilterStudioTab>).detail ?? 'gaussian-blur';
+      setFilterStudioTab(tab);
+      setFilterStudioOpen(true);
+    };
+    const onOpenGenFill = (e: Event) => {
+      const mode = (e as CustomEvent<'fill' | 'expand'>).detail ?? 'fill';
+      setGenFillMode(mode);
+      setGenFillOpen(true);
+    };
+    const onToggleLayers = () => setDrawerTool((prev) => (prev === 'layers' ? 'none' : 'layers'));
+    const onToggleActions = () => setDrawerTool((prev) => (prev === 'actions' ? 'none' : 'actions'));
+    const onOpenDevPipeline = (e: Event) => {
+      const tab = (e as CustomEvent<DevPipelineTab>).detail ?? 'code';
+      setDevPipelineTab(tab);
+      setDevPipelineOpen(true);
+    };
+    const onOpenFilterGallery = () => setFilterGalleryOpen(true);
+    const onSavePsd = () => {
+      void saveAsLayeredPsd();
+    };
+    window.addEventListener('photomaster-open-adjustment', onOpenAdj);
+    window.addEventListener('photomaster-open-filter', onOpenFilter);
+    window.addEventListener('photomaster-open-genfill', onOpenGenFill);
+    window.addEventListener('photomaster-toggle-layers', onToggleLayers);
+    window.addEventListener('photomaster-toggle-actions', onToggleActions);
+    window.addEventListener('photomaster-open-dev-pipeline', onOpenDevPipeline);
+    window.addEventListener('photomaster-open-filter-gallery', onOpenFilterGallery);
+    window.addEventListener('photomaster-save-psd', onSavePsd);
+    return () => {
+      window.removeEventListener('photomaster-open-adjustment', onOpenAdj);
+      window.removeEventListener('photomaster-open-filter', onOpenFilter);
+      window.removeEventListener('photomaster-open-genfill', onOpenGenFill);
+      window.removeEventListener('photomaster-toggle-layers', onToggleLayers);
+      window.removeEventListener('photomaster-toggle-actions', onToggleActions);
+      window.removeEventListener('photomaster-open-dev-pipeline', onOpenDevPipeline);
+      window.removeEventListener('photomaster-open-filter-gallery', onOpenFilterGallery);
+      window.removeEventListener('photomaster-save-psd', onSavePsd);
+    };
+  }, [saveAsLayeredPsd]);
 
   const carouselPresets = useMemo(() => {
     if (mobileCat === 'Favorites') {
@@ -143,7 +278,47 @@ export const AndroidWorkspace: React.FC = () => {
     setAndroidEditorOpen(true);
   };
 
-  // PHOTO EDITOR VIEW (When a photo is opened on Android/Mobile)
+  const sharedStudioModals = (
+    <>
+      <GuidedTourModal open={guidedTourOpen} onClose={() => setGuidedTourOpen(false)} />
+      <AdjustmentStudioModal
+        open={adjStudioOpen}
+        initialTab={adjStudioTab}
+        onClose={() => setAdjStudioOpen(false)}
+      />
+      <FilterStudioModal
+        open={filterStudioOpen}
+        initialTab={filterStudioTab}
+        onClose={() => setFilterStudioOpen(false)}
+      />
+      <GenerativeFillModal
+        open={genFillOpen}
+        initialMode={genFillMode}
+        onClose={() => setGenFillOpen(false)}
+      />
+      <DevPipelineModal
+        open={devPipelineOpen}
+        initialTab={devPipelineTab}
+        onClose={() => setDevPipelineOpen(false)}
+      />
+      <FilterGalleryModal
+        open={filterGalleryOpen}
+        onClose={() => setFilterGalleryOpen(false)}
+      />
+      <SelectStudioModal
+        open={selectStudioOpen}
+        initialTab={selectStudioTab}
+        onClose={() => setSelectStudioOpen(false)}
+      />
+      <LayerEngineModal
+        open={layerEngineOpen}
+        initialTab={layerEngineTab}
+        onClose={() => setLayerEngineOpen(false)}
+      />
+    </>
+  );
+
+  // PHOTO EDITOR VIEW (Full Windows Desktop feature parity in touch layout)
   if (androidEditorOpen && activeDoc) {
     return (
       <div className="min-h-screen flex flex-col bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
@@ -167,10 +342,19 @@ export const AndroidWorkspace: React.FC = () => {
           <div className="flex items-center gap-1">
             <button
               type="button"
+              onClick={() => setPlatformMode('desktop')}
+              title="Switch to Desktop Studio"
+              aria-label="Switch to Desktop Studio"
+              className="min-w-[36px] min-h-[40px] flex items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              <Monitor className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setSnapToGuides(!snapModes.enabled)}
               aria-label="Toggle Mobile Snap Mode"
               aria-pressed={snapModes.enabled}
-              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors ${
+              className={`min-w-[36px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors ${
                 snapModes.enabled
                   ? 'bg-emerald-500/20 text-emerald-400'
                   : 'text-zinc-400'
@@ -181,7 +365,7 @@ export const AndroidWorkspace: React.FC = () => {
             <button
               onClick={undo}
               disabled={!canUndo}
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
+              className="min-w-[36px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
               aria-label="Undo"
             >
               <Undo2 className="w-4 h-4" />
@@ -189,10 +373,17 @@ export const AndroidWorkspace: React.FC = () => {
             <button
               onClick={redo}
               disabled={!canRedo}
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
+              className="min-w-[36px] min-h-[40px] flex items-center justify-center rounded-xl disabled:opacity-30"
               aria-label="Redo"
             >
               <Redo2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => openUniversalSaveDialog('pmd')}
+              className="min-h-[40px] px-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1"
+              title="Save .pmd to Device"
+            >
+              <Save className="w-3.5 h-3.5" /> .pmd
             </button>
             <button
               onClick={() => setExportModalOpen(true)}
@@ -203,9 +394,32 @@ export const AndroidWorkspace: React.FC = () => {
           </div>
         </header>
 
-        {/* Large Photo Preview */}
+        {/* Universal Grouped Tool Ribbon (exact same 8 tabs & tool groups as Windows Desktop) */}
+        <UniversalRibbon
+          onOpenFile={() => openUniversalOpenDialog('document')}
+          onSavePsd={() => void saveAsLayeredPsd()}
+          onOpenAdjustment={(t) => { setAdjStudioTab(t); setAdjStudioOpen(true); }}
+          onOpenFilterStudio={(t) => { setFilterStudioTab(t); setFilterStudioOpen(true); }}
+          onOpenFilterGallery={() => setFilterGalleryOpen(true)}
+          onOpenSelectStudio={(t) => { setSelectStudioTab(t); setSelectStudioOpen(true); }}
+          onOpenLayerEngine={(t) => { setLayerEngineTab(t); setLayerEngineOpen(true); }}
+          onOpenDevPipeline={(t) => { setDevPipelineTab(t); setDevPipelineOpen(true); }}
+          onOpenGenFill={(m) => { setGenFillMode(m); setGenFillOpen(true); }}
+        />
+
+        {/* Large Photo Preview + Contextual Task Bar */}
         <div className="flex-1 flex flex-col min-h-[42vh] relative">
           <CanvasStage compact />
+          <div className="absolute bottom-2 inset-x-0 z-20 flex justify-center pointer-events-none px-2">
+            <div className="pointer-events-auto max-w-full overflow-x-auto">
+              <ContextualTaskBar
+                onOpenGenerativeFill={(mode) => {
+                  setGenFillMode(mode);
+                  setGenFillOpen(true);
+                }}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Bottom Thumb-Zone Controls */}
@@ -218,17 +432,40 @@ export const AndroidWorkspace: React.FC = () => {
             {([
               ['move', 'Move', <MousePointer className="w-3.5 h-3.5" />],
               ['marquee', 'Marquee', <SquareDashed className="w-3.5 h-3.5" />],
+              ['elliptical-marquee', 'Ellipse', <SquareDashed className="w-3.5 h-3.5" />],
               ['lasso', 'Lasso', <Lasso className="w-3.5 h-3.5" />],
+              ['polygonal-lasso', 'Poly Lasso', <Lasso className="w-3.5 h-3.5" />],
+              ['magnetic-lasso', 'Mag Lasso', <Lasso className="w-3.5 h-3.5" />],
+              ['quick-selection', 'Quick Sel', <Wand2 className="w-3.5 h-3.5" />],
+              ['object-select', 'Object Sel', <MousePointer className="w-3.5 h-3.5" />],
               ['magic-wand', 'Wand', <Wand2 className="w-3.5 h-3.5" />],
               ['crop', 'Crop', <Crop className="w-3.5 h-3.5" />],
+              ['perspective-crop', 'Persp Crop', <Crop className="w-3.5 h-3.5" />],
+              ['slice', 'Slice', <Scissors className="w-3.5 h-3.5" />],
               ['brush', 'Brush', <Brush className="w-3.5 h-3.5" />],
+              ['pencil', 'Pencil', <Pencil className="w-3.5 h-3.5" />],
               ['eraser', 'Eraser', <Eraser className="w-3.5 h-3.5" />],
-              ['healing', 'Heal', <Bandage className="w-3.5 h-3.5" />],
+              ['background-eraser', 'BG Erase', <Eraser className="w-3.5 h-3.5" />],
+              ['magic-eraser', 'Mag Erase', <Eraser className="w-3.5 h-3.5" />],
+              ['remove-tool', 'Remove', <Bandage className="w-3.5 h-3.5" />],
+              ['healing', 'Spot Heal', <Bandage className="w-3.5 h-3.5" />],
+              ['healing-brush', 'Heal Brush', <Bandage className="w-3.5 h-3.5" />],
+              ['patch', 'Patch', <Bandage className="w-3.5 h-3.5" />],
               ['clone-stamp', 'Clone', <Stamp className="w-3.5 h-3.5" />],
+              ['history-brush', 'Hist Brush', <HistoryIcon className="w-3.5 h-3.5" />],
+              ['retouch', 'Blur', <Droplets className="w-3.5 h-3.5" />],
+              ['sharpen', 'Sharpen', <Droplets className="w-3.5 h-3.5" />],
+              ['smudge', 'Smudge', <Droplets className="w-3.5 h-3.5" />],
+              ['dodge-burn', 'Dodge/Burn', <Sun className="w-3.5 h-3.5" />],
               ['gradient', 'Gradient', <PaintBucket className="w-3.5 h-3.5" />],
+              ['paint-bucket', 'Bucket', <PaintBucket className="w-3.5 h-3.5" />],
+              ['pen', 'Pen', <PenTool className="w-3.5 h-3.5" />],
               ['text', 'Text', <Type className="w-3.5 h-3.5" />],
               ['shape', 'Shape', <Shapes className="w-3.5 h-3.5" />],
               ['eyedropper', 'Picker', <Pipette className="w-3.5 h-3.5" />],
+              ['ruler', 'Ruler', <Ruler className="w-3.5 h-3.5" />],
+              ['note', 'Note', <StickyNote className="w-3.5 h-3.5" />],
+              ['count', 'Count', <CheckSquare className="w-3.5 h-3.5" />],
               ['hand', 'Hand', <Hand className="w-3.5 h-3.5" />],
               ['zoom', 'Zoom', <ZoomIn className="w-3.5 h-3.5" />],
             ] as Array<[ToolId, string, React.ReactNode]>).map(([id, label, icon]) => (
@@ -356,10 +593,82 @@ export const AndroidWorkspace: React.FC = () => {
               <SplitSquareHorizontal className="w-3.5 h-3.5" /> Compare
             </button>
             <button
+              onClick={() => openUniversalOpenDialog('document')}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-sky-500" /> Open
+            </button>
+            <button
+              onClick={() => setNewDocModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 text-emerald-500" /> New File
+            </button>
+            <button
+              onClick={() => { setAdjStudioTab('levels'); setAdjStudioOpen(true); }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Sliders className="w-3.5 h-3.5 text-amber-500" /> Adjust Studio
+            </button>
+            <button
+              onClick={() => setFilterGalleryOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-violet-500" /> Filter Gallery
+            </button>
+            <button
+              onClick={() => { setSelectStudioTab('color-range'); setSelectStudioOpen(true); }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Scissors className="w-3.5 h-3.5 text-sky-500" /> Select Studio
+            </button>
+            <button
+              onClick={() => { setLayerEngineTab('styles'); setLayerEngineOpen(true); }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5 text-emerald-500" /> Layer FX
+            </button>
+            <button
+              onClick={() => { setGenFillMode('fill'); setGenFillOpen(true); }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-fuchsia-500" /> Gen Fill
+            </button>
+            <button
+              onClick={() => setImageSizeModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-zinc-400" /> Image Size
+            </button>
+            <button
+              onClick={() => setCanvasSizeModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Crop className="w-3.5 h-3.5 text-zinc-400" /> Canvas Size
+            </button>
+            <button
+              onClick={() => setMockup3dModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Box className="w-3.5 h-3.5 text-sky-500" /> 3D Mockup
+            </button>
+            <button
+              onClick={() => { setDevPipelineTab('code'); setDevPipelineOpen(true); }}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Code2 className="w-3.5 h-3.5 text-emerald-500" /> Dev Pipeline
+            </button>
+            <button
+              onClick={() => void saveAsLayeredPsd()}
+              className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            >
+              <Save className="w-3.5 h-3.5 text-sky-500" /> Save .PSD
+            </button>
+            <button
               onClick={() => openPrintModal(activeDoc ? [activeDoc.id] : [])}
               className="min-h-[40px] px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-xs font-medium flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
-              <Printer className="w-3.5 h-3.5 text-amber-500" /> Print
+              <Printer className="w-3.5 h-3.5 text-amber-500" /> Print Studio
             </button>
             <button
               onClick={saveCurrentProject}
@@ -484,56 +793,40 @@ export const AndroidWorkspace: React.FC = () => {
             })}
           </div>
 
-          {/* Adaptive Tool Drawer Triggers */}
-          <div className="grid grid-cols-5 gap-1 pt-1 border-t border-zinc-200 dark:border-zinc-800">
-            <button
-              onClick={() => setDrawerTool(drawerTool === 'adjust' ? 'none' : 'adjust')}
-              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
-                drawerTool === 'adjust' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" /> Adjust
-            </button>
-            <button
-              onClick={() => setDrawerTool(drawerTool === 'layers' ? 'none' : 'layers')}
-              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
-                drawerTool === 'layers' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" /> Layers
-            </button>
-            <button
-              onClick={() => setDrawerTool(drawerTool === 'animate' ? 'none' : 'animate')}
-              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
-                drawerTool === 'animate' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
-              }`}
-            >
-              <Film className="w-3.5 h-3.5" /> Animate
-            </button>
-            <button
-              onClick={() => setDrawerTool(drawerTool === 'history' ? 'none' : 'history')}
-              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
-                drawerTool === 'history' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
-              }`}
-            >
-              <HistoryIcon className="w-3.5 h-3.5" /> History
-            </button>
-            <button
-              onClick={() => setDrawerTool(drawerTool === 'ai' ? 'none' : 'ai')}
-              className={`min-h-[44px] rounded-xl text-[11px] font-medium flex items-center justify-center gap-1 ${
-                drawerTool === 'ai' ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-100 dark:bg-zinc-800'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" /> AI
-            </button>
+          {/* Adaptive Tool Drawer Triggers (All 12 Windows Desktop Panels) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-zinc-200 dark:border-zinc-800 pb-0.5">
+            {([
+              ['presets', 'Presets', <Sparkles className="w-3.5 h-3.5" />],
+              ['adjust', 'Adjust', <Sliders className="w-3.5 h-3.5" />],
+              ['layers', 'Layers', <Layers className="w-3.5 h-3.5" />],
+              ['properties', 'Props', <SlidersHorizontal className="w-3.5 h-3.5" />],
+              ['color', 'Color', <Palette className="w-3.5 h-3.5" />],
+              ['channels', 'Channels', <ImageIcon className="w-3.5 h-3.5" />],
+              ['paths', 'Paths', <GitBranch className="w-3.5 h-3.5" />],
+              ['actions', 'Actions', <Activity className="w-3.5 h-3.5" />],
+              ['animate', 'Animate', <Film className="w-3.5 h-3.5" />],
+              ['history', 'History', <HistoryIcon className="w-3.5 h-3.5" />],
+              ['navigator', 'Navigator', <Compass className="w-3.5 h-3.5" />],
+              ['ai', 'AI', <Wand2 className="w-3.5 h-3.5" />],
+            ] as Array<[AndroidDrawerTool, string, React.ReactNode]>).map(([id, label, icon]) => (
+              <button
+                key={id}
+                onClick={() => setDrawerTool(drawerTool === id ? 'none' : id)}
+                className={`min-h-[42px] px-3 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                  drawerTool === id ? 'bg-amber-500 text-zinc-950 font-semibold' : 'bg-zinc-100 dark:bg-zinc-800'
+                }`}
+              >
+                {icon} {label}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* Adaptive Bottom Sheet Drawer */}
         {drawerTool !== 'none' && (
-          <div className="fixed inset-x-0 bottom-0 z-40 h-[55vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col studio-sheet-enter">
+          <div className="fixed inset-x-0 bottom-0 z-40 h-[58vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col studio-sheet-enter">
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800">
-              <span className="text-xs font-semibold capitalize">{drawerTool} Tools</span>
+              <span className="text-xs font-semibold capitalize">{drawerTool} Panel</span>
               <button
                 onClick={() => setDrawerTool('none')}
                 className="px-3 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs font-medium"
@@ -541,15 +834,24 @@ export const AndroidWorkspace: React.FC = () => {
                 Done
               </button>
             </div>
-            <div className="flex-1 overflow-hidden">
+            <div className="flex-1 overflow-auto">
+              {drawerTool === 'presets' && <PresetsPanel />}
               {drawerTool === 'adjust' && <AdjustmentsPanel />}
               {drawerTool === 'layers' && <LayersPanel />}
+              {drawerTool === 'properties' && <PropertiesPanel />}
+              {drawerTool === 'color' && <ColorPanel />}
+              {drawerTool === 'channels' && <ChannelsPanel />}
+              {drawerTool === 'paths' && <PathsPanel />}
+              {drawerTool === 'actions' && <ActionsPanel />}
               {drawerTool === 'animate' && <TimelinePanel />}
               {drawerTool === 'history' && <HistoryPanel />}
+              {drawerTool === 'navigator' && <NavigatorPanel />}
               {drawerTool === 'ai' && <AiAssistantPanel />}
             </div>
           </div>
         )}
+
+        {sharedStudioModals}
       </div>
     );
   }
@@ -592,7 +894,7 @@ export const AndroidWorkspace: React.FC = () => {
             <Settings className="w-4 h-4" />
           </button>
           <button
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => openUniversalOpenDialog('document')}
             className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold flex items-center gap-1"
           >
             <Plus className="w-4 h-4" /> Edit Photo
@@ -616,10 +918,22 @@ export const AndroidWorkspace: React.FC = () => {
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => openUniversalOpenDialog('document')}
                     className="min-h-[44px] px-5 rounded-xl bg-amber-500 text-zinc-950 text-sm font-semibold"
                   >
                     Start Editing
+                  </button>
+                  <button
+                    onClick={() => setNewDocModalOpen(true)}
+                    className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-sm font-medium flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FilePlus2 className="w-4 h-4 text-emerald-500" /> New File
+                  </button>
+                  <button
+                    onClick={() => setCameraModalOpen(true)}
+                    className="min-h-[44px] px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 text-sm font-medium flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4 text-sky-500" /> Camera
                   </button>
                   <button
                     onClick={() => openBatchModal(activeDoc ? [`doc-${activeDoc.id}`] : [])}
@@ -1122,7 +1436,7 @@ export const AndroidWorkspace: React.FC = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.pmaster,.psd,.svg,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
+        accept="image/*,.pmd,.pmaster,.psd,.svg,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
         onChange={async (e) => {
           if (e.target.files?.length) {
             await importImageFiles(e.target.files);
@@ -1132,6 +1446,7 @@ export const AndroidWorkspace: React.FC = () => {
         }}
         className="hidden"
       />
+      {sharedStudioModals}
     </div>
   );
 };

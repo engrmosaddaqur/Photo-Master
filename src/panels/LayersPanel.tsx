@@ -1345,7 +1345,15 @@ export const LayersPanel: React.FC = () => {
                     type="button"
                     onClick={() => toggleLayerLock(layer.id)}
                     className="p-0.5 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                    title={layer.locked ? 'Unlock Layer' : 'Lock Layer'}
+                    title={
+                      layer.locked
+                        ? layer.name === 'Background'
+                          ? 'Unlock Background Layer'
+                          : 'Unlock Layer'
+                        : layer.name === 'Background'
+                          ? 'Lock Background Layer'
+                          : 'Lock Layer'
+                    }
                   >
                     {layer.locked ? (
                       <Lock className="w-3 h-3 text-amber-500" />

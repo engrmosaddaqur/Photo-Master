@@ -483,10 +483,11 @@ export function buildBatchDocument(params: {
     : [
         {
           id: baseLayerId,
-          name: 'Original Photo',
+          name: 'Background',
           type: 'image',
           visible: true,
-          locked: false,
+          locked: true,
+          lockFlags: { all: true, position: true },
           opacity: 100,
           blendMode: 'source-over',
         },
@@ -555,14 +556,14 @@ export function buildBatchDocument(params: {
 }
 
 /**
- * Universal file importer for the Batch Studio (supports JPEG/PNG/WebP + RAW, PSD, SVG, .pmaster).
+ * Universal file importer for the Batch Studio (supports JPEG/PNG/WebP + RAW, PSD, SVG, .pmd, .pmaster).
  */
 export async function ingestBatchFiles(files: File[]): Promise<BatchSourceItem[]> {
   const added: BatchSourceItem[] = [];
   for (const file of files) {
     try {
       const lower = file.name.toLowerCase();
-      if (lower.endsWith('.pmaster')) {
+      if (lower.endsWith('.pmd') || lower.endsWith('.pmaster')) {
         const parsed = parsePmasterProject(await file.text());
         const doc: PhotoDocument = {
           ...parsed.document,

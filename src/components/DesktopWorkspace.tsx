@@ -114,6 +114,9 @@ import { exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
 import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
 import { FilterGalleryModal } from './FilterGalleryModal';
 import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
+import { LayerEngineModal, LayerEngineTab } from './LayerEngineModal';
+import { UniversalRibbon } from './UniversalRibbon';
+import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
 import { generateLayerCss, generateLayerSvg } from '../services/devAssetPipeline';
 import {
   createPmPackBundle,
@@ -521,6 +524,9 @@ export const DesktopWorkspace: React.FC = () => {
     modifyActiveSelection,
     saveActiveSelectionChannel,
     loadSavedSelectionChannel,
+    stampVisibleLayer,
+    arrangeActiveLayer,
+    createMaskFromTransparency,
     clipboard,
     copySelectionToClipboard,
     cutSelectionToClipboard,
@@ -656,6 +662,8 @@ export const DesktopWorkspace: React.FC = () => {
   const [filterGalleryOpen, setFilterGalleryOpen] = useState(false);
   const [selectStudioOpen, setSelectStudioOpen] = useState(false);
   const [selectStudioTab, setSelectStudioTab] = useState<SelectStudioTab>('modify');
+  const [layerEngineOpen, setLayerEngineOpen] = useState(false);
+  const [layerEngineTab, setLayerEngineTab] = useState<LayerEngineTab>('styles');
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
@@ -1026,14 +1034,15 @@ export const DesktopWorkspace: React.FC = () => {
     if (menu === 'File') {
       items.push(
         { label: 'New Blank Canvas...', shortcut: 'Ctrl+N', action: () => { setNewDocModalOpen(true); close(); } },
-        { label: 'Open Image, RAW, PSD, SVG or .pmaster...', shortcut: 'Ctrl+O', action: () => { fileInputRef.current?.click(); close(); } },
-        { label: 'Place Embedded / Stack Images...', action: () => { placeLayerInputRef.current?.click(); close(); } },
+        { label: 'Open Image, RAW, PSD, SVG or .pmd...', shortcut: 'Ctrl+O', action: () => { openUniversalOpenDialog('document'); close(); } },
+        { label: 'Place Embedded / Stack Images...', action: () => { openUniversalOpenDialog('layer'); close(); } },
         { label: 'Multi-Photo Merge (HDR / Pano / Focus)...', action: () => { setMultiMergeModalOpen(true); close(); } },
         { label: 'Import Video / Cinemagraph Layers...', action: () => { setVideoExtractModalOpen(true); close(); } },
         { label: 'Capture from Camera...', action: () => { setCameraModalOpen(true); close(); } },
         { label: 'Batch Process Photos...', dividerBefore: true, action: () => { openBatchModal(); close(); } },
         { label: 'Browse Templates Studio...', action: () => { setShowTemplatesDrawer(true); close(); } },
         { label: 'Save Project Locally', shortcut: 'Ctrl+S', dividerBefore: true, action: () => { saveCurrentProject(); close(); } },
+        { label: 'Save As (.pmd Project)...', action: () => { openUniversalSaveDialog('pmd'); close(); } },
         { label: 'Save As (.PSD Master)...', shortcut: 'Shift+Ctrl+S', action: () => { void saveAsLayeredPsd(); close(); } },
         { label: 'Export Offline Bundle (.pmpack)...', action: () => {
           const bundle = createPmPackBundle({
@@ -1126,16 +1135,25 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Place & Stack Images...', dividerBefore: true, action: () => { placeLayerInputRef.current?.click(); close(); } },
         { label: 'New Paint Layer', action: () => { addLayer('paint'); setRightPanelTab('layers'); close(); } },
         { label: 'New Text Layer', action: () => { addLayer('text', { textContent: 'PHOTO MASTER', textColor: '#ffffff', fontSize: 48, x: 0.5, y: 0.8 }); close(); } },
+        { label: 'New Fill Layer (Solid / Gradient / Pattern)...', action: () => { setLayerEngineTab('fill'); setLayerEngineOpen(true); close(); } },
         { label: 'New Adjustment Layer: Curves', action: () => { addAdjustmentLayerPreset('curves'); setRightPanelTab('properties'); close(); } },
         { label: 'New Adjustment Layer: Levels', action: () => { addAdjustmentLayerPreset('levels'); setRightPanelTab('properties'); close(); } },
         { label: 'New Adjustment Layer: Hue/Saturation', action: () => { addAdjustmentLayerPreset('hue-sat'); setRightPanelTab('properties'); close(); } },
         { label: 'New Adjustment Layer: Black & White', action: () => { addAdjustmentLayerPreset('bw'); setRightPanelTab('properties'); close(); } },
+        { label: 'Layer Style (FX) & Fill vs Opacity...', dividerBefore: true, action: () => { setLayerEngineTab('styles'); setLayerEngineOpen(true); close(); } },
+        { label: 'Group, Vector Mask & Lock Options...', action: () => { setLayerEngineTab('masks-locks'); setLayerEngineOpen(true); close(); } },
+        { label: 'Layer Mask: Create from Transparency', action: () => { void createMaskFromTransparency(); close(); } },
         { label: 'Duplicate Active Layer', shortcut: 'Ctrl+J', dividerBefore: true, action: () => { if (activeDoc) duplicateLayer(activeDoc.selectedLayerId); close(); } },
+        { label: 'Smart Objects (Convert / Replace / Export)...', action: () => { setLayerEngineTab('smart'); setLayerEngineOpen(true); close(); } },
         { label: 'Convert to Smart Object', action: () => { if (activeDoc) convertLayerToSmartObject(activeDoc.selectedLayerId); close(); } },
         { label: 'Create / Release Clipping Mask', action: () => { if (activeDoc) toggleClippingMask(activeDoc.selectedLayerId); close(); } },
         { label: 'Invert Layer Mask', shortcut: 'Ctrl+I', action: () => { invertLayerMask(); close(); } },
         { label: 'Group Active Layer', shortcut: 'Ctrl+G', action: () => { groupSelectedLayer(); close(); } },
+        { label: 'Arrange: Bring Forward', shortcut: 'Ctrl+]', dividerBefore: true, action: () => { arrangeActiveLayer('forward'); close(); } },
+        { label: 'Arrange: Send Backward', shortcut: 'Ctrl+[', action: () => { arrangeActiveLayer('backward'); close(); } },
+        { label: 'Scene Graph & Dirty Tile Monitor...', action: () => { setLayerEngineTab('tree'); setLayerEngineOpen(true); close(); } },
         { label: 'Merge Down', shortcut: 'Ctrl+E', dividerBefore: true, action: () => { if (activeDoc) mergeDownLayer(activeDoc.selectedLayerId); close(); } },
+        { label: 'Stamp Visible', shortcut: 'Ctrl+Alt+Shift+E', action: () => { void stampVisibleLayer(); close(); } },
         { label: 'Flatten Image', action: () => { flattenAllLayers(); close(); } },
         { label: 'Auto-Blend Stacked Layers', action: () => { autoBlendLayers(); setRightPanelTab('layers'); close(); } },
         { label: 'Frequency Separation (Tone + Texture)', action: () => { void runFrequencySeparation(); setRightPanelTab('layers'); close(); } },
@@ -1416,14 +1434,11 @@ export const DesktopWorkspace: React.FC = () => {
               alt="PHOTO MASTER"
               className="w-4 h-4 rounded-xs object-cover"
             />
-            <span className="font-display font-bold text-[11px] tracking-wider hidden sm:inline whitespace-nowrap">
-              Ps
-            </span>
           </div>
 
           <div className="flex items-center gap-0.5 overflow-x-auto">
             {(
-              ['File', 'Edit', 'Image', 'Layer', 'Select', 'Filter', 'Presets', 'AI Studio', 'View', 'Window', 'Help'] as MenuName[]
+              ['File', 'Edit', 'View', 'Image', 'Layer', 'Select', 'Filter', 'Presets', 'AI Studio', 'Window', 'Help'] as MenuName[]
             ).map((menu) => (
               <button
                 key={menu}
@@ -1698,6 +1713,21 @@ export const DesktopWorkspace: React.FC = () => {
           </div>
         </div>
       </nav>
+
+      {/* 1.5 UNIVERSAL GROUPED TOOL RIBBON */}
+      {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
+        <UniversalRibbon
+          onOpenFile={() => openUniversalOpenDialog('document')}
+          onSavePsd={() => void saveAsLayeredPsd()}
+          onOpenAdjustment={(t) => { setAdjStudioTab(t); setAdjStudioOpen(true); }}
+          onOpenFilterStudio={(t) => { setFilterStudioTab(t); setFilterStudioOpen(true); }}
+          onOpenFilterGallery={() => setFilterGalleryOpen(true)}
+          onOpenSelectStudio={(t) => { setSelectStudioTab(t); setSelectStudioOpen(true); }}
+          onOpenLayerEngine={(t) => { setLayerEngineTab(t); setLayerEngineOpen(true); }}
+          onOpenDevPipeline={(t) => { setDevPipelineTab(t); setDevPipelineOpen(true); }}
+          onOpenGenFill={(m) => { setGenFillMode(m); setGenFillOpen(true); }}
+        />
+      )}
 
       {/* 2. PHOTOSHOP TOOL OPTIONS BAR (UI2 Editor Mode) */}
       {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
@@ -3448,7 +3478,7 @@ export const DesktopWorkspace: React.FC = () => {
 
       {/* 3. MAIN WORKSPACE AREA: UI1 (No File Opened / Home) OR UI2 (Editor Workspace) */}
       {!activeDoc || showHomeScreen ? (
-        <HomeScreen onOpenFileDialog={() => fileInputRef.current?.click()} />
+        <HomeScreen onOpenFileDialog={() => openUniversalOpenDialog('document')} />
       ) : (
       <div
         ref={workspaceContainerRef}
@@ -4714,7 +4744,7 @@ export const DesktopWorkspace: React.FC = () => {
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.pmaster,.psd,.svg,.dxf,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
+        accept="image/*,.pmd,.pmaster,.psd,.svg,.dxf,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.pmsync"
         onChange={(e) => {
           if (e.target.files?.length) importImageFiles(e.target.files);
           e.target.value = '';
@@ -4812,6 +4842,11 @@ export const DesktopWorkspace: React.FC = () => {
         open={selectStudioOpen}
         initialTab={selectStudioTab}
         onClose={() => setSelectStudioOpen(false)}
+      />
+      <LayerEngineModal
+        open={layerEngineOpen}
+        initialTab={layerEngineTab}
+        onClose={() => setLayerEngineOpen(false)}
       />
     </div>
   );

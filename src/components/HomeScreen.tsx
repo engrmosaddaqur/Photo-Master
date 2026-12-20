@@ -227,7 +227,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
       {isDragOver && (
         <div className="absolute inset-4 z-30 rounded-lg border-2 border-dashed border-sky-500 bg-sky-500/10 flex flex-col items-center justify-center gap-2 pointer-events-none">
           <Upload className="w-7 h-7 text-sky-400" />
-          <span className="text-sm font-medium text-sky-500">Drop image or .pmaster project to open in workspace</span>
+          <span className="text-sm font-medium text-sky-500">Drop image or .pmd project to open in workspace</span>
         </div>
       )}
 
@@ -411,7 +411,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
 
         <div className="mt-auto pt-4 border-t border-zinc-200 dark:border-[#323237]">
           <div className="px-2 text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            Drag & drop PNG, JPG, SVG, or <span className="font-mono-nums">.pmaster</span> files anywhere here to start editing.
+            Drag & drop PNG, JPG, SVG, or <span className="font-mono-nums">.pmd</span> files anywhere here to start editing.
           </div>
         </div>
       </aside>
@@ -457,7 +457,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                             src={sample.url}
                             alt={tut.title}
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                            className={`w-full h-full object-cover ${tut.sampleIndex === 0 ? 'object-[50%_22%]' : ''} group-hover:scale-[1.03] transition-transform duration-300`}
                           />
                         </div>
                         <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">

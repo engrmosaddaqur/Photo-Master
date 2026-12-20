@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useEditor } from '../state/EditorContext';
 import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { ToolId } from '../types/editor';
+import { openUniversalOpenDialog } from './UniversalFileDialog';
 
 export interface ShortcutDefinition {
   id: string;
@@ -35,6 +36,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'paste-in-place', keys: ['Ctrl / Cmd', 'Shift', 'V'], action: 'Paste in Place', description: 'Paste clipboard pixels at their exact source coordinates', category: 'Editing & History' },
   { id: 'reset-all', keys: ['Shift', 'Backspace'], action: 'Reset All Edits', description: 'Revert all adjustments to original while keeping history', category: 'Editing & History' },
   { id: 'new-doc', keys: ['Ctrl / Cmd', 'N'], action: 'New Blank Document', description: 'Create a new blank multi-layer canvas', category: 'Editing & History' },
+  { id: 'open-file', keys: ['Ctrl / Cmd', 'O'], action: 'Open from Device', description: 'Open images, RAW, PSD, SVG, or .pmd projects from device', category: 'Editing & History' },
   { id: 'save', keys: ['Ctrl / Cmd', 'S'], action: 'Save Project', description: 'Save current document locally with layers & presets', category: 'Editing & History' },
   { id: 'save-as-psd', keys: ['Ctrl / Cmd', 'Shift', 'S'], action: 'Save As (.PSD Master)', description: 'Download layered .PSD master file with all layers intact', category: 'Editing & History' },
   { id: 'print', keys: ['Ctrl / Cmd', 'P'], action: 'Print & Prepress Studio', description: 'Configure paper size, contact sheet grid, ICC color & print or export PDF', category: 'Editing & History' },
@@ -82,6 +84,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'invert-mask', keys: ['Ctrl / Cmd', 'I'], action: 'Invert Layer Mask', description: 'Invert active layer mask reveal/hide areas', category: 'Selection & Crop' },
   { id: 'copy-layer', keys: ['Ctrl / Cmd', 'J'], action: 'Layer via Copy', description: 'Lift active selection into a new image layer', category: 'Selection & Crop' },
   { id: 'cut-layer', keys: ['Ctrl / Cmd', 'Shift', 'J'], action: 'Layer via Cut', description: 'Cut active selection into a new layer and clear source', category: 'Selection & Crop' },
+  { id: 'stamp-visible', keys: ['Ctrl / Cmd', 'Alt', 'Shift', 'E'], action: 'Stamp Visible', description: 'Composite all visible layers to a new snapshot layer', category: 'Selection & Crop' },
   { id: 'clear-selection', keys: ['Del / Backspace'], action: 'Clear Selection Pixels', description: 'Delete selected pixels on active layer', category: 'Selection & Crop' },
   { id: 'fill-fg', keys: ['Alt', 'Backspace'], action: 'Fill Foreground Color', description: 'Fill active selection or canvas with foreground color', category: 'Selection & Crop' },
   { id: 'fill-bg', keys: ['Ctrl / Cmd', 'Backspace'], action: 'Fill Background Color', description: 'Fill active selection or canvas with background color', category: 'Selection & Crop' },
@@ -153,6 +156,7 @@ export interface ShortcutMatchResult {
     | 'clear-selection-pixels'
     | 'fill-foreground'
     | 'fill-background'
+    | 'open-file'
     | 'export'
     | 'print'
     | 'save'
@@ -175,6 +179,9 @@ export interface ShortcutMatchResult {
     | 'select-and-mask'
     | 'copy-selection-layer'
     | 'cut-selection-layer'
+    | 'stamp-visible'
+    | 'arrange-forward'
+    | 'arrange-backward'
     | 'toggle-rulers'
     | 'swap-colors'
     | 'reset-colors'
@@ -240,7 +247,13 @@ export function resolveKeyboardShortcut(params: {
   if (mod && lower === 'y') {
     return { handled: true, action: 'redo' };
   }
-  if (mod && lower === 'e') {
+  if (mod && altKey && shiftKey && lower === 'e') {
+    return { handled: true, action: 'stamp-visible' };
+  }
+  if (mod && !shiftKey && !altKey && lower === 'o') {
+    return { handled: true, action: 'open-file' };
+  }
+  if (mod && !shiftKey && !altKey && lower === 'e') {
     return { handled: true, action: 'export' };
   }
   if (mod && !shiftKey && lower === 'p') {
@@ -302,6 +315,12 @@ export function resolveKeyboardShortcut(params: {
   }
   if (mod && !shiftKey && lower === 'j') {
     return { handled: true, action: 'copy-selection-layer' };
+  }
+  if (mod && !shiftKey && key === ']') {
+    return { handled: true, action: 'arrange-forward' };
+  }
+  if (mod && !shiftKey && key === '[') {
+    return { handled: true, action: 'arrange-backward' };
   }
   if (mod && altKey && !shiftKey && lower === 'r') {
     return { handled: true, action: 'select-and-mask' };
@@ -507,6 +526,8 @@ export const GlobalShortcuts: React.FC = () => {
     selection,
     setSelection,
     reselectLastSelection,
+    stampVisibleLayer,
+    arrangeActiveLayer,
     workflowModalType,
     setWorkflowModalType,
     aboutModalOpen,
@@ -598,6 +619,9 @@ export const GlobalShortcuts: React.FC = () => {
             resetAllEdits();
           }
           break;
+        case 'open-file':
+          openUniversalOpenDialog('document');
+          break;
         case 'export':
           setExportModalOpen(true);
           break;
@@ -662,6 +686,15 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         case 'copy-selection-layer':
           void copySelectionToLayer();
+          break;
+        case 'stamp-visible':
+          void stampVisibleLayer();
+          break;
+        case 'arrange-forward':
+          arrangeActiveLayer('forward');
+          break;
+        case 'arrange-backward':
+          arrangeActiveLayer('backward');
           break;
         case 'cut-selection-layer':
           void cutSelectionToLayer();
@@ -841,6 +874,8 @@ export const GlobalShortcuts: React.FC = () => {
               if (
                 sel &&
                 !sel.locked &&
+                !sel.lockFlags?.all &&
+                !sel.lockFlags?.position &&
                 (sel.type === 'text' ||
                   sel.type === 'shape' ||
                   sel.type === 'image' ||
@@ -899,7 +934,9 @@ export const GlobalShortcuts: React.FC = () => {
     printModalOpen,
     quickMaskMode,
     redo,
+    arrangeActiveLayer,
     reselectLastSelection,
+    stampVisibleLayer,
     resetAllEdits,
     resetFgBgColors,
     resolutionModalOpen,

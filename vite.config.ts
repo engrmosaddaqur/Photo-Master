@@ -53,7 +53,7 @@ export default defineConfig(() => {
             {
               action: '/',
               accept: {
-                'application/x-photomaster-project': ['.pmaster'],
+                'application/x-photomaster-project': ['.pmd', '.pmaster'],
                 'image/vnd.adobe.photoshop': ['.psd'],
               },
             },
@@ -69,7 +69,7 @@ export default defineConfig(() => {
               files: [
                 {
                   name: 'media',
-                  accept: ['image/*', '.pmaster', '.psd'],
+                  accept: ['image/*', '.pmd', '.pmaster', '.psd'],
                 },
               ],
             },

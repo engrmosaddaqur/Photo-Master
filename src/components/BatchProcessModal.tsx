@@ -592,7 +592,7 @@ export const BatchProcessModal: React.FC = () => {
       setFocusedItemId(added[0].id);
       showToast(`Added ${added.length} file${added.length > 1 ? 's' : ''} to batch queue`);
     } else {
-      showToast('No supported image, RAW, PSD, SVG, or .pmaster files found');
+      showToast('No supported image, RAW, PSD, SVG, or .pmd files found');
     }
   };
 
@@ -1096,7 +1096,7 @@ export const BatchProcessModal: React.FC = () => {
                   })}
                   {filteredPool.length === 0 && (
                     <div className="col-span-full py-10 text-center text-xs text-zinc-500">
-                      No queued photos match your current filter. Click &ldquo;Add Files&rdquo; to import JPG, PNG, RAW, PSD, SVG, or .pmaster files.
+                      No queued photos match your current filter. Click &ldquo;Add Files&rdquo; to import JPG, PNG, RAW, PSD, SVG, or .pmd files.
                     </div>
                   )}
                 </div>
@@ -2090,7 +2090,7 @@ export const BatchProcessModal: React.FC = () => {
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.psd,.svg,.pmaster"
+          accept="image/*,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.srw,.pef,.psd,.svg,.pmd,.pmaster"
           onChange={(e) => {
             handleAddFiles(e.target.files);
             e.target.value = '';

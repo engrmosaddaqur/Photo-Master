@@ -885,6 +885,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     }
 
     if (activeTool === 'move' && selectedLayer) {
+      if (selectedLayer.locked || selectedLayer.lockFlags?.all || selectedLayer.lockFlags?.position) {
+        showToast(
+          selectedLayer.name === 'Background'
+            ? 'Background layer is locked — unlock it in Layers to move.'
+            : `"${selectedLayer.name}" is locked — unlock it in Layers to move.`
+        );
+        return;
+      }
       dragModeRef.current = 'move-layer';
       dragStartRef.current = {
         clientX: e.clientX,
@@ -1175,6 +1183,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     }
 
     if (dragModeRef.current === 'move-layer' && selectedLayer && activeDoc) {
+      if (selectedLayer.locked || selectedLayer.lockFlags?.all || selectedLayer.lockFlags?.position) {
+        dragModeRef.current = null;
+        return;
+      }
       const dx = norm.x - dragStartRef.current.normX;
       const dy = norm.y - dragStartRef.current.normY;
       const rawX = dragStartRef.current.layerX + dx;
@@ -1917,7 +1929,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
               e.stopPropagation();
               selectLayer(selectedLayer.id);
             }}
-            className="pointer-events-none absolute border-2 border-sky-400"
+            className={`pointer-events-none absolute border-2 ${
+              selectedLayer.locked || selectedLayer.lockFlags?.all || selectedLayer.lockFlags?.position
+                ? 'border-dashed border-amber-400/90'
+                : 'border-sky-400'
+            }`}
             style={{
               left: `${(selectedLayer.x ?? 0) * 100}%`,
               top: `${(selectedLayer.y ?? 0) * 100}%`,

@@ -85,12 +85,16 @@ import {
   recommendPresetsOffline,
 } from '../preset-engine/analyzer';
 import {
+  DEFAULT_PROJECT_EXTENSION,
   encodeVectorPrintPdf,
   formatExportFilename,
+  isPmdProjectFilename,
   parsePmasterProject,
+  parsePmdProject,
   parsePresetPackage,
   sanitizeLayerExportFilename,
   serializePmasterProject,
+  serializePmdProject,
   serializePresetPackage,
 } from '../export/exporter';
 import { LayerItem, PhotoDocument } from '../types/editor';
@@ -318,8 +322,18 @@ describe('Smart Auto-Enhance & Recommend a Preset for My Photo', () => {
   });
 });
 
-describe('.pmaster Project & Custom Preset Serialization', () => {
-  it('saves and reopens a .pmaster project preserving layers, preset, and original image', () => {
+describe('.pmd Project & Custom Preset Serialization', () => {
+  it('uses .pmd as default extension and accepts both .pmd and legacy .pmaster files', () => {
+    expect(DEFAULT_PROJECT_EXTENSION).toBe('.pmd');
+    expect(isPmdProjectFilename('portrait.pmd')).toBe(true);
+    expect(isPmdProjectFilename('PORTRAIT.PMD')).toBe(true);
+    expect(isPmdProjectFilename('legacy.pmaster')).toBe(true);
+    expect(isPmdProjectFilename('photo.jpg')).toBe(false);
+    expect(parsePmdProject).toBe(parsePmasterProject);
+    expect(serializePmdProject).toBe(serializePmasterProject);
+  });
+
+  it('saves and reopens a .pmd project preserving layers, preset, and original image', () => {
     const doc: PhotoDocument = {
       id: 'doc-1',
       name: 'alpine-test.jpg',
