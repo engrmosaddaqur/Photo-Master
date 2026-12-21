@@ -100,6 +100,7 @@ import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
+import { formatRulerCoord } from '../services/rulerEngine';
 import { HomeScreen } from './HomeScreen';
 import { GuidedTourModal } from './GuidedTourModal';
 import {
@@ -729,6 +730,30 @@ export const DesktopWorkspace: React.FC = () => {
   const [dynamicsAnchor, setDynamicsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [brushDynamicsOpen, setBrushDynamicsOpen] = useState(false);
   const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, string>>({});
+  const [rulerReadout, setRulerReadout] = useState<{
+    dx: number;
+    dy: number;
+    distance: number;
+    angle: number;
+  } | null>(null);
+  const [guidesLockedUI, setGuidesLockedUI] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onRuler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ dx: number; dy: number; distance: number; angle: number } | null>).detail;
+      setRulerReadout(detail ?? null);
+    };
+    const onLock = (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      setGuidesLockedUI(Boolean(detail));
+    };
+    window.addEventListener('photomaster-ruler-sync', onRuler);
+    window.addEventListener('photomaster-guides-lock-sync', onLock);
+    return () => {
+      window.removeEventListener('photomaster-ruler-sync', onRuler);
+      window.removeEventListener('photomaster-guides-lock-sync', onLock);
+    };
+  }, []);
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
   const [guidedTourOpen, setGuidedTourOpen] = useState(false);
   const [adjStudioOpen, setAdjStudioOpen] = useState(false);
@@ -1349,7 +1374,10 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Snap: Quadrant', checked: snapModes.quadrant, action: () => { toggleSnapModeFlag('quadrant'); close(); } },
         { label: 'Snap: Polar Tracking', checked: snapModes.polar, action: () => { toggleSnapModeFlag('polar'); close(); } },
         { label: 'Snap: Smart Spacing', checked: snapModes.smartSpacing, action: () => { toggleSnapModeFlag('smartSpacing'); close(); } },
-        { label: 'Add Horizontal Reference (50%)', dividerBefore: true, action: () => { addCanvasGuide('h', 0.5); close(); } },
+        { label: 'New Guide...', dividerBefore: true, action: () => { window.dispatchEvent(new CustomEvent('photomaster-open-new-guide')); close(); } },
+        { label: 'Lock Guides', checked: guidesLockedUI, action: () => { window.dispatchEvent(new CustomEvent('photomaster-toggle-guides-lock')); close(); } },
+        { label: 'Reset Ruler Origin (0,0)', action: () => { window.dispatchEvent(new CustomEvent('photomaster-reset-ruler-origin')); close(); } },
+        { label: 'Add Horizontal Reference (50%)', action: () => { addCanvasGuide('h', 0.5); close(); } },
         { label: 'Add Vertical Reference (50%)', action: () => { addCanvasGuide('v', 0.5); close(); } },
         { label: 'Clear All Reference Guides', action: () => { clearCanvasGuides(); close(); } },
         { label: 'Layout Guides & Breakpoints...', action: () => { setDevPipelineTab('guides'); setDevPipelineOpen(true); close(); } },
@@ -3199,10 +3227,30 @@ export const DesktopWorkspace: React.FC = () => {
             )}
 
             {activeTool === 'ruler' && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-zinc-500 whitespace-nowrap hidden md:inline">
-                  Drag across canvas to measure
-                </span>
+              <div className="flex items-center gap-2">
+                {rulerReadout && activeDoc ? (
+                  <div className="flex items-center gap-2 px-2 py-0.5 rounded bg-zinc-200/70 dark:bg-[#2a2a2e] text-[10px] font-mono-nums text-zinc-700 dark:text-zinc-200 whitespace-nowrap">
+                    <span>
+                      <strong className="text-amber-400">L1:</strong>{' '}
+                      {formatRulerCoord(rulerReadout.distance, activeDoc.displayUnit ?? 'px', activeDoc.dpi ?? 300)}
+                    </span>
+                    <span>
+                      <strong className="text-zinc-400">W:</strong>{' '}
+                      {formatRulerCoord(rulerReadout.dx, activeDoc.displayUnit ?? 'px', activeDoc.dpi ?? 300)}
+                    </span>
+                    <span>
+                      <strong className="text-zinc-400">H:</strong>{' '}
+                      {formatRulerCoord(rulerReadout.dy, activeDoc.displayUnit ?? 'px', activeDoc.dpi ?? 300)}
+                    </span>
+                    <span>
+                      <strong className="text-zinc-400">∠:</strong> {rulerReadout.angle.toFixed(1)}°
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-[11px] text-zinc-500 whitespace-nowrap hidden md:inline">
+                    Drag to measure (Shift = 45°)
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => window.dispatchEvent(new CustomEvent('photomaster-straighten-from-ruler'))}

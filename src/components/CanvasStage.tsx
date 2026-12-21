@@ -20,6 +20,15 @@ import { buildSliceHtmlManifest } from '../services/devAssetPipeline';
 import { triggerBlobDownload } from '../export/exporter';
 import { planVisibleTiles } from '../layers/tiledPyramid';
 import { VertexPathEditor } from './canvas/VertexPathEditor';
+import { CanvasMetrics, CanvasRulers } from './canvas/CanvasRulers';
+import { NewGuideModal } from './canvas/NewGuideModal';
+import {
+  constrainRulerAngle,
+  formatRulerCoord,
+  RULER_UNIT_CYCLE,
+  RulerOrigin,
+  snapNormToRulerTick,
+} from '../services/rulerEngine';
 import { DocumentUnit, LayerItem, PerspectiveQuad, SelectionRect } from '../types/editor';
 
 export interface CanvasStageProps {
@@ -78,7 +87,7 @@ function shiftHexHue(hex: string, deg: number): string {
   return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
 }
 
-const UNIT_CYCLE: DocumentUnit[] = ['px', 'pt', 'mm', 'in'];
+const UNIT_CYCLE: DocumentUnit[] = RULER_UNIT_CYCLE;
 
 interface CountMarker {
   id: string;
@@ -162,9 +171,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     splitPosition,
     setSplitPosition,
     showRulers,
+    setShowRulers,
     showGrid,
     snapModes,
+    toggleSnapModeFlag,
     addCanvasGuide,
+    updateCanvasGuide,
+    removeCanvasGuide,
+    clearCanvasGuides,
     setActiveDocumentUnit,
     channelVisibility,
     proofProfile,
@@ -234,6 +248,36 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
   const [cadHeightPx, setCadHeightPx] = useState<number>(180);
   const [cadAngleDeg, setCadAngleDeg] = useState<number>(0);
   const [rulerLine, setRulerLine] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [rulerOrigin, setRulerOrigin] = useState<RulerOrigin>({ x: 0, y: 0 });
+  const [guidesLocked, setGuidesLocked] = useState<boolean>(false);
+  const [cursorScreen, setCursorScreen] = useState<{ x: number; y: number } | null>(null);
+  const [canvasMetrics, setCanvasMetrics] = useState<CanvasMetrics>({
+    viewportW: 800,
+    viewportH: 600,
+    canvasLeft: 100,
+    canvasTop: 60,
+    canvasWidth: 600,
+    canvasHeight: 480,
+  });
+  const [newGuideModal, setNewGuideModal] = useState<{
+    open: boolean;
+    axis: 'h' | 'v';
+    norm: number;
+    editingGuideId: string | null;
+  }>({ open: false, axis: 'v', norm: 0.5, editingGuideId: null });
+  const [draggingGuide, setDraggingGuide] = useState<{
+    id: string;
+    axis: 'h' | 'v';
+    norm: number;
+    outside: boolean;
+  } | null>(null);
+  const [guideMenu, setGuideMenu] = useState<{
+    x: number;
+    y: number;
+    id: string;
+    axis: 'h' | 'v';
+    norm: number;
+  } | null>(null);
   const [sliceRects, setSliceRects] = useState<Array<{ id: string; x: number; y: number; w: number; h: number }>>([]);
 
   useEffect(() => {
@@ -293,6 +337,70 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     window.dispatchEvent(new CustomEvent('photomaster-notes-sync', { detail: notePins }));
   }, [notePins]);
 
+  // Reset custom ruler origin when switching documents
+  useEffect(() => {
+    setRulerOrigin({ x: 0, y: 0 });
+  }, [activeDoc?.id]);
+
+  // Measure viewport & rendered canvas bounding box for zoom/pan-synced rulers
+  const measureCanvasMetrics = useCallback(() => {
+    const vp = viewportRef.current;
+    const cv = canvasRef.current;
+    if (!vp) return;
+    const vpRect = vp.getBoundingClientRect();
+    if (!cv) {
+      setCanvasMetrics((prev) => ({
+        ...prev,
+        viewportW: vpRect.width || prev.viewportW,
+        viewportH: vpRect.height || prev.viewportH,
+      }));
+      return;
+    }
+    const cvRect = cv.getBoundingClientRect();
+    setCanvasMetrics({
+      viewportW: vpRect.width || 800,
+      viewportH: vpRect.height || 600,
+      canvasLeft: cvRect.left - vpRect.left,
+      canvasTop: cvRect.top - vpRect.top,
+      canvasWidth: cvRect.width || activeDoc?.width || 600,
+      canvasHeight: cvRect.height || activeDoc?.height || 480,
+    });
+  }, [activeDoc?.width, activeDoc?.height]);
+
+  useEffect(() => {
+    measureCanvasMetrics();
+    const raf = window.requestAnimationFrame(measureCanvasMetrics);
+    const vp = viewportRef.current;
+    const cv = canvasRef.current;
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => measureCanvasMetrics());
+      if (vp) observer.observe(vp);
+      if (cv) observer.observe(cv);
+    }
+    window.addEventListener('resize', measureCanvasMetrics);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener('resize', measureCanvasMetrics);
+    };
+  }, [measureCanvasMetrics, zoom, pan.x, pan.y, showRulers, compact, activeDoc?.id]);
+
+  // Close guide context menu on outside pointerdown or Escape
+  useEffect(() => {
+    if (!guideMenu) return;
+    const onDown = () => setGuideMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGuideMenu(null);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [guideMenu]);
+
   useEffect(() => {
     if (!activeDoc || !rulerLine) {
       window.dispatchEvent(new CustomEvent('photomaster-ruler-sync', { detail: null }));
@@ -303,14 +411,20 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     window.dispatchEvent(
       new CustomEvent('photomaster-ruler-sync', {
         detail: {
+          x0: (rulerLine.x0 - rulerOrigin.x) * activeDoc.width,
+          y0: (rulerLine.y0 - rulerOrigin.y) * activeDoc.height,
+          x1: (rulerLine.x1 - rulerOrigin.x) * activeDoc.width,
+          y1: (rulerLine.y1 - rulerOrigin.y) * activeDoc.height,
           dx: dxPx,
           dy: dyPx,
           distance: Math.hypot(dxPx, dyPx),
           angle: (Math.atan2(dyPx, dxPx) * 180) / Math.PI,
+          unit: activeDoc.displayUnit ?? 'px',
+          dpi: activeDoc.dpi ?? 300,
         },
       })
     );
-  }, [activeDoc, rulerLine]);
+  }, [activeDoc, rulerLine, rulerOrigin]);
 
   useEffect(() => {
     const onClearNotes = () => {
@@ -360,6 +474,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
         showToast(`Straightened canvas by ${clamped}°`);
       }
     };
+    const onOpenNewGuide = () => {
+      setNewGuideModal({ open: true, axis: 'v', norm: 0.5, editingGuideId: null });
+    };
+    const onResetOrigin = () => {
+      setRulerOrigin({ x: 0, y: 0 });
+      showToast('Ruler origin reset to (0, 0)');
+    };
+    const onToggleGuidesLock = () => {
+      setGuidesLocked((prev) => {
+        const next = !prev;
+        showToast(next ? 'Guides locked' : 'Guides unlocked');
+        window.dispatchEvent(new CustomEvent('photomaster-guides-lock-sync', { detail: next }));
+        return next;
+      });
+    };
     window.addEventListener('photomaster-clear-notes', onClearNotes);
     window.addEventListener('photomaster-request-notes', onRequestNotes);
     window.addEventListener('photomaster-update-note', onUpdateNote);
@@ -368,6 +497,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     window.addEventListener('photomaster-clear-samplers', onClearSamplers);
     window.addEventListener('photomaster-clear-ruler', onClearRuler);
     window.addEventListener('photomaster-straighten-from-ruler', onStraighten);
+    window.addEventListener('photomaster-open-new-guide', onOpenNewGuide);
+    window.addEventListener('photomaster-reset-ruler-origin', onResetOrigin);
+    window.addEventListener('photomaster-toggle-guides-lock', onToggleGuidesLock);
     return () => {
       window.removeEventListener('photomaster-clear-notes', onClearNotes);
       window.removeEventListener('photomaster-request-notes', onRequestNotes);
@@ -377,6 +509,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       window.removeEventListener('photomaster-clear-samplers', onClearSamplers);
       window.removeEventListener('photomaster-clear-ruler', onClearRuler);
       window.removeEventListener('photomaster-straighten-from-ruler', onStraighten);
+      window.removeEventListener('photomaster-open-new-guide', onOpenNewGuide);
+      window.removeEventListener('photomaster-reset-ruler-origin', onResetOrigin);
+      window.removeEventListener('photomaster-toggle-guides-lock', onToggleGuidesLock);
     };
   }, [activeDoc, notePins, rulerLine, setColorSamplerProbes, showToast, updateLayerProps, updateTransform]);
 
@@ -774,6 +909,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const vpRect = e.currentTarget.getBoundingClientRect();
+    if (vpRect.width > 0 && vpRect.height > 0) {
+      setCursorScreen({ x: e.clientX - vpRect.left, y: e.clientY - vpRect.top });
+    }
     if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
       touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPointersRef.current.size === 2 && pinchStateRef.current) {
@@ -1453,7 +1592,21 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     }
 
     if (dragModeRef.current === 'ruler') {
-      setRulerLine((prev) => (prev ? { ...prev, x1: norm.x, y1: norm.y } : null));
+      setRulerLine((prev) => {
+        if (!prev) return null;
+        if (e.shiftKey) {
+          const snapped = constrainRulerAngle(
+            prev.x0,
+            prev.y0,
+            norm.x,
+            norm.y,
+            activeDoc.width,
+            activeDoc.height
+          );
+          return { ...prev, x1: snapped.x, y1: snapped.y };
+        }
+        return { ...prev, x1: norm.x, y1: norm.y };
+      });
       return;
     }
 
@@ -1632,54 +1785,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       onContextMenu={handleViewportContextMenu}
       onPointerDown={handleViewportPointerDown}
       onPointerMove={handleViewportPointerMove}
+      onPointerLeave={() => setCursorScreen(null)}
       onPointerUp={handleViewportPointerUp}
       onPointerCancel={handleViewportPointerUp}
       className={`relative flex-1 min-h-0 min-w-0 overflow-hidden bg-zinc-300/80 dark:bg-[#19191b] flex items-center justify-center select-none ${
         isDragFileOver ? 'ring-2 ring-inset ring-sky-500' : ''
       }`}
     >
-      {/* CAD Rulers (Horizontal, Vertical & Measurement Unit Corner Cycle Button) */}
-      {showRulers && !compact && (
-        <>
-          <button
-            type="button"
-            aria-label="Cycle Document Measurement Unit"
-            title={`Unit: ${activeUnit.toUpperCase()} (click to cycle)`}
-            onClick={() => {
-              const idx = UNIT_CYCLE.indexOf(activeUnit);
-              setActiveDocumentUnit(UNIT_CYCLE[(idx + 1) % UNIT_CYCLE.length]);
-            }}
-            className="absolute top-0 left-0 w-5 h-5 z-30 bg-zinc-200 dark:bg-[#232326] border-r border-b border-zinc-400/50 dark:border-zinc-700 text-[8px] font-mono-nums font-bold text-zinc-700 dark:text-zinc-200 flex items-center justify-center hover:bg-sky-500/20"
-          >
-            {activeUnit}
-          </button>
-          <button
-            type="button"
-            aria-label="Horizontal Canvas Ruler"
-            title="Click horizontal ruler to add vertical guide"
-            onClick={() => addCanvasGuide('v', 0.5)}
-            className="absolute top-0 left-5 right-0 h-5 z-20 bg-zinc-200/95 dark:bg-[#232326]/95 border-b border-zinc-400/50 dark:border-zinc-700 flex items-end justify-between px-4 text-[8px] font-mono-nums text-zinc-500 cursor-crosshair"
-          >
-            <span>0</span>
-            <span>{Math.round(activeDoc.width * 0.25)}</span>
-            <span>{Math.round(activeDoc.width * 0.5)}</span>
-            <span>{Math.round(activeDoc.width * 0.75)}</span>
-            <span>{activeDoc.width}</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Vertical Canvas Ruler"
-            title="Click vertical ruler to add horizontal guide"
-            onClick={() => addCanvasGuide('h', 0.5)}
-            className="absolute top-5 left-0 bottom-0 w-5 z-20 bg-zinc-200/95 dark:bg-[#232326]/95 border-r border-zinc-400/50 dark:border-zinc-700 flex flex-col items-center justify-between py-4 text-[8px] font-mono-nums text-zinc-500 cursor-crosshair"
-          >
-            <span>0</span>
-            <span>{Math.round(activeDoc.height * 0.5)}</span>
-            <span>{activeDoc.height}</span>
-          </button>
-        </>
-      )}
-
       {/* Floating CAD Numeric Dimension HUD on Shape & Crop tools */}
       {(activeTool === 'shape' || activeTool === 'crop') && (
         <div
@@ -1865,23 +1977,45 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
                 y1={rulerLine.y0 * 100}
                 x2={rulerLine.x1 * 100}
                 y2={rulerLine.y1 * 100}
+                stroke="rgba(0,0,0,0.65)"
+                strokeWidth="0.9"
+                vectorEffect="non-scaling-stroke"
+              />
+              <line
+                x1={rulerLine.x0 * 100}
+                y1={rulerLine.y0 * 100}
+                x2={rulerLine.x1 * 100}
+                y2={rulerLine.y1 * 100}
                 stroke="#f59e0b"
-                strokeWidth="0.5"
-                strokeDasharray="1.5 1"
+                strokeWidth="1.25"
+                strokeDasharray="4 2"
+                vectorEffect="non-scaling-stroke"
               />
             </svg>
+            <span
+              style={{ left: `${rulerLine.x0 * 100}%`, top: `${rulerLine.y0 * 100}%` }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-amber-400 bg-zinc-950/80 shadow"
+            />
+            <span
+              style={{ left: `${rulerLine.x1 * 100}%`, top: `${rulerLine.y1 * 100}%` }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-amber-300 bg-amber-500/80 shadow"
+            />
             <div
               style={{
                 left: `${((rulerLine.x0 + rulerLine.x1) * 0.5) * 100}%`,
                 top: `${((rulerLine.y0 + rulerLine.y1) * 0.5) * 100}%`,
               }}
-              className="absolute -translate-x-1/2 -translate-y-6 px-1.5 py-0.5 rounded bg-zinc-950/90 border border-amber-500/60 text-[10px] font-mono-nums text-amber-300 whitespace-nowrap"
+              className="absolute -translate-x-1/2 -translate-y-6 px-1.5 py-0.5 rounded bg-zinc-950/92 border border-amber-500/70 text-[10px] font-mono-nums text-amber-300 whitespace-nowrap shadow-md"
             >
-              {Math.hypot(
-                (rulerLine.x1 - rulerLine.x0) * activeDoc.width,
-                (rulerLine.y1 - rulerLine.y0) * activeDoc.height
-              ).toFixed(1)}{' '}
-              px ·{' '}
+              {formatRulerCoord(
+                Math.hypot(
+                  (rulerLine.x1 - rulerLine.x0) * activeDoc.width,
+                  (rulerLine.y1 - rulerLine.y0) * activeDoc.height
+                ),
+                activeUnit,
+                activeDoc.dpi ?? 300
+              )}{' '}
+              ·{' '}
               {(
                 (Math.atan2(
                   (rulerLine.y1 - rulerLine.y0) * activeDoc.height,
@@ -1945,7 +2079,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           </svg>
         )}
 
-        {/* CAD Reference Lines & Guides Overlay */}
+        {/* CAD Reference Lines, Interactive Draggable Guides & Custom Origin Marker */}
         {snapModes.showReferenceLines && (
           <div data-testid="reference-lines-overlay" className="pointer-events-none absolute inset-0 z-10">
             {snapModes.showCenterAxes && (
@@ -1962,17 +2096,148 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
                 <div className="absolute top-2/3 left-0 right-0 h-px bg-amber-400/40" />
               </>
             )}
-            {(activeDoc.guides ?? []).map((g) => (
+            {(Math.abs(rulerOrigin.x) > 0.001 || Math.abs(rulerOrigin.y) > 0.001) && (
               <div
-                key={g.id}
-                style={
-                  g.axis === 'h'
-                    ? { top: `${g.position * 100}%`, left: 0, right: 0, height: 1 }
-                    : { left: `${g.position * 100}%`, top: 0, bottom: 0, width: 1 }
-                }
-                className="absolute bg-cyan-400/80"
-              />
-            ))}
+                data-testid="ruler-origin-marker"
+                style={{ left: `${rulerOrigin.x * 100}%`, top: `${rulerOrigin.y * 100}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5"
+              >
+                <div className="absolute inset-x-0 top-1/2 h-px bg-[#4a9eff]" />
+                <div className="absolute inset-y-0 left-1/2 w-px bg-[#4a9eff]" />
+                <div className="absolute inset-0.5 rounded-full border border-[#4a9eff]/80" />
+              </div>
+            )}
+            {(activeDoc.guides ?? []).map((g) => {
+              const isDraggingThis = draggingGuide?.id === g.id;
+              const livePos = isDraggingThis ? draggingGuide.norm : g.position;
+              const isOutside = isDraggingThis && draggingGuide.outside;
+              const isLocked = guidesLocked || Boolean(g.locked);
+              const dim = g.axis === 'h' ? activeDoc.height : activeDoc.width;
+              const orig = g.axis === 'h' ? rulerOrigin.y : rulerOrigin.x;
+              return (
+                <div
+                  key={g.id}
+                  data-testid="canvas-guide-line"
+                  role="separator"
+                  aria-orientation={g.axis === 'h' ? 'horizontal' : 'vertical'}
+                  aria-label={`${g.axis === 'h' ? 'Horizontal' : 'Vertical'} Guide`}
+                  title={
+                    isLocked
+                      ? `Locked guide (${formatRulerCoord((g.position - orig) * dim, activeUnit, activeDoc.dpi ?? 300)})`
+                      : `Drag to move (Shift snaps to ruler ticks · drag off canvas to delete · double-click to edit)`
+                  }
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || isLocked) return;
+                    e.stopPropagation();
+                    const container = e.currentTarget.parentElement;
+                    if (!container) return;
+                    const rect = container.getBoundingClientRect();
+                    const onMove = (me: PointerEvent) => {
+                      let next =
+                        g.axis === 'h'
+                          ? (me.clientY - rect.top) / Math.max(1, rect.height)
+                          : (me.clientX - rect.left) / Math.max(1, rect.width);
+                      const outside = next < 0 || next > 1;
+                      if (!outside && me.shiftKey) {
+                        const scale =
+                          g.axis === 'h'
+                            ? rect.height / Math.max(1, activeDoc.height)
+                            : rect.width / Math.max(1, activeDoc.width);
+                        next = snapNormToRulerTick(
+                          next,
+                          dim,
+                          scale,
+                          orig,
+                          activeUnit,
+                          activeDoc.dpi ?? 300
+                        );
+                      }
+                      const clamped = Math.max(0.005, Math.min(0.995, next));
+                      setDraggingGuide({ id: g.id, axis: g.axis, norm: clamped, outside });
+                      if (!outside) {
+                        updateCanvasGuide(g.id, clamped);
+                      }
+                    };
+                    const onUp = (ue: PointerEvent) => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                      const finalNorm =
+                        g.axis === 'h'
+                          ? (ue.clientY - rect.top) / Math.max(1, rect.height)
+                          : (ue.clientX - rect.left) / Math.max(1, rect.width);
+                      if (finalNorm < 0 || finalNorm > 1) {
+                        removeCanvasGuide(g.id);
+                        showToast('Removed guide');
+                      }
+                      setDraggingGuide(null);
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (isLocked) return;
+                    setNewGuideModal({
+                      open: true,
+                      axis: g.axis,
+                      norm: g.position,
+                      editingGuideId: g.id,
+                    });
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setGuideMenu({ x: e.clientX, y: e.clientY, id: g.id, axis: g.axis, norm: g.position });
+                  }}
+                  style={
+                    g.axis === 'h'
+                      ? { top: `${livePos * 100}%`, left: 0, right: 0, height: 7, marginTop: -3 }
+                      : { left: `${livePos * 100}%`, top: 0, bottom: 0, width: 7, marginLeft: -3 }
+                  }
+                  className={`pointer-events-auto absolute group ${
+                    isLocked
+                      ? 'cursor-default'
+                      : g.axis === 'h'
+                        ? 'cursor-ns-resize'
+                        : 'cursor-ew-resize'
+                  }`}
+                >
+                  <div
+                    className={`absolute ${
+                      g.axis === 'h'
+                        ? 'left-0 right-0 top-[3px] h-px'
+                        : 'top-0 bottom-0 left-[3px] w-px'
+                    } ${
+                      isOutside
+                        ? 'bg-rose-500/80'
+                        : isDraggingThis
+                          ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.9)]'
+                          : isLocked
+                            ? 'bg-cyan-400/50'
+                            : 'bg-cyan-400/85 group-hover:bg-cyan-200'
+                    }`}
+                  />
+                  {isDraggingThis && (
+                    <span
+                      style={g.axis === 'h' ? { top: 8, left: 10 } : { left: 8, top: 10 }}
+                      className={`absolute px-1.5 py-0.5 rounded-xs text-[9px] font-mono-nums whitespace-nowrap shadow border ${
+                        isOutside
+                          ? 'bg-rose-950/95 border-rose-500/80 text-rose-200'
+                          : 'bg-[#1e1e1e]/95 border-cyan-500/70 text-cyan-200'
+                      }`}
+                    >
+                      {isOutside
+                        ? 'Release to delete'
+                        : `${g.axis === 'h' ? 'Y' : 'X'}: ${formatRulerCoord(
+                            (livePos - orig) * dim,
+                            activeUnit,
+                            activeDoc.dpi ?? 300
+                          )}`}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -2333,6 +2598,70 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
         })()}
       </div>
 
+      {/* Photoshop-grade HiDPI Interactive Rulers (positioned after document canvas so querySelector('canvas') hits main canvas) */}
+      {showRulers && !compact && (
+        <CanvasRulers
+          metrics={canvasMetrics}
+          docWidth={activeDoc.width}
+          docHeight={activeDoc.height}
+          dpi={activeDoc.dpi ?? 300}
+          unit={activeUnit}
+          origin={rulerOrigin}
+          cursorScreen={cursorScreen}
+          guidesVisible={snapModes.showReferenceLines}
+          guidesLocked={guidesLocked}
+          onCycleUnit={() => {
+            const idx = UNIT_CYCLE.indexOf(activeUnit);
+            setActiveDocumentUnit(UNIT_CYCLE[(idx + 1) % UNIT_CYCLE.length]);
+          }}
+          onSelectUnit={(u) => {
+            setActiveDocumentUnit(u);
+            showToast(`Ruler unit set to ${u.toUpperCase()}`);
+          }}
+          onOriginChange={(next) => {
+            setRulerOrigin(next);
+            showToast(
+              `Ruler origin set to ${formatRulerCoord(next.x * activeDoc.width, activeUnit, activeDoc.dpi ?? 300)}, ${formatRulerCoord(next.y * activeDoc.height, activeUnit, activeDoc.dpi ?? 300)}`
+            );
+          }}
+          onResetOrigin={() => {
+            setRulerOrigin({ x: 0, y: 0 });
+            showToast('Ruler origin reset to (0, 0)');
+          }}
+          onAddGuide={(axis, norm) => {
+            addCanvasGuide(axis, norm);
+            if (!snapModes.showReferenceLines) {
+              toggleSnapModeFlag('showReferenceLines');
+            }
+            const dim = axis === 'h' ? activeDoc.height : activeDoc.width;
+            const orig = axis === 'h' ? rulerOrigin.y : rulerOrigin.x;
+            showToast(
+              `Added ${axis === 'h' ? 'horizontal' : 'vertical'} guide at ${formatRulerCoord(
+                (norm - orig) * dim,
+                activeUnit,
+                activeDoc.dpi ?? 300
+              )}`
+            );
+          }}
+          onOpenNewGuideModal={(axis, norm) => {
+            setNewGuideModal({ open: true, axis, norm, editingGuideId: null });
+          }}
+          onToggleGuidesVisible={() => {
+            toggleSnapModeFlag('showReferenceLines');
+          }}
+          onToggleGuidesLocked={() => {
+            setGuidesLocked((prev) => {
+              const next = !prev;
+              showToast(next ? 'Guides locked' : 'Guides unlocked');
+              window.dispatchEvent(new CustomEvent('photomaster-guides-lock-sync', { detail: next }));
+              return next;
+            });
+          }}
+          onClearGuides={clearCanvasGuides}
+          onHideRulers={() => setShowRulers(false)}
+        />
+      )}
+
       {/* Right-Click Canvas Context Menu */}
       {contextMenu && (
         <div
@@ -2449,6 +2778,98 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           </button>
         </div>
       )}
+      {/* Right-Click Guide Context Menu */}
+      {guideMenu && (
+        <div
+          role="menu"
+          aria-label="Guide Context Menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(window.innerWidth - 180, Math.max(4, guideMenu.x)),
+            top: Math.min(window.innerHeight - 160, Math.max(4, guideMenu.y)),
+          }}
+          className="ps-menu fixed z-50 w-44 rounded-xs py-1 text-[11px]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setNewGuideModal({
+                open: true,
+                axis: guideMenu.axis,
+                norm: guideMenu.norm,
+                editingGuideId: guideMenu.id,
+              });
+              setGuideMenu(null);
+            }}
+            className="w-full px-3 py-1 text-left"
+          >
+            Edit Guide Position...
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setGuidesLocked((prev) => {
+                const next = !prev;
+                window.dispatchEvent(new CustomEvent('photomaster-guides-lock-sync', { detail: next }));
+                return next;
+              });
+              setGuideMenu(null);
+            }}
+            className="w-full px-3 py-1 text-left flex items-center justify-between"
+          >
+            <span>Lock Guides</span>
+            <span className="text-[10px]">{guidesLocked ? '✓' : ''}</span>
+          </button>
+          <div className="my-1 border-t border-[#505050]" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              removeCanvasGuide(guideMenu.id);
+              showToast('Removed guide');
+              setGuideMenu(null);
+            }}
+            className="w-full px-3 py-1 text-left text-rose-400"
+          >
+            Delete Guide
+          </button>
+        </div>
+      )}
+
+      {/* New / Edit Guide Dialog */}
+      <NewGuideModal
+        open={newGuideModal.open}
+        initialAxis={newGuideModal.axis}
+        initialNorm={newGuideModal.norm}
+        editingGuideId={newGuideModal.editingGuideId}
+        docWidth={activeDoc.width}
+        docHeight={activeDoc.height}
+        dpi={activeDoc.dpi ?? 300}
+        defaultUnit={activeUnit}
+        originNormX={rulerOrigin.x}
+        originNormY={rulerOrigin.y}
+        onClose={() => setNewGuideModal((prev) => ({ ...prev, open: false }))}
+        onConfirm={(axis, norm, editingId) => {
+          if (editingId) {
+            removeCanvasGuide(editingId);
+          }
+          addCanvasGuide(axis, norm);
+          if (!snapModes.showReferenceLines) {
+            toggleSnapModeFlag('showReferenceLines');
+          }
+          const dim = axis === 'h' ? activeDoc.height : activeDoc.width;
+          const orig = axis === 'h' ? rulerOrigin.y : rulerOrigin.x;
+          showToast(
+            `${editingId ? 'Updated' : 'Added'} ${axis === 'h' ? 'horizontal' : 'vertical'} guide at ${formatRulerCoord(
+              (norm - orig) * dim,
+              activeUnit,
+              activeDoc.dpi ?? 300
+            )}`
+          );
+        }}
+      />
     </div>
   );
 };

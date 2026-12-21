@@ -10,13 +10,20 @@ import {
   Check,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { PressureCurveMode } from '../types/editor';
+import { DocumentUnit, PressureCurveMode } from '../types/editor';
+import { formatRulerCoord } from '../services/rulerEngine';
 
 interface RulerMetrics {
+  x0?: number;
+  y0?: number;
+  x1?: number;
+  y1?: number;
   dx: number;
   dy: number;
   distance: number;
   angle: number;
+  unit?: DocumentUnit;
+  dpi?: number;
 }
 
 interface SyncedNotePin {
@@ -168,9 +175,39 @@ export const InfoPanel: React.FC = () => {
         </div>
         {ruler ? (
           <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono-nums text-[10px]">
+            {ruler.x0 !== undefined && ruler.y0 !== undefined && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">X:</span>
+                  <span>
+                    {formatRulerCoord(
+                      ruler.x0,
+                      activeDoc?.displayUnit ?? ruler.unit ?? 'px',
+                      activeDoc?.dpi ?? ruler.dpi ?? 300
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">Y:</span>
+                  <span>
+                    {formatRulerCoord(
+                      ruler.y0,
+                      activeDoc?.displayUnit ?? ruler.unit ?? 'px',
+                      activeDoc?.dpi ?? ruler.dpi ?? 300
+                    )}
+                  </span>
+                </div>
+              </>
+            )}
             <div className="flex justify-between">
               <span className="text-zinc-500">D1:</span>
-              <span>{ruler.distance.toFixed(1)} px</span>
+              <span>
+                {formatRulerCoord(
+                  ruler.distance,
+                  activeDoc?.displayUnit ?? ruler.unit ?? 'px',
+                  activeDoc?.dpi ?? ruler.dpi ?? 300
+                )}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-500">A:</span>
@@ -178,16 +215,28 @@ export const InfoPanel: React.FC = () => {
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-500">ΔW:</span>
-              <span>{ruler.dx.toFixed(0)} px</span>
+              <span>
+                {formatRulerCoord(
+                  ruler.dx,
+                  activeDoc?.displayUnit ?? ruler.unit ?? 'px',
+                  activeDoc?.dpi ?? ruler.dpi ?? 300
+                )}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-500">ΔH:</span>
-              <span>{ruler.dy.toFixed(0)} px</span>
+              <span>
+                {formatRulerCoord(
+                  ruler.dy,
+                  activeDoc?.displayUnit ?? ruler.unit ?? 'px',
+                  activeDoc?.dpi ?? ruler.dpi ?? 300
+                )}
+              </span>
             </div>
           </div>
         ) : (
           <div className="text-[10px] text-zinc-500">
-            Drag with the Ruler Tool (I) to measure distance and angle.
+            Drag with the Ruler Tool (I) to measure distance and angle. Hold Shift to snap 45°.
           </div>
         )}
       </div>
