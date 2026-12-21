@@ -48,7 +48,7 @@ export const PropertiesPanel: React.FC = () => {
   const tileStats = estimateTilePyramidGeometry(activeDoc.width, activeDoc.height);
 
   return (
-    <div className="p-3 space-y-4 text-xs overflow-y-auto h-full">
+    <div className="ps-panel p-3 space-y-4 text-xs overflow-y-auto h-full">
       <div>
         <div className="font-semibold text-zinc-900 dark:text-zinc-100 mb-2">Document Properties</div>
         <div className="space-y-1 text-zinc-500">
@@ -708,7 +708,7 @@ export const PropertiesPanel: React.FC = () => {
                   value={selectedLayer.shapeKind ?? 'rounded'}
                   onChange={(e) =>
                     updateLayerProps(selectedLayer.id, {
-                      shapeKind: e.target.value as 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line',
+                      shapeKind: e.target.value as 'rectangle' | 'circle' | 'rounded' | 'triangle' | 'polygon' | 'badge' | 'line',
                     })
                   }
                   className="w-full px-2.5 py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs"
@@ -716,7 +716,9 @@ export const PropertiesPanel: React.FC = () => {
                   <option value="rounded">Rounded Rectangle</option>
                   <option value="rectangle">Rectangle</option>
                   <option value="circle">Circle / Ellipse</option>
-                  <option value="badge">Badge Pill</option>
+                  <option value="triangle">Triangle</option>
+                  <option value="polygon">Polygon</option>
+                  <option value="badge">Custom Shape</option>
                   <option value="line">Line</option>
                 </select>
               </div>
@@ -1233,9 +1235,49 @@ function computeHarmonyHexes(hex: string): Array<{ label: string; hex: string }>
   ];
 }
 
+function hexToHsv(hex: string): { h: number; s: number; v: number } {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = (parseInt(full.slice(0, 2), 16) || 0) / 255;
+  const g = (parseInt(full.slice(2, 4), 16) || 0) / 255;
+  const b = (parseInt(full.slice(4, 6), 16) || 0) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  const s = max === 0 ? 0 : d / max;
+  return { h: h * 360, s, v: max };
+}
+
+function hsvToHex(hDeg: number, s: number, v: number): string {
+  const h = (((hDeg % 360) + 360) % 360) / 60;
+  const i = Math.floor(h);
+  const f = h - i;
+  const p = v * (1 - s);
+  const q = v * (1 - s * f);
+  const t = v * (1 - s * (1 - f));
+  const [r, g, b] = [
+    [v, t, p],
+    [q, v, p],
+    [p, v, t],
+    [p, q, v],
+    [t, p, v],
+    [v, p, q],
+  ][i % 6];
+  const to2 = (val: number) => Math.max(0, Math.min(255, Math.round(val * 255))).toString(16).padStart(2, '0');
+  return `#${to2(r)}${to2(g)}${to2(b)}`;
+}
+
 export const ColorPanel: React.FC = () => {
   const { brushColor, setBrushColor, sampledColor, showToast } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
+  const hsv = hexToHsv(brushColor);
+  const [pickerMode, setPickerMode] = useState<'square' | 'wheel'>('square');
   const [paletteDropOver, setPaletteDropOver] = useState(false);
   const [customSwatches, setCustomSwatches] = useState<string[]>(() => {
     try {
@@ -1245,6 +1287,32 @@ export const ColorPanel: React.FC = () => {
       return [];
     }
   });
+
+  const handleSvPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const s = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const v = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
+    setBrushColor(hsvToHex(hsv.h, s, v));
+  };
+
+  const handleHueBarPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const h = Math.max(0, Math.min(359, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 360));
+    setBrushColor(hsvToHex(h, hsv.s, hsv.v));
+  };
+
+  const handleWheelPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const h = (angleDeg + 360 + 90) % 360;
+    const radius = Math.min(rect.width, rect.height) / 2;
+    const dist = Math.min(1, Math.hypot(dx, dy) / Math.max(1, radius));
+    setBrushColor(hsvToHex(h, dist, Math.max(0.25, hsv.v)));
+  };
 
   const addCustomSwatch = (hex: string) => {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
@@ -1290,19 +1358,141 @@ export const ColorPanel: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
+  const wheelAngleRad = ((hsv.h - 90) * Math.PI) / 180;
+  const wheelDotX = 50 + Math.cos(wheelAngleRad) * hsv.s * 44;
+  const wheelDotY = 50 + Math.sin(wheelAngleRad) * hsv.s * 44;
+
   return (
-    <div className="p-3 space-y-4 text-xs">
-      <div className="flex items-center justify-between">
+    <div className="ps-panel p-3 space-y-3.5 text-xs overflow-y-auto h-full">
+      <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-zinc-900 dark:text-zinc-100">Color &amp; Swatches</span>
-        {readout.outOfCmykGamut && (
-          <span
-            title="Out of coated CMYK print gamut — may shift in print"
-            className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 text-[10px] font-semibold flex items-center gap-1"
-          >
-            <AlertTriangle className="w-3 h-3" /> CMYK Gamut
-          </span>
-        )}
+        <div className="flex items-center gap-1">
+          <div className="flex items-center rounded-sm border border-zinc-200 dark:border-[#3c3c42] bg-zinc-100 dark:bg-[#19191b] overflow-hidden text-[10px]">
+            <button
+              type="button"
+              onClick={() => setPickerMode('square')}
+              className={`px-1.5 py-0.5 ${
+                pickerMode === 'square'
+                  ? 'bg-white dark:bg-[#36363c] text-zinc-900 dark:text-white font-semibold'
+                  : 'text-zinc-500'
+              }`}
+            >
+              Square
+            </button>
+            <button
+              type="button"
+              onClick={() => setPickerMode('wheel')}
+              className={`px-1.5 py-0.5 ${
+                pickerMode === 'wheel'
+                  ? 'bg-white dark:bg-[#36363c] text-zinc-900 dark:text-white font-semibold'
+                  : 'text-zinc-500'
+              }`}
+            >
+              Wheel
+            </button>
+          </div>
+          {readout.outOfCmykGamut && (
+            <span
+              title="Out of coated CMYK print gamut — may shift in print"
+              className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 text-[10px] font-semibold flex items-center gap-1"
+            >
+              <AlertTriangle className="w-3 h-3" />
+            </span>
+          )}
+        </div>
       </div>
+
+      {/* Photoshop CC Interactive HSV Square / Color Wheel */}
+      {pickerMode === 'square' ? (
+        <div className="flex items-stretch gap-2 h-32 select-none">
+          <div
+            role="slider"
+            aria-label="Color Saturation and Brightness"
+            aria-valuenow={Math.round(hsv.s * 100)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              handleSvPointer(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons === 1) handleSvPointer(e);
+            }}
+            style={{
+              backgroundColor: hsvToHex(hsv.h, 1, 1),
+              backgroundImage:
+                'linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent)',
+            }}
+            className="flex-1 rounded-sm border border-zinc-300 dark:border-[#3e3e46] relative cursor-crosshair overflow-hidden"
+          >
+            <span
+              style={{
+                left: `${hsv.s * 100}%`,
+                top: `${(1 - hsv.v) * 100}%`,
+              }}
+              className="w-3 h-3 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.65)] absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+            />
+          </div>
+          <div
+            role="slider"
+            aria-label="Color Hue"
+            aria-valuenow={Math.round(hsv.h)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              handleHueBarPointer(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons === 1) handleHueBarPointer(e);
+            }}
+            style={{
+              backgroundImage:
+                'linear-gradient(to bottom, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)',
+            }}
+            className="w-4 rounded-sm border border-zinc-300 dark:border-[#3e3e46] relative cursor-ns-resize shrink-0"
+          >
+            <span
+              style={{ top: `${(hsv.h / 360) * 100}%` }}
+              className="absolute -left-0.5 -right-0.5 h-1.5 border border-white bg-black/25 rounded-xs -translate-y-1/2 pointer-events-none"
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-2 select-none">
+          <div
+            role="slider"
+            aria-label="Color Wheel"
+            aria-valuenow={Math.round(hsv.h)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              handleWheelPointer(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons === 1) handleWheelPointer(e);
+            }}
+            style={{
+              background:
+                'radial-gradient(circle, #ffffff 0%, transparent 70%), conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)',
+            }}
+            className="w-32 h-32 rounded-full border border-zinc-300 dark:border-[#44444c] relative cursor-crosshair shadow-inner"
+          >
+            <span
+              style={{ left: `${wheelDotX}%`, top: `${wheelDotY}%` }}
+              className="w-3 h-3 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.65)] absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+            />
+          </div>
+          <label className="w-full flex items-center gap-2 text-[10px] text-zinc-500">
+            <span>Bright</span>
+            <input
+              type="range"
+              aria-label="Color Wheel Brightness"
+              min={5}
+              max={100}
+              value={Math.round(hsv.v * 100)}
+              onChange={(e) => setBrushColor(hsvToHex(hsv.h, hsv.s, Number(e.target.value) / 100))}
+              className="flex-1 studio-slider"
+            />
+            <span className="font-mono-nums w-7 text-right">{Math.round(hsv.v * 100)}%</span>
+          </label>
+        </div>
+      )}
 
       <div
         draggable
@@ -1484,49 +1674,63 @@ export const NavigatorPanel: React.FC = () => {
   const { activeDoc, zoom, setZoom, setPan } = useEditor();
   if (!activeDoc) return null;
 
+  const zoomPct = Math.round(zoom * 100);
+  const boxScale = Math.max(0.22, Math.min(1, 1 / Math.max(1, zoom)));
+
   return (
-    <div className="p-3 space-y-3 text-xs">
-      <div className="font-semibold text-zinc-900 dark:text-zinc-100">Navigator</div>
-      <div className="aspect-video rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center border border-zinc-300 dark:border-zinc-700">
-        <img
-          src={activeDoc.originalDataUrl}
-          alt={activeDoc.name}
-          className="max-w-full max-h-full object-contain"
-        />
+    <div className="ps-panel p-2.5 space-y-2.5 text-[11px] h-full select-none">
+      <div className="font-semibold text-[10px] uppercase tracking-wider text-[var(--ps-panel-muted)]">
+        Navigator
+      </div>
+      <div className="aspect-video rounded-xs overflow-hidden bg-[#2c2c2c] flex items-center justify-center border border-[var(--ps-panel-border-strong)] p-1 relative">
+        <div className="relative h-full flex items-center justify-center">
+          <img
+            src={activeDoc.originalDataUrl}
+            alt={activeDoc.name}
+            className="max-w-full max-h-full object-contain"
+          />
+          <div
+            style={{
+              width: `${Math.round(boxScale * 100)}%`,
+              height: `${Math.round(boxScale * 100)}%`,
+            }}
+            className="absolute border-2 border-red-500 pointer-events-none"
+          />
+        </div>
       </div>
       <div className="space-y-1">
-        <div className="flex justify-between text-[11px]">
-          <span className="text-zinc-500">Canvas Zoom</span>
-          <span className="font-mono-nums text-amber-500">{Math.round(zoom * 100)}%</span>
+        <div className="flex justify-between text-[10px]">
+          <span className="text-[var(--ps-panel-muted)]">Canvas Zoom</span>
+          <span className="font-mono-nums text-sky-400">{zoomPct}%</span>
         </div>
         <input
           type="range"
           min={25}
           max={400}
-          value={Math.round(zoom * 100)}
+          value={zoomPct}
           onChange={(e) => setZoom(Number(e.target.value) / 100)}
           className="w-full studio-slider"
         />
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-3 gap-1">
         <button
           onClick={() => {
             setZoom(1);
             setPan({ x: 0, y: 0 });
           }}
-          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          className="py-1 rounded-xs bg-[var(--ps-panel-surface)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] text-[10px]"
         >
           Fit 100%
         </button>
         <button
           onClick={() => setZoom(1.5)}
-          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          className="py-1 rounded-xs bg-[var(--ps-panel-surface)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] text-[10px]"
         >
           150%
         </button>
         <button
           onClick={() => setZoom(2)}
-          className="py-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          className="py-1 rounded-xs bg-[var(--ps-panel-surface)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] text-[10px]"
         >
           200%
         </button>

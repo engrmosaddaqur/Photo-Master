@@ -102,7 +102,6 @@ import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
 import { HomeScreen } from './HomeScreen';
 import { GuidedTourModal } from './GuidedTourModal';
-import { ContextualTaskBar } from './ContextualTaskBar';
 import {
   AdjustmentStudioModal,
   AdjustmentStudioTab,
@@ -136,6 +135,8 @@ import {
 } from '../panels/PropertiesHistoryColorPanels';
 import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { TimelinePanel } from '../panels/TimelinePanel';
+import { BrushSettingsPanel, InfoPanel, NotesPanel } from '../panels/VideoPanels';
+import { CloneSourcePanel } from '../panels/PanelChrome';
 import { translate, TranslationKey } from '../i18n/translations';
 import {
   AlignLayerMode,
@@ -169,6 +170,65 @@ import {
 
 const BRUSH_BLEND_GROUPS = Array.from(new Set(PHOTOSHOP_BLEND_MODES.map((m) => m.group)));
 
+const TOOL_RICH_DESCRIPTIONS: Record<string, string> = {
+  move: 'Moves selections, unlocked layers, and alignment guides.',
+  artboard: 'Creates and manages multi-screen canvas artboards.',
+  marquee: 'Draws rectangular selections. Drag inside to reposition.',
+  'elliptical-marquee': 'Draws oval or circular selections for masking.',
+  'single-row-marquee': 'Selects a 1-pixel horizontal row across the canvas.',
+  'single-column-marquee': 'Selects a 1-pixel vertical column across the canvas.',
+  lasso: 'Draws freehand selection outlines around any subject.',
+  'polygonal-lasso': 'Clicks straight-edged polygon selection segments.',
+  'magnetic-lasso': 'Snaps selection edges to high-contrast boundaries.',
+  'quick-selection': 'Paints to automatically detect and select object edges.',
+  'object-select': 'Draws a box to isolate a single foreground subject.',
+  'magic-wand': 'Selects similarly colored contiguous regions in one click.',
+  crop: 'Trims, rotates, or expands canvas aspect ratios.',
+  'perspective-crop': 'Corrects perspective distortion while cropping.',
+  slice: 'Divides the canvas into exportable web asset slices.',
+  'slice-select': 'Selects and adjusts existing export slices.',
+  frame: 'Creates placeholder frames to mask images dropped inside.',
+  eyedropper: 'Samples pixel color into the foreground swatch.',
+  'color-sampler': 'Places reference color readout pins on the canvas.',
+  ruler: 'Measures distances, angles, and straighten horizon.',
+  note: 'Attaches collaborative text annotations to the image.',
+  count: 'Numbers and counts distinct elements in an image.',
+  healing: 'Removes spots and blemishes by blending nearby texture.',
+  'remove-tool': 'Paints away unwanted objects with seamless fill.',
+  'healing-brush': 'Samples texture and blends lighting seamlessly.',
+  patch: 'Replaces a selected region using texture from another area.',
+  'content-aware-move': 'Moves an object and automatically fills the gap.',
+  'red-eye': 'Neutralizes camera flash red-eye reflections.',
+  brush: 'Paints smooth brush strokes onto layers or layer masks.',
+  pencil: 'Draws crisp, hard-edged pixel strokes.',
+  'color-replacement': 'Replaces hue while preserving luminance and texture.',
+  'mixer-brush': 'Blends wet paint colors across the canvas.',
+  'adjustment-brush': 'Paints localized exposure, contrast, or color adjustments.',
+  clone: 'Copies pixels directly from a sampled source point.',
+  'pattern-stamp': 'Paints repeating textured studio patterns.',
+  'history-brush': 'Restores pixels from a previous history snapshot.',
+  'art-history-brush': 'Paints stylized brushstrokes from a history snapshot.',
+  eraser: 'Erases pixels to transparency or background color.',
+  'background-eraser': 'Removes background colors while protecting edges.',
+  'magic-eraser': 'Erases matching solid color areas in one click.',
+  gradient: 'Fills layers or masks with smooth color transitions.',
+  bucket: 'Fills contiguous matching color regions.',
+  blur: 'Softens sharp edges and reduces fine surface detail.',
+  sharpen: 'Increases local edge contrast for crisper detail.',
+  smudge: 'Pushes and smears pixels along your drag stroke.',
+  dodge: 'Lightens shadows, midtones, or highlights smoothly.',
+  burn: 'Darkens shadows, midtones, or highlights smoothly.',
+  sponge: 'Adjusts local color saturation where you brush.',
+  pen: 'Plots precision Bezier vector paths and curves.',
+  'freeform-pen': 'Draws freehand vector paths with automatic anchors.',
+  'curvature-pen': 'Creates smooth curved paths automatically between points.',
+  text: 'Places editable typography layers anywhere on canvas.',
+  path: 'Selects and moves vector shapes and anchor paths.',
+  shape: 'Draws editable vector rectangles, ellipses, triangles, and polygons.',
+  hand: 'Pans around zoomed-in canvas views smoothly.',
+  zoom: 'Magnifies or reduces the canvas view percentage.',
+};
+
 interface ToolSlotItem {
   key: string;
   id: ToolId;
@@ -188,7 +248,10 @@ interface ToolGroupSlot {
 const TOOL_GROUPS: ToolGroupSlot[] = [
   {
     groupId: 'move',
-    items: [{ key: 'move', id: 'move', label: 'Move', shortcut: 'V', icon: <MousePointer2 className="w-3.5 h-3.5" /> }],
+    items: [
+      { key: 'move', id: 'move', label: 'Move', shortcut: 'V', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+      { key: 'artboard', id: 'artboard', label: 'Artboard Tool', shortcut: 'V', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+    ],
   },
   {
     groupId: 'marquee',
@@ -225,6 +288,12 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
     ],
   },
   {
+    groupId: 'frame',
+    items: [
+      { key: 'frame', id: 'frame', label: 'Frame Tool', shortcut: 'K', icon: <SquareDashed className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
     groupId: 'eyedropper',
     dividerAfter: true,
     items: [
@@ -253,6 +322,7 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
       { key: 'pencil', id: 'pencil', label: 'Pencil Tool', shortcut: 'N', icon: <Pencil className="w-3.5 h-3.5" /> },
       { key: 'color-replacement', id: 'color-replacement', label: 'Color Replacement Tool', shortcut: 'B', icon: <Palette className="w-3.5 h-3.5" /> },
       { key: 'mixer-brush', id: 'mixer-brush', label: 'Mixer Brush Tool', shortcut: 'B', icon: <Blend className="w-3.5 h-3.5" /> },
+      { key: 'adjustment-brush', id: 'adjustment-brush', label: 'Adjustment Brush Tool', shortcut: 'B', icon: <Contrast className="w-3.5 h-3.5" /> },
     ],
   },
   {
@@ -307,6 +377,7 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
     items: [
       { key: 'pen', id: 'pen', label: 'Pen Tool', shortcut: 'P', icon: <PenTool className="w-3.5 h-3.5" /> },
       { key: 'freeform-pen', id: 'freeform-pen', label: 'Freeform Pen Tool', shortcut: 'P', icon: <Spline className="w-3.5 h-3.5" /> },
+      { key: 'curvature-pen', id: 'curvature-pen', label: 'Curvature Pen Tool', shortcut: 'P', icon: <Spline className="w-3.5 h-3.5" /> },
       { key: 'add-anchor', id: 'add-anchor', label: 'Add Anchor Point Tool', shortcut: 'P', icon: <Plus className="w-3.5 h-3.5" /> },
       { key: 'delete-anchor', id: 'delete-anchor', label: 'Delete Anchor Point Tool', shortcut: 'P', icon: <Minus className="w-3.5 h-3.5" /> },
       { key: 'convert-point', id: 'convert-point', label: 'Convert Point Tool', shortcut: 'P', icon: <Triangle className="w-3.5 h-3.5" /> },
@@ -335,6 +406,7 @@ const TOOL_GROUPS: ToolGroupSlot[] = [
       { key: 'shape-rect', id: 'shape', shapeKind: 'rectangle', label: 'Rectangle Tool', shortcut: 'U', icon: <Square className="w-3.5 h-3.5" /> },
       { key: 'shape-rounded', id: 'shape', shapeKind: 'rounded', label: 'Rounded Rectangle Tool', shortcut: 'U', icon: <RectangleHorizontal className="w-3.5 h-3.5" /> },
       { key: 'shape-circle', id: 'shape', shapeKind: 'circle', label: 'Ellipse Tool', shortcut: 'U', icon: <Circle className="w-3.5 h-3.5" /> },
+      { key: 'shape-triangle', id: 'shape', shapeKind: 'triangle', label: 'Triangle Tool', shortcut: 'U', icon: <Triangle className="w-3.5 h-3.5" /> },
       { key: 'shape-polygon', id: 'shape', shapeKind: 'polygon', label: 'Polygon Tool', shortcut: 'U', icon: <Hexagon className="w-3.5 h-3.5" /> },
       { key: 'shape-line', id: 'shape', shapeKind: 'line', label: 'Line Tool', shortcut: 'U', icon: <Minus className="w-3.5 h-3.5" /> },
       { key: 'shape-badge', id: 'shape', shapeKind: 'badge', label: 'Custom Shape Tool', shortcut: 'U', icon: <Shapes className="w-3.5 h-3.5" /> },
@@ -646,6 +718,14 @@ export const DesktopWorkspace: React.FC = () => {
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number } | null>(null);
   const [openFlyout, setOpenFlyout] = useState<{ groupId: string; top: number } | null>(null);
+  const [hoveredToolCard, setHoveredToolCard] = useState<{
+    item: ToolSlotItem;
+    top: number;
+    hasSubtools: boolean;
+  } | null>(null);
+  const toolHoverTimerRef = useRef<number | null>(null);
+  const toolHoldTimerRef = useRef<number | null>(null);
+  const toolHoldOpenedRef = useRef<boolean>(false);
   const [dynamicsAnchor, setDynamicsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [brushDynamicsOpen, setBrushDynamicsOpen] = useState(false);
   const [lastToolPerGroup, setLastToolPerGroup] = useState<Record<string, string>>({});
@@ -677,6 +757,20 @@ export const DesktopWorkspace: React.FC = () => {
     | null
   >(null);
   const [resizingEdge, setResizingEdge] = useState<'left-dock' | 'right-dock' | 'right-split' | null>(null);
+  // Video-exact Options Bar control states
+  const [marqueeStyle, setMarqueeStyle] = useState<'normal' | 'fixed-ratio' | 'fixed-size'>('normal');
+  const [marqueeFixedW, setMarqueeFixedW] = useState<number>(1);
+  const [marqueeFixedH, setMarqueeFixedH] = useState<number>(1);
+  const [objectFinderEnabled, setObjectFinderEnabled] = useState<boolean>(true);
+  const [showSampleRing, setShowSampleRing] = useState<boolean>(true);
+  const [moveTargetKind, setMoveTargetKind] = useState<'layer' | 'group'>('layer');
+  const [spotHealMode, setSpotHealMode] = useState<'content-aware' | 'create-texture' | 'proximity-match'>('content-aware');
+  const [bgEraserSampling, setBgEraserSampling] = useState<'continuous' | 'once'>('continuous');
+  const [dodgeRange, setDodgeRange] = useState<'shadows' | 'midtones' | 'highlights'>('midtones');
+  const [spongeMode, setSpongeMode] = useState<'desaturate' | 'saturate'>('desaturate');
+  const [artHistoryStyle, setArtHistoryStyle] = useState<string>('tight-short');
+  const [polygonSides, setPolygonSides] = useState<number>(5);
+  const [adjBrushKind, setAdjBrushKind] = useState<'exposure' | 'contrast' | 'hue-sat' | 'bw'>('exposure');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const placeLayerInputRef = useRef<HTMLInputElement | null>(null);
@@ -1007,6 +1101,14 @@ export const DesktopWorkspace: React.FC = () => {
         return <ColorPanel />;
       case 'navigator':
         return <NavigatorPanel />;
+      case 'info':
+        return <InfoPanel />;
+      case 'notes':
+        return <NotesPanel />;
+      case 'brush-settings':
+        return <BrushSettingsPanel />;
+      case 'clone-source':
+        return <CloneSourcePanel />;
       default:
         return null;
     }
@@ -1777,6 +1879,7 @@ export const DesktopWorkspace: React.FC = () => {
               activeTool === 'pencil' ||
               activeTool === 'color-replacement' ||
               activeTool === 'mixer-brush' ||
+              activeTool === 'adjustment-brush' ||
               activeTool === 'eraser' ||
               activeTool === 'background-eraser' ||
               activeTool === 'healing' ||
@@ -1792,7 +1895,8 @@ export const DesktopWorkspace: React.FC = () => {
               activeTool === 'art-history-brush' ||
               activeTool === 'gradient' ||
               activeTool === 'pen' ||
-              activeTool === 'freeform-pen') && (
+              activeTool === 'freeform-pen' ||
+              activeTool === 'curvature-pen') && (
               <div className="flex items-center gap-2.5">
                 {activeTool !== 'gradient' && (
                   <label className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -1945,9 +2049,84 @@ export const DesktopWorkspace: React.FC = () => {
                     >
                       Pressure
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRightPanelCollapsed(false);
+                        setRightPanelTab('brush-settings');
+                      }}
+                      title="Open Brush Settings panel"
+                      className="px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap bg-zinc-200/80 dark:bg-[#323237] hover:bg-[#1473e6] hover:text-white"
+                    >
+                      Brush Settings
+                    </button>
                   </>
                 )}
-                {(activeTool === 'pen' || activeTool === 'freeform-pen') && (
+                {activeTool === 'adjustment-brush' && (
+                  <div className="flex items-center gap-1">
+                    {([
+                      ['exposure', 'Exposure'],
+                      ['contrast', 'Contrast'],
+                      ['hue-sat', 'Hue/Sat'],
+                      ['bw', 'B&W'],
+                    ] as const).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setAdjBrushKind(k)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                          adjBrushKind === k
+                            ? 'bg-[#1473e6] text-white font-semibold'
+                            : 'bg-zinc-200/80 dark:bg-[#323237] text-zinc-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {activeTool === 'healing' && (
+                  <select
+                    aria-label="Spot Healing Fill Type"
+                    value={spotHealMode}
+                    onChange={(e) => setSpotHealMode(e.target.value as 'content-aware' | 'create-texture' | 'proximity-match')}
+                    className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                  >
+                    <option value="content-aware">Content-Aware</option>
+                    <option value="create-texture">Create Texture</option>
+                    <option value="proximity-match">Proximity Match</option>
+                  </select>
+                )}
+                {activeTool === 'background-eraser' && (
+                  <div className="flex items-center gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded">
+                    {(['continuous', 'once'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setBgEraserSampling(m)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] capitalize ${
+                          bgEraserSampling === m ? 'bg-[#1473e6] text-white font-semibold' : 'text-zinc-500'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {activeTool === 'art-history-brush' && (
+                  <select
+                    aria-label="Art History Style"
+                    value={artHistoryStyle}
+                    onChange={(e) => setArtHistoryStyle(e.target.value)}
+                    className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                  >
+                    <option value="tight-short">Tight Short</option>
+                    <option value="tight-medium">Tight Medium</option>
+                    <option value="dab">Dab</option>
+                    <option value="loose-curl">Loose Curl</option>
+                  </select>
+                )}
+                {(activeTool === 'pen' || activeTool === 'freeform-pen' || activeTool === 'curvature-pen') && (
                   <div className="flex items-center gap-1">
                     {(['path', 'shape'] as const).map((m) => (
                       <button
@@ -1985,7 +2164,7 @@ export const DesktopWorkspace: React.FC = () => {
                   </div>
                 )}
                 {activeTool === 'dodge-burn' && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5">
                     {(['dodge', 'burn', 'sponge'] as const).map((m) => (
                       <button
                         key={m}
@@ -2000,6 +2179,28 @@ export const DesktopWorkspace: React.FC = () => {
                         {m}
                       </button>
                     ))}
+                    {dodgeBurnMode === 'sponge' ? (
+                      <select
+                        aria-label="Sponge Mode"
+                        value={spongeMode}
+                        onChange={(e) => setSpongeMode(e.target.value as 'desaturate' | 'saturate')}
+                        className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                      >
+                        <option value="desaturate">Desaturate</option>
+                        <option value="saturate">Saturate</option>
+                      </select>
+                    ) : (
+                      <select
+                        aria-label="Tonal Range"
+                        value={dodgeRange}
+                        onChange={(e) => setDodgeRange(e.target.value as 'shadows' | 'midtones' | 'highlights')}
+                        className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                      >
+                        <option value="shadows">Shadows</option>
+                        <option value="midtones">Midtones</option>
+                        <option value="highlights">Highlights</option>
+                      </select>
+                    )}
                   </div>
                 )}
                 {(activeTool === 'brush' ||
@@ -2192,6 +2393,7 @@ export const DesktopWorkspace: React.FC = () => {
               activeTool === 'polygonal-lasso' ||
               activeTool === 'magnetic-lasso' ||
               activeTool === 'quick-selection' ||
+              activeTool === 'object-select' ||
               activeTool === 'magic-wand') && (
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-0.5 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded">
@@ -2227,6 +2429,54 @@ export const DesktopWorkspace: React.FC = () => {
                   />
                   <span className="font-mono-nums w-6">{selectionFeather}px</span>
                 </label>
+                {(activeTool === 'marquee' || activeTool === 'elliptical-marquee') && (
+                  <div className="hidden lg:flex items-center gap-1">
+                    <select
+                      aria-label="Marquee Style"
+                      value={marqueeStyle}
+                      onChange={(e) => setMarqueeStyle(e.target.value as 'normal' | 'fixed-ratio' | 'fixed-size')}
+                      className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                    >
+                      <option value="normal">Normal</option>
+                      <option value="fixed-ratio">Fixed Ratio</option>
+                      <option value="fixed-size">Fixed Size</option>
+                    </select>
+                    {marqueeStyle !== 'normal' && (
+                      <>
+                        <input
+                          type="number"
+                          min={1}
+                          value={marqueeFixedW}
+                          onChange={(e) => setMarqueeFixedW(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-10 px-1 py-0.5 rounded text-[10px] font-mono-nums bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                          aria-label="Marquee Width"
+                        />
+                        <span className="text-[10px] text-zinc-500">×</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={marqueeFixedH}
+                          onChange={(e) => setMarqueeFixedH(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-10 px-1 py-0.5 rounded text-[10px] font-mono-nums bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                          aria-label="Marquee Height"
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
+                {activeTool === 'object-select' && (
+                  <button
+                    type="button"
+                    onClick={() => setObjectFinderEnabled(!objectFinderEnabled)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${
+                      objectFinderEnabled
+                        ? 'bg-[#1473e6] text-white font-semibold'
+                        : 'bg-zinc-200/80 dark:bg-[#323237] text-zinc-500'
+                    }`}
+                  >
+                    Object Finder
+                  </button>
+                )}
                 {activeTool === 'polygonal-lasso' && (
                   <button
                     type="button"
@@ -2447,9 +2697,47 @@ export const DesktopWorkspace: React.FC = () => {
               </div>
             )}
 
+            {activeTool === 'frame' && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-zinc-500 whitespace-nowrap">Frame Shape</span>
+                {(['rectangle', 'circle'] as const).map((fk) => (
+                  <button
+                    key={fk}
+                    type="button"
+                    onClick={() => setShapeKindChoice(fk)}
+                    className={`px-2 py-0.5 rounded text-[11px] capitalize ${
+                      shapeKindChoice === fk
+                        ? 'bg-[#1473e6] text-white font-semibold'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {fk === 'circle' ? 'Ellipse' : 'Rectangle'}
+                  </button>
+                ))}
+                <span className="text-[10px] text-zinc-500 hidden lg:inline">
+                  Click canvas to place an image mask frame
+                </span>
+              </div>
+            )}
+
+            {activeTool === 'artboard' && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addArtboard(`Artboard ${(activeDoc?.artboards?.length ?? 1) + 1}`, 1, 1)}
+                  className="px-2 py-0.5 rounded bg-[#1473e6] hover:bg-[#1a7ef5] text-white text-[11px] font-semibold whitespace-nowrap"
+                >
+                  + New Artboard
+                </button>
+                <span className="text-[11px] text-zinc-500 font-mono-nums">
+                  {activeDoc?.artboards?.length ?? 1} active
+                </span>
+              </div>
+            )}
+
             {activeTool === 'shape' && (
               <div className="flex items-center gap-1.5">
-                {(['rounded', 'rectangle', 'circle', 'polygon', 'badge', 'line'] as const).map((kind) => (
+                {(['rounded', 'rectangle', 'circle', 'triangle', 'polygon', 'badge', 'line'] as const).map((kind) => (
                   <button
                     key={kind}
                     onClick={() => setShapeKindChoice(kind)}
@@ -2462,6 +2750,20 @@ export const DesktopWorkspace: React.FC = () => {
                     {kind === 'badge' ? 'custom' : kind}
                   </button>
                 ))}
+                {shapeKindChoice === 'polygon' && (
+                  <label className="flex items-center gap-1 text-[10px] text-zinc-500 font-mono-nums">
+                    Sides
+                    <input
+                      type="number"
+                      min={3}
+                      max={24}
+                      value={polygonSides}
+                      onChange={(e) => setPolygonSides(Math.max(3, Math.min(24, Number(e.target.value) || 5)))}
+                      aria-label="Polygon Sides"
+                      className="w-10 px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                    />
+                  </label>
+                )}
                 <input
                   type="color"
                   value={brushColor}
@@ -2694,16 +2996,25 @@ export const DesktopWorkspace: React.FC = () => {
                 >
                   Auto-Select
                 </button>
+                <select
+                  aria-label="Move Auto-Select Target"
+                  value={moveTargetKind}
+                  onChange={(e) => setMoveTargetKind(e.target.value as 'layer' | 'group')}
+                  className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                >
+                  <option value="layer">Layer</option>
+                  <option value="group">Group</option>
+                </select>
                 <button
                   type="button"
                   onClick={() => setFreeTransformActive(!freeTransformActive)}
                   className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap ${
                     freeTransformActive
-                      ? 'bg-sky-500 text-white font-semibold'
+                      ? 'bg-[#1473e6] text-white font-semibold'
                       : 'bg-zinc-200/80 dark:bg-[#323237] hover:bg-zinc-300 dark:hover:bg-[#3d3d44] text-zinc-700 dark:text-zinc-200'
                   }`}
                 >
-                  Free Transform
+                  Show Transform Controls
                 </button>
                 <div className="flex items-center gap-0.5 pl-1 border-l border-zinc-300 dark:border-[#3e3e44]">
                   {([
@@ -2821,28 +3132,33 @@ export const DesktopWorkspace: React.FC = () => {
                   style={{ backgroundColor: sampledColor || brushColor }}
                 />
                 <span className="font-mono-nums text-[11px] uppercase">{sampledColor || brushColor}</span>
-                <div className="flex items-center gap-0.5 bg-zinc-200/70 dark:bg-[#19191b] p-0.5 rounded">
-                  {([
-                    ['point', 'Point'],
-                    ['3x3', '3×3'],
-                    ['5x5', '5×5'],
-                  ] as Array<[EyedropperSampleSize, string]>).map(([sz, label]) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => setEyedropperSampleSize(sz)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono-nums ${
-                        eyedropperSampleSize === sz
-                          ? 'bg-amber-500 text-zinc-950 font-semibold'
-                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <select
+                  aria-label="Sample Size"
+                  value={eyedropperSampleSize}
+                  onChange={(e) => setEyedropperSampleSize(e.target.value as EyedropperSampleSize)}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-mono-nums bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700"
+                >
+                  <option value="point">Point Sample</option>
+                  <option value="3x3">3×3 Average</option>
+                  <option value="5x5">5×5 Average</option>
+                  <option value="11x11">11×11 Average</option>
+                  <option value="31x31">31×31 Average</option>
+                  <option value="51x51">51×51 Average</option>
+                  <option value="101x101">101×101 Average</option>
+                </select>
                 {activeTool === 'eyedropper' ? (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => setShowSampleRing(!showSampleRing)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${
+                        showSampleRing
+                          ? 'bg-[#1473e6] text-white'
+                          : 'bg-zinc-200/80 dark:bg-[#323237] text-zinc-500'
+                      }`}
+                    >
+                      Ring
+                    </button>
                     <button
                       type="button"
                       onClick={() => setBrushColor(sampledColor || brushColor)}
@@ -2859,13 +3175,25 @@ export const DesktopWorkspace: React.FC = () => {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-samplers'))}
-                    className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
-                  >
-                    Clear Samplers
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRightPanelCollapsed(false);
+                        setRightPanelTab('info');
+                      }}
+                      className="px-2 py-0.5 rounded bg-[#1473e6] hover:bg-[#1a7ef5] text-white text-[11px] whitespace-nowrap"
+                    >
+                      Open Info
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-samplers'))}
+                      className="px-2 py-0.5 rounded bg-zinc-200/80 dark:bg-[#323237] hover:bg-rose-500 hover:text-white text-[11px] whitespace-nowrap"
+                    >
+                      Clear Samplers
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -2908,6 +3236,16 @@ export const DesktopWorkspace: React.FC = () => {
                 {activeTool === 'note' && (
                   <>
                     <span className="text-[11px] text-zinc-500 whitespace-nowrap">Click canvas to drop sticky note</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRightPanelCollapsed(false);
+                        setRightPanelTab('notes');
+                      }}
+                      className="px-2 py-0.5 rounded bg-[#1473e6] hover:bg-[#1a7ef5] text-white text-[11px] whitespace-nowrap"
+                    >
+                      Notes Panel
+                    </button>
                     <button
                       type="button"
                       onClick={() => window.dispatchEvent(new CustomEvent('photomaster-clear-notes'))}
@@ -3468,7 +3806,7 @@ export const DesktopWorkspace: React.FC = () => {
 
           <button
             onClick={() => setExportModalOpen(true)}
-            className="px-2.5 py-1 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+            className="px-2.5 py-1 rounded-xs bg-[#1473e6] hover:bg-[#0d66d0] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <Download className="w-3 h-3" /> Export
           </button>
@@ -3499,17 +3837,17 @@ export const DesktopWorkspace: React.FC = () => {
           <aside
             aria-label="Docked Tools Bar"
             onClick={(e) => e.stopPropagation()}
-            className={`${
+            className={`ps-panel-tabbar ${
               twoColumnToolbar ? 'w-[70px]' : 'w-10'
-            } border-r border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#26262a] pb-1.5 flex flex-col items-center shrink-0 relative z-30 select-none transition-[width] duration-150`}
+            } border-r border-[var(--ps-panel-border)] pb-1.5 flex flex-col items-center shrink-0 relative z-30 select-none transition-[width] duration-150`}
           >
             {/* Classic Photoshop Top >>/<< 1-col / 2-col Strip */}
-            <div className="w-full h-5 border-b border-zinc-200 dark:border-[#333338] flex items-center justify-center px-1 mb-0.5">
+            <div className="w-full h-5 border-b border-[var(--ps-panel-border)] flex items-center justify-center px-1 mb-0.5">
               <button
                 type="button"
                 onClick={() => setTwoColumnToolbar(!twoColumnToolbar)}
                 title={twoColumnToolbar ? 'Switch to 1-Column Toolbar' : 'Switch to 2-Column Toolbar'}
-                className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 p-0.5 rounded-xs"
+                className="text-[var(--ps-panel-muted)] hover:text-white p-0.5 rounded-xs"
               >
                 <ChevronsLeftRight className="w-3 h-3" />
               </button>
@@ -3550,7 +3888,42 @@ export const DesktopWorkspace: React.FC = () => {
                   <div className="relative flex items-center justify-center w-full">
                     <button
                       type="button"
+                      onMouseEnter={(e) => {
+                        if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+                        const top = Math.max(48, Math.min(rect.top - 12, vh - 190));
+                        toolHoverTimerRef.current = window.setTimeout(() => {
+                          if (!openFlyout) {
+                            setHoveredToolCard({ item: displayItem, top, hasSubtools });
+                          }
+                        }, 360);
+                      }}
+                      onMouseLeave={() => {
+                        if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                        setHoveredToolCard(null);
+                      }}
+                      onPointerDown={(e) => {
+                        if (!hasSubtools || e.button !== 0) return;
+                        toolHoldOpenedRef.current = false;
+                        const btnEl = e.currentTarget;
+                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                        toolHoldTimerRef.current = window.setTimeout(() => {
+                          toolHoldOpenedRef.current = true;
+                          setHoveredToolCard(null);
+                          openFlyoutForButton(group.groupId, btnEl);
+                        }, 280);
+                      }}
+                      onPointerUp={() => {
+                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                      }}
                       onClick={(e) => {
+                        setHoveredToolCard(null);
+                        if (toolHoldOpenedRef.current) {
+                          toolHoldOpenedRef.current = false;
+                          return;
+                        }
                         if (isGroupActive && hasSubtools) {
                           openFlyoutForButton(group.groupId, e.currentTarget);
                         } else {
@@ -3561,6 +3934,7 @@ export const DesktopWorkspace: React.FC = () => {
                       onContextMenu={(e) => {
                         if (hasSubtools) {
                           e.preventDefault();
+                          setHoveredToolCard(null);
                           openFlyoutForButton(group.groupId, e.currentTarget);
                         }
                       }}
@@ -3569,7 +3943,7 @@ export const DesktopWorkspace: React.FC = () => {
                         twoColumnToolbar ? 'w-7 h-[22px]' : 'w-8 h-[22px]'
                       } rounded-xs flex items-center justify-center transition-colors shrink-0 border ${
                         isGroupActive
-                          ? 'bg-zinc-200 dark:bg-[#141416] border-sky-500 text-sky-600 dark:text-sky-400 shadow-inner'
+                          ? 'bg-zinc-200 dark:bg-[#141416] border-[#1473e6] text-sky-600 dark:text-sky-400 shadow-inner'
                           : 'border-transparent text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a]'
                       }`}
                     >
@@ -3627,6 +4001,57 @@ export const DesktopWorkspace: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Photoshop CC Rich Hover Tool Tip Card */}
+            {hoveredToolCard && !openFlyout && (
+              <div
+                onMouseEnter={() => {
+                  if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                }}
+                onMouseLeave={() => setHoveredToolCard(null)}
+                style={{ top: `${hoveredToolCard.top}px` }}
+                className={`fixed ${
+                  twoColumnToolbar ? 'left-[74px]' : 'left-11'
+                } w-56 rounded-md bg-white dark:bg-[#232326] border border-zinc-300 dark:border-[#3d3d43] shadow-2xl overflow-hidden z-[95]`}
+              >
+                <div className="h-16 bg-zinc-100 dark:bg-[#1a1a1d] border-b border-zinc-200 dark:border-[#323237] flex items-center justify-center">
+                  <div className="w-11 h-11 rounded-md bg-white dark:bg-[#2c2c31] border border-zinc-200 dark:border-[#404047] flex items-center justify-center text-[#1473e6] scale-125">
+                    {hoveredToolCard.item.icon}
+                  </div>
+                </div>
+                <div className="p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {hoveredToolCard.item.label}
+                    </span>
+                    <span className="text-[10px] font-mono-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                      {hoveredToolCard.item.shortcut}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                    {TOOL_RICH_DESCRIPTIONS[hoveredToolCard.item.id] ??
+                      'Select to apply this tool directly on the active canvas.'}
+                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    {hoveredToolCard.hasSubtools ? (
+                      <span className="text-[9px] text-zinc-400">Hold or right-click for more</span>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHoveredToolCard(null);
+                        setGuidedTourOpen(true);
+                      }}
+                      className="text-[10px] font-semibold text-[#1473e6] hover:underline"
+                    >
+                      Learn more
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Quick Commands Strip directly inside Left Toolbar */}
             <div
@@ -3799,11 +4224,11 @@ export const DesktopWorkspace: React.FC = () => {
                 setDraggingPanelTab(null);
                 setHoveredDockZone(null);
               }}
-              className={`border-r border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] flex flex-col shrink-0 transition-colors ${
+              className={`ps-panel border-r border-[var(--ps-panel-border)] flex flex-col shrink-0 transition-colors ${
                 hoveredDockZone === 'left-dock' ? 'ring-2 ring-inset ring-sky-500' : ''
               }`}
             >
-              <div className="flex items-center border-b border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] px-1 pt-1 gap-0.5 shrink-0">
+              <div className="ps-panel-tabbar flex items-center border-b px-1 pt-1 gap-0.5 shrink-0">
                 <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
                   {leftDockTabs.map((tabId) => (
                     <button
@@ -3836,8 +4261,8 @@ export const DesktopWorkspace: React.FC = () => {
                       onClick={() => setLeftDockTab(tabId)}
                       className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
                         leftDockTab === tabId
-                          ? 'border-sky-500 text-zinc-900 dark:text-white bg-white dark:bg-[#232326]'
-                          : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          ? 'border-sky-500 text-[var(--ps-panel-text)] bg-[var(--ps-panel-bg)]'
+                          : 'border-transparent text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
                       }`}
                     >
                       {getPanelLabel(tabId)}
@@ -4060,14 +4485,6 @@ export const DesktopWorkspace: React.FC = () => {
 
           <div className="relative flex-1 min-h-0 flex flex-col">
             <CanvasStage />
-            <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center px-3 z-30">
-              <ContextualTaskBar
-                onOpenGenerativeFill={(mode) => {
-                  setGenFillMode(mode);
-                  setGenFillOpen(true);
-                }}
-              />
-            </div>
           </div>
 
           {/* Optional Templates Overlay Drawer */}
@@ -4162,12 +4579,12 @@ export const DesktopWorkspace: React.FC = () => {
                     setDraggingPanelTab(null);
                     setHoveredDockZone(null);
                   }}
-                  className={`border-l border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] flex flex-col shrink-0 transition-colors ${
+                  className={`ps-panel border-l border-[var(--ps-panel-border)] flex flex-col shrink-0 transition-colors ${
                     hoveredDockZone === 'right-dock' ? 'ring-2 ring-inset ring-sky-500' : ''
                   }`}
                 >
                   {/* Panel Switch Tabs + Dock Controls */}
-                  <div className="flex items-center border-b border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] px-1 pt-1 gap-0.5 shrink-0">
+                  <div className="ps-panel-tabbar flex items-center border-b px-1 pt-1 gap-0.5 shrink-0">
                     <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
                       {rightDockTabs.map((tabId) => (
                         <button
@@ -4200,8 +4617,8 @@ export const DesktopWorkspace: React.FC = () => {
                           onClick={() => setRightPanelTab(tabId)}
                           className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
                             rightPanelTab === tabId
-                              ? 'border-sky-500 text-zinc-900 dark:text-white bg-white dark:bg-[#232326]'
-                              : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                              ? 'border-sky-500 text-[var(--ps-panel-text)] bg-[var(--ps-panel-bg)]'
+                              : 'border-transparent text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
                           }`}
                         >
                           {getPanelLabel(tabId)}
@@ -4291,16 +4708,16 @@ export const DesktopWorkspace: React.FC = () => {
                             setDraggingPanelTab(null);
                             setHoveredDockZone(null);
                           }}
-                          className={`flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-50/40 dark:bg-[#1e1e21] ${
+                          className={`ps-panel flex-1 min-h-0 flex flex-col overflow-hidden ${
                             hoveredDockZone === 'right-secondary' ? 'ring-2 ring-inset ring-sky-500' : ''
                           }`}
                         >
-                          <div className="px-2 py-1 border-b border-zinc-200 dark:border-[#35353a] flex items-center justify-between text-[10px] shrink-0">
+                          <div className="ps-panel-tabbar px-2 py-1 border-b flex items-center justify-between text-[10px] shrink-0">
                             <select
                               aria-label="Split Dock Panel"
                               value={secondaryRightPanelTab}
                               onChange={(e) => setSecondaryRightPanelTab(e.target.value as RightPanelTab)}
-                              className="px-1.5 py-0.5 rounded-xs bg-zinc-100 dark:bg-[#2a2a2e] border border-zinc-200 dark:border-[#3d3d43] text-[10px] font-semibold"
+                              className="ps-panel-input px-1.5 py-0.5 rounded-xs text-[10px] font-semibold"
                             >
                               {ALL_STUDIO_PANELS.map((p) => (
                                 <option key={p.id} value={p.id}>
@@ -4335,8 +4752,8 @@ export const DesktopWorkspace: React.FC = () => {
                   </div>
 
                   {activeDoc && (
-                    <div className="px-2.5 py-1.5 border-t border-zinc-200 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] flex items-center justify-between gap-2 shrink-0">
-                      <span className="text-[11px] text-zinc-500 truncate">
+                    <div className="ps-panel-tabbar px-2.5 py-1.5 border-t flex items-center justify-between gap-2 shrink-0">
+                      <span className="text-[11px] text-[var(--ps-panel-muted)] truncate">
                         {activeDoc.activePresetId ||
                         activeDoc.crop ||
                         Object.keys(activeDoc.manualAdjustments).length > 0
@@ -4352,7 +4769,7 @@ export const DesktopWorkspace: React.FC = () => {
                           Object.keys(activeDoc.manualAdjustments).length === 0
                         }
                         title="Revert all adjustments, preset, and crop to the original photo without clearing history"
-                        className="px-2 py-1 rounded-xs bg-zinc-200 dark:bg-[#323237] hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-semibold flex items-center gap-1 transition-colors disabled:opacity-40 whitespace-nowrap"
+                        className="px-2 py-1 rounded-xs bg-[#3a3a3a] hover:bg-[#1473e6] hover:text-white text-[#ededed] text-[11px] font-semibold flex items-center gap-1 transition-colors disabled:opacity-40 whitespace-nowrap"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Reset All
@@ -4364,12 +4781,12 @@ export const DesktopWorkspace: React.FC = () => {
             )}
 
             {/* Slim Photoshop Right Vertical Panel Icon Rail */}
-            <aside className="w-9 border-l border-zinc-300 dark:border-[#35353a] bg-zinc-100 dark:bg-[#26262a] py-1.5 flex flex-col items-center gap-1 shrink-0 select-none">
+            <aside className="ps-panel-tabbar w-9 border-l border-[var(--ps-panel-border)] py-1.5 flex flex-col items-center gap-1 shrink-0 select-none">
               <button
                 type="button"
                 onClick={() => setRightPanelCollapsed(!rightPanelCollapsed)}
                 title={rightPanelCollapsed ? 'Expand Panels' : 'Collapse Panels'}
-                className="w-7 h-6 rounded-xs hover:bg-zinc-200 dark:hover:bg-[#34343a] text-zinc-500 flex items-center justify-center mb-1"
+                className="w-7 h-6 rounded-xs hover:bg-black/10 dark:hover:bg-white/10 text-[var(--ps-panel-muted)] flex items-center justify-center mb-1"
               >
                 {rightPanelCollapsed ? (
                   <PanelRightOpen className="w-3.5 h-3.5" />
@@ -4380,13 +4797,16 @@ export const DesktopWorkspace: React.FC = () => {
               {(
                 [
                   { id: 'layers', label: 'Layers (F7)', icon: <Layers className="w-3.5 h-3.5" /> },
-                  { id: 'adjustments', label: 'Adjustments', icon: <Sliders className="w-3.5 h-3.5" /> },
-                  { id: 'presets', label: 'Presets Library', icon: <Sparkles className="w-3.5 h-3.5" /> },
-                  { id: 'properties', label: 'Properties', icon: <Contrast className="w-3.5 h-3.5" /> },
-                  { id: 'history', label: 'History', icon: <HistoryIcon className="w-3.5 h-3.5" /> },
-                  { id: 'color', label: 'Color & Swatches', icon: <Palette className="w-3.5 h-3.5" /> },
                   { id: 'channels', label: 'Channels', icon: <Columns2 className="w-3.5 h-3.5" /> },
                   { id: 'paths', label: 'Work Paths', icon: <PenTool className="w-3.5 h-3.5" /> },
+                  { id: 'history', label: 'History', icon: <HistoryIcon className="w-3.5 h-3.5" /> },
+                  { id: 'actions', label: 'Actions', icon: <Sparkles className="w-3.5 h-3.5" /> },
+                  { id: 'properties', label: 'Properties', icon: <Contrast className="w-3.5 h-3.5" /> },
+                  { id: 'info', label: 'Info', icon: <Crosshair className="w-3.5 h-3.5" /> },
+                  { id: 'clone-source', label: 'Clone Source', icon: <Stamp className="w-3.5 h-3.5" /> },
+                  { id: 'adjustments', label: 'Adjustments', icon: <Sliders className="w-3.5 h-3.5" /> },
+                  { id: 'presets', label: 'Presets Library', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                  { id: 'color', label: 'Color & Swatches', icon: <Palette className="w-3.5 h-3.5" /> },
                   { id: 'timeline', label: 'Motion Timeline', icon: <Film className="w-3.5 h-3.5" /> },
                 ] as Array<{ id: RightPanelTab; label: string; icon: React.ReactNode }>
               ).map((item) => {
@@ -4478,7 +4898,7 @@ export const DesktopWorkspace: React.FC = () => {
                 width: `${fp.width}px`,
                 height: fp.minimized ? '34px' : `${fp.height}px`,
               }}
-              className="fixed z-40 rounded-md border border-zinc-300 dark:border-[#3d3d44] bg-white dark:bg-[#232326] shadow-2xl flex flex-col overflow-hidden"
+              className="ps-panel fixed z-40 rounded-xs border border-[var(--ps-panel-border-strong)] shadow-2xl flex flex-col overflow-hidden"
             >
               <header
                 onPointerDown={(e) => {
@@ -4491,7 +4911,7 @@ export const DesktopWorkspace: React.FC = () => {
                     offsetY: e.clientY - fp.y,
                   });
                 }}
-                className="h-8 px-2 bg-zinc-100 dark:bg-[#1e1e21] border-b border-zinc-200 dark:border-[#35353a] flex items-center justify-between gap-1.5 cursor-move select-none shrink-0"
+                className="ps-panel-tabbar h-8 px-2 border-b flex items-center justify-between gap-1.5 cursor-move select-none shrink-0"
               >
                 <div className="flex items-center gap-1 min-w-0">
                   <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" />

@@ -10,8 +10,10 @@ import {
   Home,
   Image as ImageIcon,
   Images,
+  LayoutGrid,
   LayoutTemplate,
   Lightbulb,
+  List,
   Pencil,
   Plus,
   Search,
@@ -168,6 +170,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
   } = useEditor();
 
   const [navSection, setNavSection] = useState<HomeNavSection>('home');
+  const [recentViewMode, setRecentViewMode] = useState<'list' | 'grid'>('list');
   const [isDragOver, setIsDragOver] = useState(false);
   const [vaultQuery, setVaultQuery] = useState('');
   const [vaultSort, setVaultSort] = useState<'newest' | 'name' | 'favorites'>('newest');
@@ -177,6 +180,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
   const [editingProjectName, setEditingProjectName] = useState('');
   const [taggingProjectId, setTaggingProjectId] = useState<string | null>(null);
   const [newTagText, setNewTagText] = useState('');
+
+  const formatOpenedAgo = (ts?: number) => {
+    if (!ts) return 'Recently';
+    const diffMs = Math.max(0, Date.now() - ts);
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    if (days < 7) return `${days}d ago`;
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
 
   const filteredVaultProjects = React.useMemo(() => {
     const q = vaultQuery.trim().toLowerCase();
@@ -425,9 +441,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
               <section className="space-y-4">
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <h1 className="text-base sm:text-lg font-display font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                    <h2 className="text-base sm:text-lg font-display font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       Hands-on tutorials
-                    </h1>
+                    </h2>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                       Work with sample files and explore interactive raster editing tools right in the workspace.
                     </p>
@@ -524,46 +540,123 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                 </div>
               </section>
 
-              {/* Section 3: Recent Saved Files (if any) or Quick New Canvas Sizes */}
+              {/* Section 3: Recent Saved Files with Photoshop CC List / Grid Toggle */}
               {savedProjects.length > 0 ? (
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between">
+                <section className="space-y-3" aria-label="Recent files">
+                  <div className="flex items-center justify-between gap-3">
                     <h2 className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
-                      Recent projects
+                      Recent
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => setNavSection('your-files')}
-                      className="text-xs font-medium text-zinc-500 hover:text-sky-500 flex items-center gap-0.5"
-                    >
-                      <span>Manage all</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {savedProjects.slice(0, 4).map((proj) => (
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center rounded-sm border border-zinc-200 dark:border-[#3a3a40] bg-white dark:bg-[#232326] overflow-hidden">
+                        <button
+                          type="button"
+                          aria-label="Recent List View"
+                          aria-pressed={recentViewMode === 'list'}
+                          onClick={() => setRecentViewMode('list')}
+                          className={`p-1.5 transition-colors ${
+                            recentViewMode === 'list'
+                              ? 'bg-zinc-200 dark:bg-[#3a3a40] text-zinc-900 dark:text-white'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Recent Grid View"
+                          aria-pressed={recentViewMode === 'grid'}
+                          onClick={() => setRecentViewMode('grid')}
+                          className={`p-1.5 transition-colors ${
+                            recentViewMode === 'grid'
+                              ? 'bg-zinc-200 dark:bg-[#3a3a40] text-zinc-900 dark:text-white'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <button
-                        key={proj.id}
                         type="button"
-                        onClick={() => openProjectRecord(proj)}
-                        className="group text-left rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036] hover:border-sky-500/80 transition-colors"
+                        onClick={() => setNavSection('your-files')}
+                        className="text-xs font-medium text-zinc-500 hover:text-sky-500 flex items-center gap-0.5 whitespace-nowrap"
                       >
-                        <div className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard">
-                          <img
-                            src={proj.originalDataUrl}
-                            alt={proj.name}
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
-                        </div>
-                        <div className="p-3">
-                          <div className="text-xs font-semibold truncate">{proj.name}</div>
-                          <div className="text-[11px] text-zinc-500 font-mono-nums mt-0.5">
-                            {proj.width} × {proj.height} px · {proj.layers.length} layers
-                          </div>
-                        </div>
+                        <span>Manage all</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
                       </button>
-                    ))}
+                    </div>
                   </div>
+
+                  {recentViewMode === 'list' ? (
+                    <div className="rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036]">
+                      <div className="grid grid-cols-[1fr_100px_110px_84px] gap-3 px-3.5 py-2 border-b border-zinc-200 dark:border-[#323237] text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        <span>Name</span>
+                        <span className="hidden sm:block">Opened</span>
+                        <span className="hidden sm:block text-right">Size</span>
+                        <span className="text-right">Kind</span>
+                      </div>
+                      <div className="divide-y divide-zinc-100 dark:divide-[#2c2c31]">
+                        {savedProjects.slice(0, 8).map((proj) => {
+                          const ext = proj.name.includes('.') ? proj.name.split('.').pop()?.toUpperCase() : 'PMD';
+                          return (
+                            <button
+                              key={proj.id}
+                              type="button"
+                              onClick={() => openProjectRecord(proj)}
+                              className="w-full grid grid-cols-[1fr_100px_110px_84px] gap-3 px-3.5 py-2 items-center text-left hover:bg-zinc-50 dark:hover:bg-[#2c2c31] transition-colors"
+                            >
+                              <span className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-9 h-7 rounded-xs overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard shrink-0 border border-zinc-200/70 dark:border-[#38383f]">
+                                  <img
+                                    src={proj.originalDataUrl}
+                                    alt={proj.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </span>
+                                <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                  {proj.name}
+                                </span>
+                              </span>
+                              <span className="hidden sm:block text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-nums">
+                                {formatOpenedAgo(proj.updatedAt || proj.createdAt)}
+                              </span>
+                              <span className="hidden sm:block text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-nums text-right">
+                                {proj.width} × {proj.height}
+                              </span>
+                              <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono-nums text-right">
+                                {ext} · {proj.layers.length}L
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                      {savedProjects.slice(0, 8).map((proj) => (
+                        <button
+                          key={proj.id}
+                          type="button"
+                          onClick={() => openProjectRecord(proj)}
+                          className="group text-left rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036] hover:border-sky-500/80 transition-colors"
+                        >
+                          <div className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard">
+                            <img
+                              src={proj.originalDataUrl}
+                              alt={proj.name}
+                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </div>
+                          <div className="p-3">
+                            <div className="text-xs font-semibold truncate">{proj.name}</div>
+                            <div className="text-[11px] text-zinc-500 font-mono-nums mt-0.5">
+                              {proj.width} × {proj.height} px · {proj.layers.length} layers
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </section>
               ) : (
                 <section className="space-y-3">

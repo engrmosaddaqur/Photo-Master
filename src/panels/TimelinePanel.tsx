@@ -76,7 +76,7 @@ export const TimelinePanel: React.FC = () => {
   const timeSec = (activeAnimationFrame / Math.max(1, anim.fps)).toFixed(2);
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto p-3 space-y-3 text-xs">
+    <div className="ps-panel flex flex-col h-full overflow-y-auto p-3 space-y-3 text-xs">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-zinc-100">
           <Film className="w-3.5 h-3.5 text-amber-500" />

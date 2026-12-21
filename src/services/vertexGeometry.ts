@@ -42,6 +42,14 @@ export function convertShapeLayerToVertices(layer: LayerItem): BezierAnchor[] {
     ];
   }
 
+  if (kind === 'triangle') {
+    return [
+      { x: x + w / 2, y, cusp: true },
+      { x: x + w, y: y + h, cusp: true },
+      { x, y: y + h, cusp: true },
+    ];
+  }
+
   if (kind === 'polygon') {
     const cx = x + w / 2;
     const cy = y + h / 2;

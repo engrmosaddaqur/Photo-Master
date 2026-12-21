@@ -148,6 +148,31 @@ export function exportDocumentToDxf(doc: PhotoDocument): string {
           '40',
           radius.toFixed(3)
         );
+      } else if (lyr.shapeKind === 'triangle') {
+        const yTop = h - ly;
+        const yBot = h - (ly + lh);
+        lines.push(
+          '0',
+          'LWPOLYLINE',
+          '8',
+          dxfLayerName,
+          '90',
+          '3',
+          '70',
+          '1',
+          '10',
+          (lx + lw / 2).toFixed(3),
+          '20',
+          yTop.toFixed(3),
+          '10',
+          (lx + lw).toFixed(3),
+          '20',
+          yBot.toFixed(3),
+          '10',
+          lx.toFixed(3),
+          '20',
+          yBot.toFixed(3)
+        );
       } else if (lyr.shapeKind === 'polygon') {
         const cx = lx + lw / 2;
         const cy = h - (ly + lh / 2);

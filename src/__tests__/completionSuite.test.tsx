@@ -9,6 +9,7 @@ import {
   expandCanvasContentAware,
 } from '../services/generativeOffline';
 import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
+import { isPointInSelection, isSelectionTool, translateSelectionRect } from '../services/pixelTools';
 import { UniversalDialogManager } from '../components/UniversalDialogManager';
 import { UniversalFileDialog, openUniversalOpenDialog } from '../components/UniversalFileDialog';
 import {
@@ -905,5 +906,77 @@ describe('Completion Suite — All 6 Upgrade Groups', () => {
     expect(screen.getByTestId('bg-pos-lock').textContent).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Try Move BG' }));
     await waitFor(() => expect(screen.getByTestId('bg-pos').textContent).toBe('0.4,0.3'));
+  });
+
+  it('moves active selections (rect, ellipse, lasso, and masked wand) accurately while clamping to canvas bounds', () => {
+    expect(isSelectionTool('marquee')).toBe(true);
+    expect(isSelectionTool('elliptical-marquee')).toBe(true);
+    expect(isSelectionTool('lasso')).toBe(true);
+    expect(isSelectionTool('polygonal-lasso')).toBe(true);
+    expect(isSelectionTool('magnetic-lasso')).toBe(true);
+    expect(isSelectionTool('quick-selection')).toBe(true);
+    expect(isSelectionTool('object-select')).toBe(true);
+    expect(isSelectionTool('magic-wand')).toBe(true);
+    expect(isSelectionTool('move')).toBe(false);
+    expect(isSelectionTool('brush')).toBe(false);
+
+    // 1. Rectangular selection moves and clamps within [0, 1 - width/height]
+    const rectSel = translateSelectionRect(
+      { x: 0.2, y: 0.2, width: 0.3, height: 0.25, shape: 'rect' },
+      0.7,
+      -0.5
+    );
+    expect(rectSel.x).toBeCloseTo(0.7, 5);
+    expect(rectSel.y).toBeCloseTo(0, 5);
+    expect(rectSel.width).toBeCloseTo(0.3, 5);
+    expect(rectSel.height).toBeCloseTo(0.25, 5);
+
+    // 2. Lasso polygon shifts all vertices by exact clamped delta
+    const lassoSel = translateSelectionRect(
+      {
+        x: 0.1,
+        y: 0.1,
+        width: 0.2,
+        height: 0.2,
+        shape: 'lasso',
+        points: [
+          { x: 0.1, y: 0.1 },
+          { x: 0.3, y: 0.1 },
+          { x: 0.2, y: 0.3 },
+        ],
+      },
+      0.25,
+      0.15
+    );
+    expect(lassoSel.x).toBeCloseTo(0.35, 5);
+    expect(lassoSel.y).toBeCloseTo(0.25, 5);
+    expect(lassoSel.points?.[0].x).toBeCloseTo(0.35, 5);
+    expect(lassoSel.points?.[0].y).toBeCloseTo(0.25, 5);
+    expect(lassoSel.points?.[2].x).toBeCloseTo(0.45, 5);
+    expect(lassoSel.points?.[2].y).toBeCloseTo(0.45, 5);
+    expect(isPointInSelection(0.45, 0.35, lassoSel)).toBe(true);
+    expect(isPointInSelection(0.2, 0.2, lassoSel)).toBe(false);
+
+    // 3. Masked wand selection preserves mask alignment via maskOffsetX/maskOffsetY
+    const mask = new Uint8Array(100);
+    // Mark a 2x2 block at (2..3, 2..3)
+    mask[2 * 10 + 2] = 1;
+    mask[2 * 10 + 3] = 1;
+    mask[3 * 10 + 2] = 1;
+    mask[3 * 10 + 3] = 1;
+    const wandSel = {
+      x: 0.2,
+      y: 0.2,
+      width: 0.2,
+      height: 0.2,
+      shape: 'wand' as const,
+      wandMask: { width: 10, height: 10, mask },
+    };
+    expect(isPointInSelection(0.25, 0.25, wandSel)).toBe(true);
+    const movedWand = translateSelectionRect(wandSel, 0.3, 0.4);
+    expect(movedWand.maskOffsetX).toBeCloseTo(0.3, 5);
+    expect(movedWand.maskOffsetY).toBeCloseTo(0.4, 5);
+    expect(isPointInSelection(0.25, 0.25, movedWand)).toBe(false);
+    expect(isPointInSelection(0.55, 0.65, movedWand)).toBe(true);
   });
 });

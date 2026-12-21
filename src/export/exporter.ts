@@ -301,6 +301,13 @@ export async function encodeVectorPrintPdf(options: VectorPrintPdfOptions): Prom
           `${(cx + ox).toFixed(2)} ${(cy - ry).toFixed(2)} ${(cx + rx).toFixed(2)} ${(cy - oy).toFixed(2)} ${(cx + rx).toFixed(2)} ${cy.toFixed(2)} c\n` +
           (hasFill && hasStroke ? 'B' : hasFill ? 'f' : 'S')
       );
+    } else if (lyr.shapeKind === 'triangle') {
+      const topX = (trimX0 + (lx + lw / 2) * trimW).toFixed(2);
+      const topY = (trimY1 - ly * trimH).toFixed(2);
+      const rightX = (trimX0 + (lx + lw) * trimW).toFixed(2);
+      const botY = (trimY1 - (ly + lh) * trimH).toFixed(2);
+      const leftX = (trimX0 + lx * trimW).toFixed(2);
+      ops.push(`${topX} ${topY} m\n${rightX} ${botY} l\n${leftX} ${botY} l\n${hasFill && hasStroke ? 'b' : hasFill ? 'h f' : 's'}`);
     } else if (lyr.shapeKind === 'polygon') {
       const rx = (lw * trimW) / 2;
       const ry = (lh * trimH) / 2;

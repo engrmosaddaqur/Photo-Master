@@ -298,6 +298,23 @@ function buildLayerGeometry(
       centers.push({ x: cx, y: cy, source: l.name });
       continue;
     }
+    if (l.type === 'shape' && l.shapeKind === 'triangle') {
+      const cx = box.left + box.width / 2;
+      const verts: PrecisionSnapPoint[] = [
+        { x: cx, y: box.top },
+        { x: box.left + box.width, y: box.top + box.height },
+        { x: box.left, y: box.top + box.height },
+      ];
+      centers.push({ x: cx, y: box.top + box.height * (2 / 3), source: l.name });
+      for (let k = 0; k < verts.length; k++) {
+        const a = verts[k];
+        const b = verts[(k + 1) % verts.length];
+        endpoints.push({ x: a.x, y: a.y, source: l.name });
+        midpoints.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, source: l.name });
+        segments.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, source: l.name });
+      }
+      continue;
+    }
     if (l.type === 'shape' && l.shapeKind === 'polygon') {
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;

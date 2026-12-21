@@ -163,7 +163,7 @@ export const PresetsPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full overflow-hidden text-xs">
+    <div className="ps-panel flex flex-col h-full overflow-hidden text-xs">
       {/* Signature Feature: Recommend a Preset for My Photo */}
       <div className="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2.5 bg-zinc-50 dark:bg-zinc-900/50">
         <div className="flex items-center justify-between gap-2">

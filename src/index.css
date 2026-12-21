@@ -22,6 +22,157 @@
   }
 }
 
+/* Authentic Photoshop CC Dark Mode Palette — unified across ALL panels */
+:root,
+html.dark {
+  --ps-panel-bg: #535353;
+  --ps-panel-surface: #4b4b4b;
+  --ps-panel-tabbar: #424242;
+  --ps-panel-tab-active: #535353;
+  --ps-panel-border: #383838;
+  --ps-panel-border-strong: #2c2c2c;
+  --ps-panel-row-active: #6a6a6a;
+  --ps-panel-row-hover: #5c5c5c;
+  --ps-panel-input: #3a3a3a;
+  --ps-panel-text: #ededed;
+  --ps-panel-muted: #c2c2c2;
+  --ps-panel-well: #3d3d3d;
+}
+
+.ps-panel {
+  background-color: var(--ps-panel-bg);
+  color: var(--ps-panel-text);
+  color-scheme: dark;
+}
+
+.ps-panel-surface {
+  background-color: var(--ps-panel-surface);
+  color: var(--ps-panel-text);
+  color-scheme: dark;
+}
+
+.ps-panel-tabbar {
+  background-color: var(--ps-panel-tabbar);
+  border-color: var(--ps-panel-border);
+  color: var(--ps-panel-text);
+  color-scheme: dark;
+}
+
+.ps-panel-border {
+  border-color: var(--ps-panel-border);
+}
+
+.ps-panel-input {
+  background-color: var(--ps-panel-input);
+  border: 1px solid var(--ps-panel-border);
+  color: var(--ps-panel-text);
+}
+
+.ps-panel-well {
+  background-color: var(--ps-panel-well);
+  border: 1px solid var(--ps-panel-border);
+}
+
+.ps-menu {
+  background-color: #363636;
+  color: #ededed;
+  border: 1px solid #555555;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+/* Unified Dark-Mode Normalization for nested Tailwind utilities inside any .ps-panel */
+.ps-panel :is(
+  .bg-white,
+  .bg-white\/90,
+  .bg-white\/95,
+  .bg-zinc-50,
+  .bg-zinc-50\/40,
+  .bg-zinc-50\/50,
+  .bg-zinc-50\/70,
+  .bg-zinc-100,
+  .bg-zinc-100\/70,
+  .bg-zinc-100\/80,
+  .bg-zinc-900,
+  .bg-zinc-900\/50,
+  .bg-zinc-900\/60,
+  .bg-zinc-900\/70,
+  .bg-zinc-900\/80,
+  .bg-zinc-950\/40
+):not([style*="background"]) {
+  background-color: #454545;
+}
+
+.ps-panel :is(
+  .bg-zinc-200,
+  .bg-zinc-200\/70,
+  .bg-zinc-200\/80,
+  .bg-zinc-800,
+  .bg-zinc-800\/50,
+  .bg-zinc-800\/70,
+  .bg-zinc-800\/80
+):not([style*="background"]) {
+  background-color: #3d3d3d;
+}
+
+.ps-panel :is(.text-zinc-900, .text-zinc-800, .text-zinc-700, .dark\:text-zinc-100, .dark\:text-zinc-200) {
+  color: #ededed;
+}
+
+.ps-panel :is(.text-zinc-600, .text-zinc-500, .text-zinc-400, .dark\:text-zinc-300, .dark\:text-zinc-400) {
+  color: #c2c2c2;
+}
+
+.ps-panel :is(
+  .border-zinc-100,
+  .border-zinc-200,
+  .border-zinc-200\/70,
+  .border-zinc-200\/80,
+  .border-zinc-300,
+  .border-zinc-700,
+  .border-zinc-800
+) {
+  border-color: #383838;
+}
+
+.ps-panel :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea
+) {
+  background-color: #3a3a3a;
+  color: #ededed;
+  border-color: #5c5c5c;
+  color-scheme: dark;
+}
+
+.ps-panel select option {
+  background-color: #363636;
+  color: #ededed;
+}
+
+.ps-panel input::placeholder,
+.ps-panel textarea::placeholder {
+  color: #a6a6a6;
+}
+
+.ps-panel :is(.bg-white, .bg-zinc-100, .bg-zinc-200, .bg-zinc-800):hover {
+  background-color: #5c5c5c;
+}
+
+.ps-menu :is(.text-zinc-900, .text-zinc-800, .text-zinc-700) {
+  color: #ededed;
+}
+
+.ps-menu :is(.border-zinc-100, .border-zinc-200, .border-zinc-300) {
+  border-color: #4c4c4c;
+}
+
+.ps-menu button:hover:not(:disabled) {
+  background-color: #1473e6;
+  color: #ffffff;
+}
+
 /* Custom precision studio scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

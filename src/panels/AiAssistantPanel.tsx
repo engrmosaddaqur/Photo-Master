@@ -117,7 +117,7 @@ export const AiAssistantPanel: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto p-3 space-y-4 text-xs">
+    <div className="ps-panel flex flex-col h-full overflow-y-auto p-3 space-y-4 text-xs">
       {/* Processing / Error State */}
       {isProcessingAi && aiStatusMessage && (
         <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 font-medium">

@@ -189,6 +189,8 @@ export function generateLayerSvg(
       body = `<ellipse cx="${w / 2}" cy="${h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${fill}"${stroke}${opacityAttr} />`;
     } else if (layer.shapeKind === 'line') {
       body = `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="${layer.strokeColor ?? fill}" stroke-width="${layer.strokeWidth ?? 3}"${opacityAttr} />`;
+    } else if (layer.shapeKind === 'triangle') {
+      body = `<polygon points="${w / 2},0 ${w},${h} 0,${h}" fill="${fill}"${stroke}${opacityAttr} />`;
     } else if (layer.shapeKind === 'polygon') {
       const pts = `${w / 2},0 ${w},${h * 0.38} ${w * 0.82},${h} ${w * 0.18},${h} 0,${h * 0.38}`;
       body = `<polygon points="${pts}" fill="${fill}"${stroke}${opacityAttr} />`;

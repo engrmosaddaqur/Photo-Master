@@ -329,6 +329,11 @@ function renderShapeLayerToContext(
       lCtx.beginPath();
       if (layer.shapeKind === 'circle') {
         lCtx.ellipse(sx + sw / 2, sy + sh / 2, Math.abs(sw) / 2, Math.abs(sh) / 2, 0, 0, Math.PI * 2);
+      } else if (layer.shapeKind === 'triangle') {
+        lCtx.moveTo(sx + sw / 2, sy);
+        lCtx.lineTo(sx + sw, sy + sh);
+        lCtx.lineTo(sx, sy + sh);
+        lCtx.closePath();
       } else if (layer.shapeKind === 'polygon') {
         const cx = sx + sw / 2;
         const cy = sy + sh / 2;

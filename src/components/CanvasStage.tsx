@@ -4,9 +4,12 @@ import { renderDocumentToCanvas } from '../layers/compositor';
 import { buildOnionSkinLayers, evaluateLayersAtFrame } from '../services/animationEngine';
 import {
   applyAntiAliasedFloodFillRgba,
+  isPointInSelection,
+  isSelectionTool,
   mapDisplayNormToDocNorm,
   renderGradientOnContext,
   sampleCanvasPixelColor,
+  translateSelectionRect,
 } from '../services/pixelTools';
 import { toCanvas2dBlendMode } from '../services/blendEngine';
 import { extractCoalescedStylusSamples } from '../services/stylusHardware';
@@ -176,6 +179,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     updateLayerProps,
     selectLayer,
     selectArtboard,
+    addArtboard,
+    eyedropperSampleSize,
     importImagesAsLayers,
     activeAnimationFrame,
     colorSamplerProbes,
@@ -193,7 +198,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
   const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStateRef = useRef<{ initialDistance: number; initialZoom: number } | null>(null);
   const dragModeRef = useRef<
-    null | 'pan' | 'paint' | 'move-layer' | 'marquee' | 'lasso' | 'gradient' | 'crop' | 'ruler' | 'slice'
+    null | 'pan' | 'paint' | 'move-layer' | 'move-selection' | 'marquee' | 'lasso' | 'gradient' | 'crop' | 'ruler' | 'slice'
   >(null);
   const dragStartRef = useRef<{
     clientX: number;
@@ -204,9 +209,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     panY: number;
     layerX: number;
     layerY: number;
+    origSelection?: SelectionRect | null;
   }>({ clientX: 0, clientY: 0, normX: 0, normY: 0, panX: 0, panY: 0, layerX: 0, layerY: 0 });
 
   const [isDragFileOver, setIsDragFileOver] = useState(false);
+  const [isHoveringSelection, setIsHoveringSelection] = useState(false);
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
   const [cloneGhostUrl, setCloneGhostUrl] = useState<string | null>(null);
   const [draftLassoPts, setDraftLassoPts] = useState<Array<{ x: number; y: number }>>([]);
@@ -280,6 +287,99 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       window.removeEventListener('photomaster-export-slices', onExportSlices);
     };
   }, [activeDoc, showToast, sliceRects]);
+
+  // Sync Notes, Counts, Samplers & Ruler with Options Bar and Info/Notes studio panels
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('photomaster-notes-sync', { detail: notePins }));
+  }, [notePins]);
+
+  useEffect(() => {
+    if (!activeDoc || !rulerLine) {
+      window.dispatchEvent(new CustomEvent('photomaster-ruler-sync', { detail: null }));
+      return;
+    }
+    const dxPx = (rulerLine.x1 - rulerLine.x0) * activeDoc.width;
+    const dyPx = (rulerLine.y1 - rulerLine.y0) * activeDoc.height;
+    window.dispatchEvent(
+      new CustomEvent('photomaster-ruler-sync', {
+        detail: {
+          dx: dxPx,
+          dy: dyPx,
+          distance: Math.hypot(dxPx, dyPx),
+          angle: (Math.atan2(dyPx, dxPx) * 180) / Math.PI,
+        },
+      })
+    );
+  }, [activeDoc, rulerLine]);
+
+  useEffect(() => {
+    const onClearNotes = () => {
+      setNotePins([]);
+      showToast('Cleared all notes');
+    };
+    const onRequestNotes = () => {
+      window.dispatchEvent(new CustomEvent('photomaster-notes-sync', { detail: notePins }));
+    };
+    const onUpdateNote = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id: string; text: string }>).detail;
+      if (!detail?.id) return;
+      setNotePins((prev) => prev.map((n) => (n.id === detail.id ? { ...n, text: detail.text } : n)));
+    };
+    const onDeleteNote = (ev: Event) => {
+      const id = (ev as CustomEvent<string>).detail;
+      setNotePins((prev) => prev.filter((n) => n.id !== id));
+    };
+    const onClearCounts = () => {
+      setCountMarkers([]);
+      showToast('Cleared all count markers');
+    };
+    const onClearSamplers = () => {
+      setColorSamplerProbes([]);
+      showToast('Cleared color sampler probes');
+    };
+    const onClearRuler = () => {
+      setRulerLine(null);
+      showToast('Cleared ruler measurement');
+    };
+    const onStraighten = () => {
+      if (!rulerLine || !activeDoc) {
+        showToast('Drag a line with the Ruler Tool first');
+        return;
+      }
+      const dxPx = (rulerLine.x1 - rulerLine.x0) * activeDoc.width;
+      const dyPx = (rulerLine.y1 - rulerLine.y0) * activeDoc.height;
+      const angle = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
+      const curSelected = activeDoc.layers.find((l) => l.id === activeDoc.selectedLayerId) ?? null;
+      if (curSelected && !curSelected.locked) {
+        const nextRot = (curSelected.rotation ?? 0) - angle;
+        updateLayerProps(curSelected.id, { rotation: Number(nextRot.toFixed(2)) }, true);
+        showToast(`Straightened layer by ${(-angle).toFixed(1)}°`);
+      } else {
+        const clamped = Math.max(-45, Math.min(45, Number((-angle).toFixed(1))));
+        updateTransform({ straighten: clamped }, 'Straighten Canvas');
+        showToast(`Straightened canvas by ${clamped}°`);
+      }
+    };
+    window.addEventListener('photomaster-clear-notes', onClearNotes);
+    window.addEventListener('photomaster-request-notes', onRequestNotes);
+    window.addEventListener('photomaster-update-note', onUpdateNote);
+    window.addEventListener('photomaster-delete-note', onDeleteNote);
+    window.addEventListener('photomaster-clear-counts', onClearCounts);
+    window.addEventListener('photomaster-clear-samplers', onClearSamplers);
+    window.addEventListener('photomaster-clear-ruler', onClearRuler);
+    window.addEventListener('photomaster-straighten-from-ruler', onStraighten);
+    return () => {
+      window.removeEventListener('photomaster-clear-notes', onClearNotes);
+      window.removeEventListener('photomaster-request-notes', onRequestNotes);
+      window.removeEventListener('photomaster-update-note', onUpdateNote);
+      window.removeEventListener('photomaster-delete-note', onDeleteNote);
+      window.removeEventListener('photomaster-clear-counts', onClearCounts);
+      window.removeEventListener('photomaster-clear-samplers', onClearSamplers);
+      window.removeEventListener('photomaster-clear-ruler', onClearRuler);
+      window.removeEventListener('photomaster-straighten-from-ruler', onStraighten);
+    };
+  }, [activeDoc, notePins, rulerLine, setColorSamplerProbes, showToast, updateLayerProps, updateTransform]);
+
   const [draftSliceRect, setDraftSliceRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [activeSmartGuides, setActiveSmartGuides] = useState<SmartGuideLine[]>([]);
 
@@ -740,6 +840,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       return;
     }
 
+    // Drag inside an existing selection with any selection tool to move the selection outline
+    // (works even when the underlying layer, such as Background, is locked).
+    if (
+      isSelectionTool(activeTool) &&
+      selection &&
+      !e.shiftKey &&
+      !e.altKey &&
+      isPointInSelection(norm.x, norm.y, selection)
+    ) {
+      dragModeRef.current = 'move-selection';
+      dragStartRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        normX: norm.x,
+        normY: norm.y,
+        panX: 0,
+        panY: 0,
+        layerX: 0,
+        layerY: 0,
+        origSelection: selection,
+      };
+      setIsHoveringSelection(true);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
     if (activeTool === 'single-row-marquee') {
       setSelection({
         x: 0,
@@ -786,10 +912,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       if (ctx) {
         const px = norm.x * Math.max(0, canvasRef.current.width - 1);
         const py = norm.y * Math.max(0, canvasRef.current.height - 1);
-        const hex = sampleCanvasPixelColor(ctx, px, py, 'point');
+        const sampleMode =
+          eyedropperSampleSize === '3x3' || eyedropperSampleSize === '5x5'
+            ? eyedropperSampleSize
+            : eyedropperSampleSize === 'point'
+              ? 'point'
+              : '5x5';
+        const hex = sampleCanvasPixelColor(ctx, px, py, sampleMode);
         setSampledColor(hex);
         setBrushColor(hex);
-        showToast(`Sampled ${hex.toUpperCase()}`);
+        showToast(`Sampled ${hex.toUpperCase()} (${eyedropperSampleSize})`);
       }
       return;
     }
@@ -799,10 +931,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       if (ctx) {
         const px = norm.x * Math.max(0, canvasRef.current.width - 1);
         const py = norm.y * Math.max(0, canvasRef.current.height - 1);
-        const hex = sampleCanvasPixelColor(ctx, px, py, 'point');
+        const sampleMode =
+          eyedropperSampleSize === '3x3' || eyedropperSampleSize === '5x5'
+            ? eyedropperSampleSize
+            : eyedropperSampleSize === 'point'
+              ? 'point'
+              : '5x5';
+        const hex = sampleCanvasPixelColor(ctx, px, py, sampleMode);
         const rgb = hexToRgbTuple(hex);
         setColorSamplerProbes((prev) => [
-          ...prev.slice(-3),
+          ...prev.slice(-9),
           {
             id: `probe-${Date.now()}`,
             label: `#${prev.length + 1}`,
@@ -1076,22 +1214,60 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       return;
     }
 
-    if (activeTool === 'pen' || activeTool === 'freeform-pen' || activeTool === 'path-select') {
+    if (activeTool === 'artboard') {
+      addArtboard(`Artboard ${(activeDoc.artboards?.length ?? 1) + 1}`, 1, 1);
+      showToast('Added adjacent artboard');
+      return;
+    }
+
+    if (activeTool === 'frame') {
+      const frameShape = shapeKindChoice === 'circle' ? 'circle' : 'rectangle';
+      addLayer('shape', {
+        name: frameShape === 'circle' ? 'Elliptical Frame' : 'Rectangular Frame',
+        shapeKind: frameShape,
+        fillColor: 'rgba(148,163,184,0.16)',
+        strokeColor: '#1473e6',
+        strokeWidth: 2,
+        shapeDashed: true,
+        x: Math.max(0.05, norm.x - 0.16),
+        y: Math.max(0.05, norm.y - 0.14),
+        width: 0.32,
+        height: 0.28,
+      });
+      showToast('Created placeholder frame — drop or paste an image inside');
+      return;
+    }
+
+    if (
+      activeTool === 'pen' ||
+      activeTool === 'freeform-pen' ||
+      activeTool === 'curvature-pen' ||
+      activeTool === 'path-select'
+    ) {
       if (selectedLayer && selectedLayer.type === 'shape') {
         setEditingShapeLayerId(selectedLayer.id);
-        showToast(`Editing Bezier vertices on "${selectedLayer.name}"`);
+        showToast(
+          activeTool === 'curvature-pen'
+            ? `Curvature Pen active on "${selectedLayer.name}"`
+            : `Editing Bezier vertices on "${selectedLayer.name}"`
+        );
       } else {
+        const isCurve = activeTool === 'curvature-pen';
         addLayer('shape', {
-          name: 'Vector Path',
-          shapeKind: 'rounded',
-          x: norm.x,
-          y: norm.y,
-          width: 0.35,
-          height: 0.25,
+          name: isCurve ? 'Curvature Path' : 'Vector Path',
+          shapeKind: isCurve ? 'circle' : 'rounded',
+          x: Math.max(0.05, norm.x - 0.12),
+          y: Math.max(0.05, norm.y - 0.1),
+          width: 0.32,
+          height: 0.24,
           fillColor: brushColor,
           opacity: 100,
         });
-        showToast('Created vector path — select "Edit Shape Vertices" to sculpt nodes');
+        showToast(
+          isCurve
+            ? 'Created smooth curvature path — drag nodes to bend curves'
+            : 'Created vector path — select "Edit Shape Vertices" to sculpt nodes'
+        );
       }
       return;
     }
@@ -1128,6 +1304,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       activeTool === 'pencil' ||
       activeTool === 'color-replacement' ||
       activeTool === 'mixer-brush' ||
+      activeTool === 'adjustment-brush' ||
       activeTool === 'pattern-stamp' ||
       activeTool === 'history-brush' ||
       activeTool === 'art-history-brush' ||
@@ -1172,7 +1349,26 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       brushCursorRef.current.style.top = `${e.clientY - rect.top}px`;
     }
 
-    if (!activeDoc || !dragModeRef.current) return;
+    if (activeDoc) {
+      window.dispatchEvent(
+        new CustomEvent('photomaster-cursor-sync', {
+          detail: {
+            x: Math.round(norm.x * activeDoc.width),
+            y: Math.round(norm.y * activeDoc.height),
+          },
+        })
+      );
+    }
+
+    if (!activeDoc || !dragModeRef.current) {
+      if (isSelectionTool(activeTool) && selection) {
+        const inside = isPointInSelection(norm.x, norm.y, selection);
+        setIsHoveringSelection((prev) => (prev === inside ? prev : inside));
+      } else {
+        setIsHoveringSelection((prev) => (prev ? false : prev));
+      }
+      return;
+    }
 
     if (dragModeRef.current === 'pan') {
       setPan({
@@ -1207,6 +1403,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
         },
         false
       );
+      return;
+    }
+
+    if (dragModeRef.current === 'move-selection' && dragStartRef.current.origSelection) {
+      const dx = norm.x - dragStartRef.current.normX;
+      const dy = norm.y - dragStartRef.current.normY;
+      setSelection(translateSelectionRect(dragStartRef.current.origSelection, dx, dy));
       return;
     }
 
@@ -1295,6 +1498,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
 
     if (mode === 'move-layer') {
       setActiveSmartGuides([]);
+    }
+    if (mode === 'move-selection') {
+      dragStartRef.current.origSelection = null;
+      return;
     }
     if (mode === 'ruler' && rulerLine && activeDoc) {
       const dxPx = (rulerLine.x1 - rulerLine.x0) * activeDoc.width;
@@ -1518,6 +1725,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/90 border border-zinc-700 text-[11px] text-zinc-100 shadow-lg backdrop-blur-md"
         >
+          {isSelectionTool(activeTool) && (
+            <span
+              data-testid="selection-move-hint"
+              className="px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-300 text-[10px] font-medium select-none"
+            >
+              Drag / Arrows to move
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setSelectAndMaskModalOpen(true)}
@@ -1546,9 +1761,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerLeave={() => {
+          if (!dragModeRef.current) setIsHoveringSelection(false);
+        }}
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           transformOrigin: 'center center',
+          cursor: isSelectionTool(activeTool)
+            ? isHoveringSelection
+              ? 'move'
+              : 'crosshair'
+            : undefined,
         }}
         className="relative inline-flex items-center justify-center shadow-2xl border border-zinc-400/50 dark:border-zinc-700/70 alpha-checkerboard touch-none"
       >
@@ -1795,6 +2018,32 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           </button>
         ))}
 
+        {/* Draft Lasso Preview while dragging */}
+        {draftLassoPts.length >= 2 && (
+          <svg
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            <polyline
+              points={draftLassoPts.map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')}
+              fill="rgba(56,189,248,0.12)"
+              stroke="rgba(0,0,0,0.85)"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+            <polyline
+              points={draftLassoPts.map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="1.5"
+              strokeDasharray="6 6"
+              className="marching-ants-stroke"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        )}
+
         {/* Active Selection Marching Ants (non-destructive UI overlay) */}
         {selection && (
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1803,32 +2052,63 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
                 src={selection.maskDataUrl}
                 alt=""
                 aria-hidden="true"
+                style={{
+                  transform:
+                    selection.maskOffsetX || selection.maskOffsetY
+                      ? `translate(${(selection.maskOffsetX ?? 0) * 100}%, ${(selection.maskOffsetY ?? 0) * 100}%)`
+                      : undefined,
+                }}
                 className="absolute inset-0 h-full w-full object-fill opacity-75"
               />
             )}
-            <svg
-              className="absolute"
-              style={{
-                left: `${selection.x * 100}%`,
-                top: `${selection.y * 100}%`,
-                width: `${selection.width * 100}%`,
-                height: `${selection.height * 100}%`,
-              }}
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-            >
-              {selection.shape === 'ellipse' ? (
-                <>
-                  <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-                  <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
-                </>
-              ) : (
-                <>
-                  <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-                  <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
-                </>
-              )}
-            </svg>
+            {selection.shape === 'lasso' && selection.points && selection.points.length >= 3 ? (
+              <svg
+                className="absolute inset-0 h-full w-full"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+              >
+                <polygon
+                  points={selection.points.map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')}
+                  fill="none"
+                  stroke="rgba(0,0,0,0.85)"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <polygon
+                  points={selection.points.map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="1.5"
+                  strokeDasharray="6 6"
+                  className="marching-ants-stroke"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+            ) : (
+              <svg
+                className="absolute"
+                style={{
+                  left: `${selection.x * 100}%`,
+                  top: `${selection.y * 100}%`,
+                  width: `${selection.width * 100}%`,
+                  height: `${selection.height * 100}%`,
+                }}
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+              >
+                {selection.shape === 'ellipse' ? (
+                  <>
+                    <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                    <ellipse cx="50" cy="50" rx="49.5" ry="49.5" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
+                  </>
+                ) : (
+                  <>
+                    <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="rgba(0,0,0,0.85)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                    <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="6 6" className="marching-ants-stroke" vectorEffect="non-scaling-stroke" />
+                  </>
+                )}
+              </svg>
+            )}
           </div>
         )}
 

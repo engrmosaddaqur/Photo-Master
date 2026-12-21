@@ -256,7 +256,7 @@ export const AdjustmentsPanel: React.FC = () => {
   ].filter(Boolean);
 
   return (
-    <div className="h-full overflow-y-auto p-3 space-y-5 text-xs">
+    <div className="ps-panel h-full overflow-y-auto p-3 space-y-5 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-zinc-900 dark:text-zinc-100">Manual Adjustments</span>
         <button

@@ -483,8 +483,8 @@ interface EditorContextValue {
   setDodgeBurnMode: (m: 'dodge' | 'burn' | 'sponge') => void;
   quickMaskMode: boolean;
   setQuickMaskMode: (v: boolean) => void;
-  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon';
-  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon') => void;
+  shapeKindChoice: 'rounded' | 'rectangle' | 'circle' | 'triangle' | 'badge' | 'line' | 'polygon';
+  setShapeKindChoice: (s: 'rounded' | 'rectangle' | 'circle' | 'triangle' | 'badge' | 'line' | 'polygon') => void;
   toolTolerance: number;
   setToolTolerance: (t: number) => void;
   wandContiguous: boolean;
@@ -921,7 +921,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
   const [dodgeBurnMode, setDodgeBurnMode] = useState<'dodge' | 'burn' | 'sponge'>('dodge');
   const [quickMaskMode, setQuickMaskMode] = useState<boolean>(false);
-  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'badge' | 'line' | 'polygon'>('rounded');
+  const [shapeKindChoice, setShapeKindChoice] = useState<'rounded' | 'rectangle' | 'circle' | 'triangle' | 'badge' | 'line' | 'polygon'>('rounded');
   const [toolTolerance, setToolTolerance] = useState<number>(32);
   const [wandContiguous, setWandContiguous] = useState<boolean>(true);
   const [bucketSampleAllLayers, setBucketSampleAllLayers] = useState<boolean>(true);
@@ -3309,30 +3309,42 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const toggleLayerMask = useCallback(
     (layerId: string) => {
+      const sel = selection;
       mutateActiveDoc((doc) => ({
         ...doc,
         layers: doc.layers.map((l) => {
           if (l.id !== layerId) return l;
           if (!l.hasMask) {
-            // Create soft radial spotlight mask dataUrl
             const c = document.createElement('canvas');
             c.width = 256;
             c.height = 256;
             const ctx = c.getContext('2d');
             if (ctx) {
-              const g = ctx.createRadialGradient(128, 128, 30, 128, 128, 128);
-              g.addColorStop(0, 'rgba(255,255,255,1)');
-              g.addColorStop(1, 'rgba(255,255,255,0.15)');
-              ctx.fillStyle = g;
-              ctx.fillRect(0, 0, 256, 256);
+              if (sel) {
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, 256, 256);
+                const selMask = buildSelectionMaskCanvas(sel, 256, 256, 1);
+                if (selMask) {
+                  ctx.drawImage(selMask, 0, 0, 256, 256);
+                }
+              } else {
+                const g = ctx.createRadialGradient(128, 128, 30, 128, 128, 128);
+                g.addColorStop(0, 'rgba(255,255,255,1)');
+                g.addColorStop(1, 'rgba(255,255,255,0.15)');
+                ctx.fillStyle = g;
+                ctx.fillRect(0, 0, 256, 256);
+              }
             }
             return { ...l, hasMask: true, maskEnabled: true, maskDataUrl: c.toDataURL('image/png') };
           }
           return { ...l, maskEnabled: !l.maskEnabled };
         }),
-      }), 'Toggle Layer Mask');
+      }), sel ? 'Add Layer Mask from Selection' : 'Toggle Layer Mask');
+      if (sel) {
+        showToast('Layer mask created from active selection');
+      }
     },
-    [mutateActiveDoc]
+    [mutateActiveDoc, selection, showToast]
   );
 
   const autoBlendLayers = useCallback(

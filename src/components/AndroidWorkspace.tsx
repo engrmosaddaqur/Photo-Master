@@ -431,6 +431,7 @@ export const AndroidWorkspace: React.FC = () => {
           >
             {([
               ['move', 'Move', <MousePointer className="w-3.5 h-3.5" />],
+              ['artboard', 'Artboard', <Shapes className="w-3.5 h-3.5" />],
               ['marquee', 'Marquee', <SquareDashed className="w-3.5 h-3.5" />],
               ['elliptical-marquee', 'Ellipse', <SquareDashed className="w-3.5 h-3.5" />],
               ['lasso', 'Lasso', <Lasso className="w-3.5 h-3.5" />],
@@ -442,7 +443,9 @@ export const AndroidWorkspace: React.FC = () => {
               ['crop', 'Crop', <Crop className="w-3.5 h-3.5" />],
               ['perspective-crop', 'Persp Crop', <Crop className="w-3.5 h-3.5" />],
               ['slice', 'Slice', <Scissors className="w-3.5 h-3.5" />],
+              ['frame', 'Frame', <SquareDashed className="w-3.5 h-3.5" />],
               ['brush', 'Brush', <Brush className="w-3.5 h-3.5" />],
+              ['adjustment-brush', 'Adj Brush', <Brush className="w-3.5 h-3.5" />],
               ['pencil', 'Pencil', <Pencil className="w-3.5 h-3.5" />],
               ['eraser', 'Eraser', <Eraser className="w-3.5 h-3.5" />],
               ['background-eraser', 'BG Erase', <Eraser className="w-3.5 h-3.5" />],
@@ -460,6 +463,7 @@ export const AndroidWorkspace: React.FC = () => {
               ['gradient', 'Gradient', <PaintBucket className="w-3.5 h-3.5" />],
               ['paint-bucket', 'Bucket', <PaintBucket className="w-3.5 h-3.5" />],
               ['pen', 'Pen', <PenTool className="w-3.5 h-3.5" />],
+              ['curvature-pen', 'Curve Pen', <PenTool className="w-3.5 h-3.5" />],
               ['text', 'Text', <Type className="w-3.5 h-3.5" />],
               ['shape', 'Shape', <Shapes className="w-3.5 h-3.5" />],
               ['eyedropper', 'Picker', <Pipette className="w-3.5 h-3.5" />],
@@ -487,6 +491,7 @@ export const AndroidWorkspace: React.FC = () => {
 
           {/* Inline Touch Brush Controls */}
           {(activeTool === 'brush' ||
+            activeTool === 'adjustment-brush' ||
             activeTool === 'eraser' ||
             activeTool === 'healing' ||
             activeTool === 'healing-brush' ||
@@ -824,12 +829,12 @@ export const AndroidWorkspace: React.FC = () => {
 
         {/* Adaptive Bottom Sheet Drawer */}
         {drawerTool !== 'none' && (
-          <div className="fixed inset-x-0 bottom-0 z-40 h-[58vh] rounded-t-3xl bg-white dark:bg-zinc-900 border-t border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col studio-sheet-enter">
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-200 dark:border-zinc-800">
+          <div className="ps-panel fixed inset-x-0 bottom-0 z-40 h-[58vh] rounded-t-3xl border-t border-[var(--ps-panel-border)] shadow-2xl flex flex-col studio-sheet-enter">
+            <div className="ps-panel-tabbar flex items-center justify-between px-4 py-2.5 border-b rounded-t-3xl">
               <span className="text-xs font-semibold capitalize">{drawerTool} Panel</span>
               <button
                 onClick={() => setDrawerTool('none')}
-                className="px-3 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs font-medium"
+                className="px-3 py-1 rounded-lg bg-[#3a3a3a] hover:bg-[#5c5c5c] text-[#ededed] text-xs font-medium"
               >
                 Done
               </button>

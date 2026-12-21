@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Minus, Plus } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { computeWaveformAndParade, WaveformParadeData } from '../services/pixelTools';
+import { PanelMenuButton, PanelMenuItem } from '../panels/PanelChrome';
 
 export interface RgbHistogramData {
   r: Uint32Array;
@@ -19,6 +20,7 @@ export interface RgbHistogramData {
 }
 
 type ScopeMode = 'hist' | 'waveform' | 'parade';
+type TopGroupTab = 'histogram' | 'navigator';
 
 /**
  * Computes 256-bin R, G, B, and Luminance distributions + clipping percentages from an RGBA pixel buffer.
@@ -59,7 +61,6 @@ export function computeRgbHistogram(pixels: Uint8ClampedArray): RgbHistogramData
   }
 
   let maxCount = 1;
-  // Ignore extreme 0 and 255 spikes slightly so midtone curves remain readable
   for (let bin = 2; bin < 254; bin++) {
     if (r[bin] > maxCount) maxCount = r[bin];
     if (g[bin] > maxCount) maxCount = g[bin];
@@ -84,7 +85,6 @@ export function computeRgbHistogram(pixels: Uint8ClampedArray): RgbHistogramData
 }
 
 function binsToSvgAreaPath(bins: Uint32Array, maxCount: number, width: number, height: number): string {
-  // Group into 64 smooth buckets for crisp rendering
   const buckets = 64;
   const step = 256 / buckets;
   const pts: string[] = [`0,${height}`];
@@ -145,14 +145,19 @@ function renderScopeTraceRects(
 }
 
 export const RgbHistogram: React.FC = () => {
-  const { activeDoc, activePreset, proofProfile } = useEditor();
+  const { activeDoc, activePreset, proofProfile, zoom, setZoom, setPan } = useEditor();
   const [collapsed, setCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<TopGroupTab>('histogram');
   const [scopeMode, setScopeMode] = useState<ScopeMode>('hist');
+  const [viewMode, setViewMode] = useState<'compact' | 'expanded' | 'all-channels'>('compact');
+  const [showStats, setShowStats] = useState(true);
+  const [channelsInColor, setChannelsInColor] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [hist, setHist] = useState<RgbHistogramData | null>(null);
   const [scopeData, setScopeData] = useState<WaveformParadeData | null>(null);
 
   useEffect(() => {
-    if (!activeDoc || collapsed) return;
+    if (!activeDoc || collapsed || activeTab !== 'histogram') return;
     let cancelled = false;
 
     const timer = window.setTimeout(async () => {
@@ -199,99 +204,203 @@ export const RgbHistogram: React.FC = () => {
     activePreset,
     proofProfile,
     collapsed,
+    activeTab,
+    refreshTick,
   ]);
 
   if (!activeDoc) return null;
 
   const svgW = 280;
-  const svgH = 74;
+  const svgH = viewMode === 'expanded' ? 104 : 68;
+
+  const menuItems: PanelMenuItem[] = [
+    {
+      id: 'refresh',
+      label: 'Uncached Refresh',
+      onSelect: () => setRefreshTick((n) => n + 1),
+    },
+    { id: 'd1', divider: true },
+    {
+      id: 'compact',
+      label: 'Compact View',
+      checked: viewMode === 'compact',
+      onSelect: () => setViewMode('compact'),
+    },
+    {
+      id: 'expanded',
+      label: 'Expanded View',
+      checked: viewMode === 'expanded',
+      onSelect: () => setViewMode('expanded'),
+    },
+    {
+      id: 'all-ch',
+      label: 'All Channels View',
+      checked: viewMode === 'all-channels',
+      onSelect: () => setViewMode('all-channels'),
+    },
+    { id: 'd2', divider: true },
+    {
+      id: 'stats',
+      label: 'Show Statistics',
+      checked: showStats,
+      onSelect: () => setShowStats((v) => !v),
+    },
+    {
+      id: 'color',
+      label: 'Show Channels in Color',
+      checked: channelsInColor,
+      onSelect: () => setChannelsInColor((v) => !v),
+    },
+    { id: 'd3', divider: true },
+    {
+      id: 'close',
+      label: collapsed ? 'Expand Group' : 'Close',
+      onSelect: () => setCollapsed((v) => !v),
+    },
+  ];
+
+  const zoomPct = Math.round(zoom * 100);
+  const boxScale = Math.max(0.22, Math.min(1, 1 / Math.max(1, zoom)));
 
   return (
-    <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#111115] shrink-0">
-      <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-300">
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          className="flex items-center gap-1.5 font-semibold hover:text-amber-500 transition-colors"
-        >
-          <BarChart3 className="w-3.5 h-3.5 text-amber-500" />
-          <span>{scopeMode === 'hist' ? 'RGB Histogram' : scopeMode === 'waveform' ? 'Luma Waveform' : 'RGB Parade'}</span>
-          {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-        </button>
+    <div className="ps-panel border-b border-[var(--ps-panel-border)] shrink-0 select-none">
+      {/* Authentic Photoshop CC Tab Header: Histogram | Navigator + ≡ */}
+      <div className="ps-panel-tabbar border-b flex items-center justify-between pr-1">
+        <div className="flex items-stretch">
+          {(
+            [
+              ['histogram', 'Histogram'],
+              ['navigator', 'Navigator'],
+            ] as Array<[TopGroupTab, string]>
+          ).map(([id, label]) => {
+            const isSel = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(id);
+                  setCollapsed(false);
+                }}
+                className={`px-3 py-1.5 text-[11px] font-medium border-r border-[var(--ps-panel-border)] transition-colors ${
+                  isSel
+                    ? 'bg-[var(--ps-panel-bg)] text-[var(--ps-panel-text)]'
+                    : 'bg-transparent text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
 
-        <div className="flex items-center gap-1">
-          {!collapsed && (
-            <div className="flex rounded bg-zinc-200/80 dark:bg-zinc-900 p-0.5 text-[9px] font-semibold">
-              {([
-                ['hist', 'Hist'],
-                ['waveform', 'Wave'],
-                ['parade', 'Parade'],
-              ] as Array<[ScopeMode, string]>).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setScopeMode(mode)}
-                  className={`px-1.5 py-0.5 rounded transition-colors ${
-                    scopeMode === mode
-                      ? 'bg-amber-500 text-zinc-950'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          {hist && (
-            <span className="font-mono-nums text-[10px] text-zinc-500 pl-1">
-              L:{hist.meanLuma}
-            </span>
-          )}
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? 'Expand Histogram/Navigator' : 'Collapse Histogram/Navigator'}
+            className="w-5 h-5 rounded-xs flex items-center justify-center text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)] hover:bg-black/10 dark:hover:bg-white/10"
+          >
+            {collapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+          </button>
+          <PanelMenuButton items={menuItems} title="Histogram Panel Menu" />
         </div>
       </div>
 
-      {!collapsed && (
-        <div className="px-3 pb-2.5 space-y-1.5">
-          <div className="relative rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden h-[76px]">
-            {/* Grid quarter guides */}
+      {!collapsed && activeTab === 'histogram' && (
+        <div className="px-2.5 py-2 space-y-1.5">
+          {/* Compact Scope Switcher (Hist / Wave / Parade) */}
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="font-medium text-[var(--ps-panel-muted)] truncate">
+              {scopeMode === 'hist' ? 'RGB Histogram' : scopeMode === 'waveform' ? 'Luma Waveform' : 'RGB Parade'}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex rounded-xs bg-black/15 p-0.5 text-[9px] font-semibold">
+                {([
+                  ['hist', 'Hist'],
+                  ['waveform', 'Wave'],
+                  ['parade', 'Parade'],
+                ] as Array<[ScopeMode, string]>).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setScopeMode(mode)}
+                    className={`px-1.5 py-0.5 rounded-xs transition-colors ${
+                      scopeMode === mode
+                        ? 'bg-[var(--ps-panel-row-active)] text-[var(--ps-panel-text)]'
+                        : 'text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {hist && (
+                <span className="font-mono-nums text-[9px] text-[var(--ps-panel-muted)]">
+                  L:{hist.meanLuma}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Recessed Dark Histogram Plot */}
+          <div
+            className={`relative rounded-xs bg-[#2c2c2c] border border-[var(--ps-panel-border-strong)] overflow-hidden ${
+              viewMode === 'expanded' ? 'h-[106px]' : 'h-[70px]'
+            }`}
+          >
             <div className="absolute inset-0 grid grid-cols-4 pointer-events-none">
-              <div className="border-r border-zinc-800/70" />
-              <div className="border-r border-zinc-800/70" />
-              <div className="border-r border-zinc-800/70" />
+              <div className="border-r border-white/10" />
+              <div className="border-r border-white/10" />
+              <div className="border-r border-white/10" />
               <div />
             </div>
 
-            {scopeMode === 'hist' && hist && (
-              <svg
-                viewBox={`0 0 ${svgW} ${svgH}`}
-                preserveAspectRatio="none"
-                className="w-full h-full block"
-              >
+            {scopeMode === 'hist' && hist && viewMode !== 'all-channels' && (
+              <svg viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="none" className="w-full h-full block">
                 <path
                   d={binsToSvgAreaPath(hist.luma, hist.maxCount, svgW, svgH)}
-                  fill="rgba(228,228,231,0.16)"
-                  stroke="rgba(228,228,231,0.45)"
+                  fill="rgba(228,228,231,0.18)"
+                  stroke="rgba(228,228,231,0.48)"
                   strokeWidth="1"
                 />
-                <path
-                  d={binsToSvgAreaPath(hist.r, hist.maxCount, svgW, svgH)}
-                  fill="rgba(239,68,68,0.28)"
-                  stroke="rgba(239,68,68,0.85)"
-                  strokeWidth="1.1"
-                />
-                <path
-                  d={binsToSvgAreaPath(hist.g, hist.maxCount, svgW, svgH)}
-                  fill="rgba(34,197,94,0.25)"
-                  stroke="rgba(34,197,94,0.85)"
-                  strokeWidth="1.1"
-                />
-                <path
-                  d={binsToSvgAreaPath(hist.b, hist.maxCount, svgW, svgH)}
-                  fill="rgba(59,130,246,0.26)"
-                  stroke="rgba(59,130,246,0.85)"
-                  strokeWidth="1.1"
-                />
+                {channelsInColor && (
+                  <>
+                    <path
+                      d={binsToSvgAreaPath(hist.r, hist.maxCount, svgW, svgH)}
+                      fill="rgba(239,68,68,0.28)"
+                      stroke="rgba(239,68,68,0.85)"
+                      strokeWidth="1"
+                    />
+                    <path
+                      d={binsToSvgAreaPath(hist.g, hist.maxCount, svgW, svgH)}
+                      fill="rgba(34,197,94,0.24)"
+                      stroke="rgba(34,197,94,0.85)"
+                      strokeWidth="1"
+                    />
+                    <path
+                      d={binsToSvgAreaPath(hist.b, hist.maxCount, svgW, svgH)}
+                      fill="rgba(59,130,246,0.25)"
+                      stroke="rgba(59,130,246,0.85)"
+                      strokeWidth="1"
+                    />
+                  </>
+                )}
               </svg>
+            )}
+
+            {scopeMode === 'hist' && hist && viewMode === 'all-channels' && (
+              <div className="w-full h-full grid grid-cols-3 divide-x divide-white/10">
+                <svg viewBox={`0 0 90 ${svgH}`} preserveAspectRatio="none" className="w-full h-full block">
+                  <path d={binsToSvgAreaPath(hist.r, hist.maxCount, 90, svgH)} fill="rgba(239,68,68,0.55)" />
+                </svg>
+                <svg viewBox={`0 0 90 ${svgH}`} preserveAspectRatio="none" className="w-full h-full block">
+                  <path d={binsToSvgAreaPath(hist.g, hist.maxCount, 90, svgH)} fill="rgba(34,197,94,0.55)" />
+                </svg>
+                <svg viewBox={`0 0 90 ${svgH}`} preserveAspectRatio="none" className="w-full h-full block">
+                  <path d={binsToSvgAreaPath(hist.b, hist.maxCount, 90, svgH)} fill="rgba(59,130,246,0.55)" />
+                </svg>
+              </div>
             )}
 
             {scopeMode === 'waveform' && scopeData && (
@@ -301,16 +410,7 @@ export const RgbHistogram: React.FC = () => {
                 aria-label="Luma Waveform Scope"
                 className="w-full h-full block"
               >
-                {renderScopeTraceRects(
-                  scopeData.lumaBins,
-                  scopeData.cols,
-                  scopeData.rows,
-                  scopeData.maxLuma,
-                  0,
-                  svgW,
-                  svgH,
-                  '226,232,240'
-                )}
+                {renderScopeTraceRects(scopeData.lumaBins, scopeData.cols, scopeData.rows, scopeData.maxLuma, 0, svgW, svgH, '226,232,240')}
               </svg>
             )}
 
@@ -321,49 +421,22 @@ export const RgbHistogram: React.FC = () => {
                 aria-label="RGB Parade Scope"
                 className="w-full h-full block"
               >
-                {renderScopeTraceRects(
-                  scopeData.paradeR,
-                  scopeData.cols,
-                  scopeData.rows,
-                  scopeData.maxParade,
-                  0,
-                  svgW / 3,
-                  svgH,
-                  '244,63,94'
-                )}
-                {renderScopeTraceRects(
-                  scopeData.paradeG,
-                  scopeData.cols,
-                  scopeData.rows,
-                  scopeData.maxParade,
-                  svgW / 3,
-                  svgW / 3,
-                  svgH,
-                  '34,197,94'
-                )}
-                {renderScopeTraceRects(
-                  scopeData.paradeB,
-                  scopeData.cols,
-                  scopeData.rows,
-                  scopeData.maxParade,
-                  (svgW * 2) / 3,
-                  svgW / 3,
-                  svgH,
-                  '56,189,248'
-                )}
+                {renderScopeTraceRects(scopeData.paradeR, scopeData.cols, scopeData.rows, scopeData.maxParade, 0, svgW / 3, svgH, '244,63,94')}
+                {renderScopeTraceRects(scopeData.paradeG, scopeData.cols, scopeData.rows, scopeData.maxParade, svgW / 3, svgW / 3, svgH, '34,197,94')}
+                {renderScopeTraceRects(scopeData.paradeB, scopeData.cols, scopeData.rows, scopeData.maxParade, (svgW * 2) / 3, svgW / 3, svgH, '56,189,248')}
               </svg>
             )}
           </div>
 
-          {hist && (
-            <div className="flex items-center justify-between text-[10px] font-mono-nums text-zinc-500">
+          {showStats && hist && (
+            <div className="flex items-center justify-between text-[9px] font-mono-nums text-[var(--ps-panel-muted)]">
               <div className="flex items-center gap-2">
                 <span className="text-rose-400">R {hist.meanR}</span>
                 <span className="text-emerald-400">G {hist.meanG}</span>
                 <span className="text-sky-400">B {hist.meanB}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className={hist.shadowClipPct > 5 ? 'text-amber-500 font-semibold' : ''}>
+                <span className={hist.shadowClipPct > 5 ? 'text-amber-400 font-semibold' : ''}>
                   Shd {hist.shadowClipPct}%
                 </span>
                 <span className={hist.highlightClipPct > 3 ? 'text-rose-400 font-semibold' : ''}>
@@ -372,6 +445,67 @@ export const RgbHistogram: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {!collapsed && activeTab === 'navigator' && (
+        <div className="px-2.5 py-2 space-y-2">
+          <div className="relative h-[86px] rounded-xs bg-[#2c2c2c] border border-[var(--ps-panel-border-strong)] flex items-center justify-center overflow-hidden p-1">
+            <div className="relative h-full flex items-center justify-center">
+              <img
+                src={activeDoc.originalDataUrl}
+                alt={activeDoc.name}
+                className="max-h-full max-w-full object-contain block"
+              />
+              {/* Photoshop Red Viewport Box */}
+              <div
+                style={{
+                  width: `${Math.round(boxScale * 100)}%`,
+                  height: `${Math.round(boxScale * 100)}%`,
+                }}
+                className="absolute border-2 border-red-500 pointer-events-none shadow-sm"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[10px]">
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              title="Reset zoom to 100%"
+              className="ps-panel-input px-1.5 py-0.5 rounded-xs font-mono-nums w-12 text-center hover:border-[#1473e6]"
+            >
+              {zoomPct}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(Math.max(0.25, zoom - 0.15))}
+              title="Zoom Out"
+              className="p-0.5 text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <input
+              type="range"
+              aria-label="Navigator Zoom"
+              min={25}
+              max={400}
+              value={zoomPct}
+              onChange={(e) => setZoom(Number(e.target.value) / 100)}
+              className="flex-1 studio-slider"
+            />
+            <button
+              type="button"
+              onClick={() => setZoom(Math.min(4, zoom + 0.15))}
+              title="Zoom In"
+              className="p-0.5 text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -178,8 +178,8 @@ export const SettingsModal: React.FC = () => {
               {(
                 [
                   { id: 'light', label: 'Light', icon: <Sun className="w-4 h-4" /> },
-                  { id: 'dark', label: 'Dark', icon: <Moon className="w-4 h-4" /> },
-                  { id: 'system', label: 'System', icon: <Laptop className="w-4 h-4" /> },
+                  { id: 'dark', label: 'Always Dark', icon: <Moon className="w-4 h-4" /> },
+                  { id: 'system', label: 'System Default', icon: <Laptop className="w-4 h-4" /> },
                 ] as Array<{ id: ThemeMode; label: string; icon: React.ReactNode }>
               ).map((opt) => {
                 const active = theme === opt.id;

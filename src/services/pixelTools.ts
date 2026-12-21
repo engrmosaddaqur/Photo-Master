@@ -11,6 +11,7 @@ import {
   ResolutionEnhancePresetId,
   ResolutionScaleMode,
   SelectionRect,
+  ToolId,
   TransformParams,
 } from '../types/editor';
 
@@ -383,17 +384,83 @@ export function isPointInSelection(
   }
   if (selection.alphaMask) {
     const { width, height, alpha } = selection.alphaMask;
-    const px = Math.max(0, Math.min(width - 1, Math.floor(nx * width)));
-    const py = Math.max(0, Math.min(height - 1, Math.floor(ny * height)));
+    const ox = selection.maskOffsetX ?? 0;
+    const oy = selection.maskOffsetY ?? 0;
+    const px = Math.floor((nx - ox) * width);
+    const py = Math.floor((ny - oy) * height);
+    if (px < 0 || px >= width || py < 0 || py >= height) return false;
     return alpha[py * width + px] >= 12;
   }
   if (selection.shape === 'wand' && selection.wandMask) {
     const { width, height, mask } = selection.wandMask;
-    const px = Math.max(0, Math.min(width - 1, Math.floor(nx * width)));
-    const py = Math.max(0, Math.min(height - 1, Math.floor(ny * height)));
+    const ox = selection.maskOffsetX ?? 0;
+    const oy = selection.maskOffsetY ?? 0;
+    const px = Math.floor((nx - ox) * width);
+    const py = Math.floor((ny - oy) * height);
+    if (px < 0 || px >= width || py < 0 || py >= height) return false;
     return mask[py * width + px] === 1;
   }
   return true;
+}
+
+export const SELECTION_TOOL_IDS = new Set<ToolId>([
+  'marquee',
+  'elliptical-marquee',
+  'single-row-marquee',
+  'single-column-marquee',
+  'lasso',
+  'polygonal-lasso',
+  'magnetic-lasso',
+  'quick-selection',
+  'object-select',
+  'magic-wand',
+]);
+
+export function isSelectionTool(tool: ToolId): boolean {
+  return SELECTION_TOOL_IDS.has(tool);
+}
+
+/**
+ * Translates a selection outline (rect, ellipse, lasso polygon, or masked wand/object selection)
+ * by normalized delta (dx, dy), clamping so it remains within the canvas bounds.
+ */
+export function translateSelectionRect(
+  selection: SelectionRect,
+  dx: number,
+  dy: number
+): SelectionRect {
+  const maxX = Math.max(0, 1 - selection.width);
+  const maxY = Math.max(0, 1 - selection.height);
+  const nextX = Math.max(0, Math.min(maxX, selection.x + dx));
+  const nextY = Math.max(0, Math.min(maxY, selection.y + dy));
+  const cdx = nextX - selection.x;
+  const cdy = nextY - selection.y;
+
+  if (Math.abs(cdx) < 1e-7 && Math.abs(cdy) < 1e-7) {
+    return selection;
+  }
+
+  const nextPoints = selection.points
+    ? selection.points.map((pt) => ({
+        x: Math.max(0, Math.min(1, pt.x + cdx)),
+        y: Math.max(0, Math.min(1, pt.y + cdy)),
+      }))
+    : undefined;
+
+  const hasMask = Boolean(selection.maskDataUrl || selection.alphaMask || selection.wandMask);
+
+  return {
+    ...selection,
+    x: nextX,
+    y: nextY,
+    ...(nextPoints ? { points: nextPoints } : {}),
+    ...(hasMask
+      ? {
+          maskOffsetX: (selection.maskOffsetX ?? 0) + cdx,
+          maskOffsetY: (selection.maskOffsetY ?? 0) + cdy,
+        }
+      : {}),
+  };
 }
 
 /**
@@ -2143,7 +2210,13 @@ export function buildSelectionMaskCanvas(
         }
       }
       tCtx.putImageData(imgData, 0, 0);
-      ctx.drawImage(tmp, 0, 0, width, height);
+      ctx.drawImage(
+        tmp,
+        (selection.maskOffsetX ?? 0) * width,
+        (selection.maskOffsetY ?? 0) * height,
+        width,
+        height
+      );
     }
   } else if (selection.shape === 'wand' && selection.wandMask) {
     const mw = selection.wandMask.width;
@@ -2166,7 +2239,13 @@ export function buildSelectionMaskCanvas(
         }
       }
       tCtx.putImageData(imgData, 0, 0);
-      ctx.drawImage(tmp, 0, 0, width, height);
+      ctx.drawImage(
+        tmp,
+        (selection.maskOffsetX ?? 0) * width,
+        (selection.maskOffsetY ?? 0) * height,
+        width,
+        height
+      );
     }
   } else {
     ctx.fillRect(

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useEditor } from '../state/EditorContext';
 import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
+import { isSelectionTool, translateSelectionRect } from '../services/pixelTools';
 import { ToolId } from '../types/editor';
 import { openUniversalOpenDialog } from './UniversalFileDialog';
 
@@ -566,7 +567,11 @@ export const GlobalShortcuts: React.FC = () => {
       if (match.action === 'apply-crop' && activeTool !== 'crop' && activeTool !== 'perspective-crop') {
         return;
       }
-      if (match.action === 'nudge-layer' && activeTool !== 'move') {
+      if (
+        match.action === 'nudge-layer' &&
+        activeTool !== 'move' &&
+        !(isSelectionTool(activeTool) && selection)
+      ) {
         return;
       }
       if (match.action === 'clear-selection-pixels' && !selection && (!activeDoc || activeDoc.layers.length <= 1)) {
@@ -867,6 +872,10 @@ export const GlobalShortcuts: React.FC = () => {
           }
           break;
         case 'nudge-layer':
+          if (activeDoc && isSelectionTool(activeTool) && selection && match.nudgeDelta) {
+            setSelection(translateSelectionRect(selection, match.nudgeDelta.dx, match.nudgeDelta.dy));
+            break;
+          }
           if (activeDoc && activeTool === 'move' && match.nudgeDelta) {
             const ids = selectedLayerIds.length > 0 ? selectedLayerIds : [activeDoc.selectedLayerId];
             for (const lid of ids) {

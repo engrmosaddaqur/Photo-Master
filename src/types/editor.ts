@@ -16,7 +16,11 @@ export type RightPanelTab =
   | 'channels'
   | 'paths'
   | 'actions'
-  | 'timeline';
+  | 'timeline'
+  | 'info'
+  | 'notes'
+  | 'brush-settings'
+  | 'clone-source';
 
 export type ComparisonMode = 'none' | 'split' | 'side-by-side' | 'hold' | 'fullscreen';
 
@@ -97,7 +101,7 @@ export interface BrushPresetItem {
   source: 'builtin' | 'abr' | 'custom';
 }
 
-export type EyedropperSampleSize = 'point' | '3x3' | '5x5';
+export type EyedropperSampleSize = 'point' | '3x3' | '5x5' | '11x11' | '31x31' | '51x51' | '101x101';
 
 export type GradientType = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
 
@@ -125,6 +129,7 @@ export type AlignLayerMode =
 
 export type ToolId =
   | 'move'
+  | 'artboard'
   | 'marquee'
   | 'elliptical-marquee'
   | 'single-row-marquee'
@@ -139,6 +144,7 @@ export type ToolId =
   | 'perspective-crop'
   | 'slice'
   | 'slice-select'
+  | 'frame'
   | 'eyedropper'
   | 'color-sampler'
   | 'ruler'
@@ -154,6 +160,7 @@ export type ToolId =
   | 'pencil'
   | 'color-replacement'
   | 'mixer-brush'
+  | 'adjustment-brush'
   | 'clone-stamp'
   | 'pattern-stamp'
   | 'history-brush'
@@ -170,6 +177,7 @@ export type ToolId =
   | 'smudge'
   | 'pen'
   | 'freeform-pen'
+  | 'curvature-pen'
   | 'add-anchor'
   | 'delete-anchor'
   | 'convert-point'
@@ -451,6 +459,7 @@ export interface LayerLockFlags {
   transparency?: boolean;
   pixels?: boolean;
   position?: boolean;
+  autoNest?: boolean;
   all?: boolean;
 }
 
@@ -536,6 +545,8 @@ export interface LayerItem {
   locked: boolean;
   /** Granular per-node Photoshop lock permissions */
   lockFlags?: LayerLockFlags;
+  /** Photoshop CC right-click layer color label */
+  colorTag?: 'none' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'gray';
   /** Group isolation compositing behavior: pass-through vs isolated normal offscreen buffer */
   groupIsolation?: 'pass-through' | 'normal';
   opacity: number; // 0 to 100
@@ -586,7 +597,7 @@ export interface LayerItem {
   width?: number;
   height?: number;
   // Shape properties
-  shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'badge' | 'line' | 'polygon';
+  shapeKind?: 'rectangle' | 'circle' | 'rounded' | 'triangle' | 'badge' | 'line' | 'polygon';
   fillColor?: string;
   shapeGradient?: ShapeGradientConfig;
   strokeColor?: string;
@@ -777,6 +788,9 @@ export interface SelectionRect {
   /** Optional feather radius in px associated with this selection */
   featherPx?: number;
   maskDataUrl?: string;
+  /** Optional normalized (0..1) translation offset applied to maskDataUrl / alphaMask / wandMask when the selection is moved */
+  maskOffsetX?: number;
+  maskOffsetY?: number;
 }
 
 export interface HistoryEntry {
