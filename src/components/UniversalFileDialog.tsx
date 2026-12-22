@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
-  FileArchive,
   FileImage,
-  FileText,
   FolderOpen,
   HardDrive,
   Image as ImageIcon,
@@ -21,6 +19,7 @@ import {
   isPmdProjectFilename,
 } from '../export/exporter';
 import { saveNativeBinaryOrDownload } from '../services/nativeBridge';
+import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 
 export type UniversalSaveFormat =
   | 'pmd'
@@ -537,7 +536,16 @@ export const UniversalFileDialog: React.FC = () => {
                 onClick={() => void handleConfirmSave()}
                 className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
-                <Save className="w-3.5 h-3.5" />
+                {saveFormat === 'pmd' ? (
+                  <img
+                    src={BRAND_EMBLEM_URL}
+                    alt=""
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+                  />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
                 {isBusy ? 'Saving...' : `Save ${currentSaveMeta.ext}`}
               </button>
             )}
@@ -663,7 +671,12 @@ export const UniversalFileDialog: React.FC = () => {
                               className="w-full h-full object-cover"
                             />
                           ) : isProject ? (
-                            <FileArchive className="w-4 h-4 text-emerald-500" />
+                            <img
+                              src={BRAND_EMBLEM_URL}
+                              alt=""
+                              aria-hidden="true"
+                              className="w-full h-full object-cover"
+                            />
                           ) : (
                             <FileImage className="w-4 h-4 text-sky-500" />
                           )}
@@ -719,7 +732,12 @@ export const UniversalFileDialog: React.FC = () => {
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <FileText className="w-4 h-4 text-zinc-400" />
+                          <img
+                            src={BRAND_EMBLEM_URL}
+                            alt=""
+                            aria-hidden="true"
+                            className="w-full h-full object-cover"
+                          />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
@@ -797,7 +815,17 @@ export const UniversalFileDialog: React.FC = () => {
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-semibold">{fmt.label}</span>
+                              <span className="flex items-center gap-1.5 text-xs font-semibold">
+                                {fmt.id === 'pmd' && (
+                                  <img
+                                    src={BRAND_EMBLEM_URL}
+                                    alt=""
+                                    aria-hidden="true"
+                                    className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+                                  />
+                                )}
+                                {fmt.label}
+                              </span>
                               <span className="text-[10px] font-mono-nums text-zinc-500 dark:text-zinc-400">
                                 {fmt.ext}
                               </span>

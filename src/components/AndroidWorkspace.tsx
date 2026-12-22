@@ -69,7 +69,6 @@ import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { translate } from '../i18n/translations';
 import { CanvasStage } from './CanvasStage';
-import { UniversalRibbon } from './UniversalRibbon';
 import { ContextualTaskBar } from './ContextualTaskBar';
 import {
   AdjustmentStudioModal,
@@ -380,10 +379,25 @@ export const AndroidWorkspace: React.FC = () => {
             </button>
             <button
               onClick={() => openUniversalSaveDialog('pmd')}
-              className="min-h-[40px] px-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1"
+              className="min-h-[40px] px-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5"
               title="Save .pmd to Device"
             >
-              <Save className="w-3.5 h-3.5" /> .pmd
+              <img
+                src={BRAND_EMBLEM_URL}
+                alt=""
+                aria-hidden="true"
+                className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+              />{' '}
+              .pmd
+            </button>
+            <button
+              type="button"
+              onClick={() => openPrintModal(activeDoc ? [activeDoc.id] : [])}
+              className="min-h-[40px] px-2.5 rounded-xl bg-zinc-200/80 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 text-xs font-semibold flex items-center gap-1"
+              title="Universal Print Studio"
+              aria-label="Print"
+            >
+              <Printer className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setExportModalOpen(true)}
@@ -393,19 +407,6 @@ export const AndroidWorkspace: React.FC = () => {
             </button>
           </div>
         </header>
-
-        {/* Universal Grouped Tool Ribbon (exact same 8 tabs & tool groups as Windows Desktop) */}
-        <UniversalRibbon
-          onOpenFile={() => openUniversalOpenDialog('document')}
-          onSavePsd={() => void saveAsLayeredPsd()}
-          onOpenAdjustment={(t) => { setAdjStudioTab(t); setAdjStudioOpen(true); }}
-          onOpenFilterStudio={(t) => { setFilterStudioTab(t); setFilterStudioOpen(true); }}
-          onOpenFilterGallery={() => setFilterGalleryOpen(true)}
-          onOpenSelectStudio={(t) => { setSelectStudioTab(t); setSelectStudioOpen(true); }}
-          onOpenLayerEngine={(t) => { setLayerEngineTab(t); setLayerEngineOpen(true); }}
-          onOpenDevPipeline={(t) => { setDevPipelineTab(t); setDevPipelineOpen(true); }}
-          onOpenGenFill={(m) => { setGenFillMode(m); setGenFillOpen(true); }}
-        />
 
         {/* Large Photo Preview + Contextual Task Bar */}
         <div className="flex-1 flex flex-col min-h-[42vh] relative">

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileArchive, Film, Printer, Sparkles, X } from 'lucide-react';
+import { Download, Film, Printer, Sparkles, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 import {
   ExportFormat,
   SOCIAL_EXPORT_PRESETS,
@@ -586,7 +587,13 @@ export const ExportModal: React.FC = () => {
               onClick={handleSavePmaster}
               className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <FileArchive className="w-3.5 h-3.5" /> Save .pmd
+              <img
+                src={BRAND_EMBLEM_URL}
+                alt=""
+                aria-hidden="true"
+                className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+              />{' '}
+              Save .pmd
             </button>
             <button
               type="button"

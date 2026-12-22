@@ -53,11 +53,27 @@ export default defineConfig(() => {
             {
               action: '/',
               accept: {
-                'application/x-photomaster-project': ['.pmd', '.pmaster'],
+                'application/x-photomaster-project': ['.pmd', '.pmaster', '.pmdroplet'],
                 'image/vnd.adobe.photoshop': ['.psd'],
               },
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+                {
+                  src: '/pwa-512x512.png',
+                  sizes: '512x512',
+                  type: 'image/png',
+                },
+              ],
             },
-          ],
+          ] as Array<{
+            action: string;
+            accept: Record<string, string[]>;
+            icons?: Array<{src: string; sizes: string; type: string}>;
+          }>,
           share_target: {
             action: '/?share-target=1',
             method: 'POST',

@@ -115,7 +115,6 @@ import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
 import { FilterGalleryModal } from './FilterGalleryModal';
 import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
 import { LayerEngineModal, LayerEngineTab } from './LayerEngineModal';
-import { UniversalRibbon } from './UniversalRibbon';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
 import { generateLayerCss, generateLayerSvg } from '../services/devAssetPipeline';
 import {
@@ -1843,21 +1842,6 @@ export const DesktopWorkspace: React.FC = () => {
           </div>
         </div>
       </nav>
-
-      {/* 1.5 UNIVERSAL GROUPED TOOL RIBBON */}
-      {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
-        <UniversalRibbon
-          onOpenFile={() => openUniversalOpenDialog('document')}
-          onSavePsd={() => void saveAsLayeredPsd()}
-          onOpenAdjustment={(t) => { setAdjStudioTab(t); setAdjStudioOpen(true); }}
-          onOpenFilterStudio={(t) => { setFilterStudioTab(t); setFilterStudioOpen(true); }}
-          onOpenFilterGallery={() => setFilterGalleryOpen(true)}
-          onOpenSelectStudio={(t) => { setSelectStudioTab(t); setSelectStudioOpen(true); }}
-          onOpenLayerEngine={(t) => { setLayerEngineTab(t); setLayerEngineOpen(true); }}
-          onOpenDevPipeline={(t) => { setDevPipelineTab(t); setDevPipelineOpen(true); }}
-          onOpenGenFill={(m) => { setGenFillMode(m); setGenFillOpen(true); }}
-        />
-      )}
 
       {/* 2. PHOTOSHOP TOOL OPTIONS BAR (UI2 Editor Mode) */}
       {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
@@ -3611,207 +3595,8 @@ export const DesktopWorkspace: React.FC = () => {
             </div>
           )}
 
-        {/* Snap Mode, Reference Lines, Rulers Toggle, Comparison, Undo/Redo, Import, Save & Export */}
+        {/* Undo/Redo, Import, Save & Export */}
         <div className="flex items-center gap-1 shrink-0 relative">
-          <div className="flex items-center">
-            <button
-              type="button"
-              aria-label="Toggle Snap Mode"
-              aria-pressed={snapModes.enabled}
-              onClick={() => setSnapToGuides(!snapModes.enabled)}
-              title="Toggle CAD Precision Snap Mode (Endpoint, Midpoint, Intersection, Perpendicular)"
-              className={`px-2 py-1 rounded-l-xs text-[11px] font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
-                snapModes.enabled
-                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              <Magnet className="w-3 h-3" />
-              <span>Snap</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Snap & Reference Settings"
-              aria-expanded={snapPopoverOpen}
-              onClick={() => setSnapPopoverOpen((v) => !v)}
-              title="Configure Snap Modes & Reference Lines"
-              className={`px-1.5 py-1 rounded-r-xs text-[11px] border-y border-r transition-colors ${
-                snapPopoverOpen || snapModes.showReferenceLines
-                  ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
-                  : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              <Crosshair className="w-3 h-3" />
-            </button>
-          </div>
-
-          {snapPopoverOpen && (
-            <div
-              role="dialog"
-              aria-label="Snap Mode & Reference Lines Settings"
-              className="fixed right-16 top-16 z-50 w-64 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl p-3 space-y-2.5 text-xs"
-            >
-              <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-2">
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  Snap &amp; Reference Lines
-                </span>
-                <button
-                  type="button"
-                  aria-label="Close Snap Settings"
-                  onClick={() => setSnapPopoverOpen(false)}
-                  className="text-zinc-400 hover:text-zinc-200"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    ['enabled', 'Snap Mode'],
-                    ['showReferenceLines', 'Ref Lines'],
-                    ['showCenterAxes', 'Center Axes'],
-                    ['showRuleOfThirds', 'Thirds Grid'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={snapModes[key]}
-                    onClick={() => toggleSnapModeFlag(key)}
-                    className={`px-2 py-1 rounded-md border text-[11px] font-medium text-left flex items-center justify-between ${
-                      snapModes[key]
-                        ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-300'
-                        : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-500'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span>{snapModes[key] ? 'ON' : 'OFF'}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1">
-                  Object Snap Targets
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      ['endpoint', 'Endpoint', '□'],
-                      ['midpoint', 'Midpoint', '△'],
-                      ['intersection', 'Intersect', '×'],
-                      ['perpendicular', 'Perpendic.', '∟'],
-                      ['center', 'Center', '○'],
-                      ['tangent', 'Tangent', '⌒'],
-                      ['quadrant', 'Quadrant', '◆'],
-                      ['polar', 'Polar Ray', '∠'],
-                      ['smartSpacing', 'Spacing', '↔'],
-                      ['guides', 'Guides/Ext', '◇'],
-                      ['grid', 'Grid Snap', '#'],
-                    ] as const
-                  ).map(([key, label, glyph]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={snapModes[key]}
-                      onClick={() => toggleSnapModeFlag(key)}
-                      className={`px-2 py-1 rounded-md border text-[11px] flex items-center gap-1.5 ${
-                        snapModes[key]
-                          ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-300 font-medium'
-                          : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-500'
-                      }`}
-                    >
-                      <span className="font-mono-nums text-[11px] w-3 text-center">{glyph}</span>
-                      <span className="truncate">{label}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center justify-between gap-1 mt-1.5">
-                  <span className="text-[10px] text-zinc-500">Polar Step</span>
-                  <div className="flex items-center gap-1">
-                    {[15, 30, 45, 90].map((deg) => (
-                      <button
-                        key={deg}
-                        type="button"
-                        onClick={() => setSnapPolarStepDeg(deg)}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono-nums ${
-                          (snapModes.polarStepDeg || 45) === deg
-                            ? 'bg-cyan-500 text-zinc-950 font-semibold'
-                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {deg}°
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-1.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => addCanvasGuide('h', 0.5)}
-                  className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
-                >
-                  + H Ref
-                </button>
-                <button
-                  type="button"
-                  onClick={() => addCanvasGuide('v', 0.5)}
-                  className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
-                >
-                  + V Ref
-                </button>
-                <button
-                  type="button"
-                  onClick={clearCanvasGuides}
-                  className="py-1 px-2 rounded bg-zinc-100 dark:bg-zinc-800 hover:text-rose-400 text-[10px] font-medium"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            aria-label="Toggle Rulers"
-            aria-pressed={showRulers}
-            onClick={() => setShowRulers(!showRulers)}
-            title="Toggle Canvas Rulers (Ctrl+R)"
-            className={`px-2 py-1 rounded-xs text-[11px] font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
-              showRulers
-                ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-400'
-                : 'bg-white dark:bg-[#323237] border-zinc-300 dark:border-[#424249] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Ruler className="w-3 h-3" />
-            <span>Rulers</span>
-          </button>
-
-          <div className="flex items-center p-0.5 rounded-sm bg-zinc-200/80 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3c3c42] text-[11px]">
-            {([
-              ['none', 'Edited'],
-              ['split', 'Split'],
-              ['side-by-side', 'Side by Side'],
-              ['fullscreen', 'Full'],
-            ] as const).map(([mode, label]) => (
-              <button
-                key={mode}
-                onClick={() => setComparisonMode(mode)}
-                className={`px-2 py-0.5 rounded-xs transition-colors whitespace-nowrap ${
-                  comparisonMode === mode
-                    ? 'bg-white dark:bg-[#38383d] text-zinc-900 dark:text-zinc-100 font-medium shadow-2xs'
-                    : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="h-4 w-px bg-zinc-300 dark:bg-[#3e3e44] mx-0.5" />
 
           <button
             onClick={undo}
@@ -4432,6 +4217,12 @@ export const DesktopWorkspace: React.FC = () => {
                       : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200/50 dark:hover:bg-[#26262a]'
                   }`}
                 >
+                  <img
+                    src={BRAND_EMBLEM_URL}
+                    alt=""
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+                  />
                   <span className="truncate max-w-[140px]">{doc.name}</span>
                   <span className="text-[10px] text-zinc-400 font-mono-nums hidden sm:inline">
                     @ {isActive ? `${Math.round(zoom * 100)}%` : '100%'} (RGB/8)
@@ -5096,8 +4887,8 @@ export const DesktopWorkspace: React.FC = () => {
           </div>
         )}
 
-        <div className="h-6 px-2.5 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="min-h-7 py-0.5 px-2.5 flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 overflow-x-auto">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
             {activeDoc && !showHomeScreen && (
               <select
                 aria-label="Canvas Zoom Percentage"
@@ -5129,12 +4920,216 @@ export const DesktopWorkspace: React.FC = () => {
             <span className="font-mono-nums whitespace-nowrap">
               {activeDoc ? `${activeDoc.layers.length} layer${activeDoc.layers.length === 1 ? '' : 's'}` : '0 layers'}
             </span>
-            <span className="hidden md:inline text-zinc-400">·</span>
-            <span className="hidden md:inline truncate max-w-[260px]">
+            <span className="hidden xl:inline text-zinc-400">·</span>
+            <span className="hidden xl:inline truncate max-w-[180px]">
               {activePreset ? `${activePreset.name} (${activePreset.category})` : 'Original Image'}
             </span>
           </div>
-          <div className="flex items-center gap-2.5 font-mono-nums shrink-0">
+          <div className="flex items-center gap-1.5 font-mono-nums shrink-0">
+            {activeDoc && !showHomeScreen && (
+              <>
+                <div className="flex items-center">
+                  <button
+                    type="button"
+                    aria-label="Toggle Snap Mode"
+                    aria-pressed={snapModes.enabled}
+                    onClick={() => setSnapToGuides(!snapModes.enabled)}
+                    title="Toggle CAD Precision Snap Mode (Endpoint, Midpoint, Intersection, Perpendicular)"
+                    className={`px-1.5 py-0.5 rounded-l-xs text-[10px] font-sans font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
+                      snapModes.enabled
+                        ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-white dark:bg-[#2a2a2e] border-zinc-300 dark:border-[#3d3d43] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <Magnet className="w-3 h-3" />
+                    <span>Snap</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Snap & Reference Settings"
+                    aria-expanded={snapPopoverOpen}
+                    onClick={() => setSnapPopoverOpen((v) => !v)}
+                    title="Configure Snap Modes & Reference Lines"
+                    className={`px-1 py-0.5 rounded-r-xs text-[10px] border-y border-r transition-colors ${
+                      snapPopoverOpen || snapModes.showReferenceLines
+                        ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-white dark:bg-[#2a2a2e] border-zinc-300 dark:border-[#3d3d43] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <Crosshair className="w-3 h-3" />
+                  </button>
+                </div>
+
+                {snapPopoverOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Snap Mode & Reference Lines Settings"
+                    className="fixed right-24 bottom-9 z-50 w-64 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-2xl p-3 space-y-2.5 text-xs font-sans"
+                  >
+                    <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-2">
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        Snap &amp; Reference Lines
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Close Snap Settings"
+                        onClick={() => setSnapPopoverOpen(false)}
+                        className="text-zinc-400 hover:text-zinc-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          ['enabled', 'Snap Mode'],
+                          ['showReferenceLines', 'Ref Lines'],
+                          ['showCenterAxes', 'Center Axes'],
+                          ['showRuleOfThirds', 'Thirds Grid'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-pressed={snapModes[key]}
+                          onClick={() => toggleSnapModeFlag(key)}
+                          className={`px-2 py-1 rounded-md border text-[11px] font-medium text-left flex items-center justify-between ${
+                            snapModes[key]
+                              ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-300'
+                              : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-500'
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <span>{snapModes[key] ? 'ON' : 'OFF'}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 mb-1">
+                        Object Snap Targets
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            ['endpoint', 'Endpoint', '□'],
+                            ['midpoint', 'Midpoint', '△'],
+                            ['intersection', 'Intersect', '×'],
+                            ['perpendicular', 'Perpendic.', '∟'],
+                            ['center', 'Center', '○'],
+                            ['tangent', 'Tangent', '⌒'],
+                            ['quadrant', 'Quadrant', '◆'],
+                            ['polar', 'Polar Ray', '∠'],
+                            ['smartSpacing', 'Spacing', '↔'],
+                            ['guides', 'Guides/Ext', '◇'],
+                            ['grid', 'Grid Snap', '#'],
+                          ] as const
+                        ).map(([key, label, glyph]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-pressed={snapModes[key]}
+                            onClick={() => toggleSnapModeFlag(key)}
+                            className={`px-2 py-1 rounded-md border text-[11px] flex items-center gap-1.5 ${
+                              snapModes[key]
+                                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-300 font-medium'
+                                : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-500'
+                            }`}
+                          >
+                            <span className="font-mono-nums text-[11px] w-3 text-center">{glyph}</span>
+                            <span className="truncate">{label}</span>
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between gap-1 mt-1.5">
+                        <span className="text-[10px] text-zinc-500">Polar Step</span>
+                        <div className="flex items-center gap-1">
+                          {[15, 30, 45, 90].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              onClick={() => setSnapPolarStepDeg(deg)}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono-nums ${
+                                (snapModes.polarStepDeg || 45) === deg
+                                  ? 'bg-cyan-500 text-zinc-950 font-semibold'
+                                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => addCanvasGuide('h', 0.5)}
+                        className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
+                      >
+                        + H Ref
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addCanvasGuide('v', 0.5)}
+                        className="flex-1 py-1 px-1.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-[10px] font-medium"
+                      >
+                        + V Ref
+                      </button>
+                      <button
+                        type="button"
+                        onClick={clearCanvasGuides}
+                        className="py-1 px-2 rounded bg-zinc-100 dark:bg-zinc-800 hover:text-rose-400 text-[10px] font-medium"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="Toggle Rulers"
+                  aria-pressed={showRulers}
+                  onClick={() => setShowRulers(!showRulers)}
+                  title="Toggle Canvas Rulers (Ctrl+R)"
+                  className={`px-1.5 py-0.5 rounded-xs text-[10px] font-sans font-medium flex items-center gap-1 border transition-colors whitespace-nowrap ${
+                    showRulers
+                      ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-400'
+                      : 'bg-white dark:bg-[#2a2a2e] border-zinc-300 dark:border-[#3d3d43] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  <Ruler className="w-3 h-3" />
+                  <span>Rulers</span>
+                </button>
+
+                <div className="flex items-center p-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#19191b] border border-zinc-300 dark:border-[#3c3c42] text-[10px] font-sans">
+                  {([
+                    ['none', 'Edited'],
+                    ['split', 'Split'],
+                    ['side-by-side', 'Side by Side'],
+                    ['fullscreen', 'Full'],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setComparisonMode(mode)}
+                      className={`px-1.5 py-0.5 rounded-xs transition-colors whitespace-nowrap ${
+                        comparisonMode === mode
+                          ? 'bg-white dark:bg-[#38383d] text-zinc-900 dark:text-zinc-100 font-medium shadow-2xs'
+                          : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="h-3.5 w-px bg-zinc-300 dark:bg-[#3e3e44] mx-0.5" />
+              </>
+            )}
             <button
               type="button"
               onClick={() => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
+import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -53,9 +54,17 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-5 shadow-2xl"
             >
-              <h3 className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
-                Install PHOTO MASTER on iPhone / iPad
-              </h3>
+              <div className="flex items-center gap-2.5">
+                <img
+                  src={BRAND_EMBLEM_URL}
+                  alt=""
+                  aria-hidden="true"
+                  className="w-8 h-8 rounded-lg object-cover shrink-0 ring-1 ring-white/10"
+                />
+                <h3 className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
+                  Install PHOTO MASTER on iPhone / iPad
+                </h3>
+              </div>
               <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
                 1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.<br />
                 2. Scroll down and tap <strong>Add to Home Screen</strong> for full offline studio access.

@@ -606,11 +606,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                               className="w-full grid grid-cols-[1fr_100px_110px_84px] gap-3 px-3.5 py-2 items-center text-left hover:bg-zinc-50 dark:hover:bg-[#2c2c31] transition-colors"
                             >
                               <span className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-9 h-7 rounded-xs overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard shrink-0 border border-zinc-200/70 dark:border-[#38383f]">
+                                <span className="relative w-9 h-7 rounded-xs overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard shrink-0 border border-zinc-200/70 dark:border-[#38383f]">
                                   <img
-                                    src={proj.originalDataUrl}
+                                    src={proj.originalDataUrl || BRAND_EMBLEM_URL}
                                     alt={proj.name}
                                     className="w-full h-full object-cover"
+                                  />
+                                  <img
+                                    src={BRAND_EMBLEM_URL}
+                                    alt=""
+                                    aria-hidden="true"
+                                    className="absolute bottom-0.5 right-0.5 w-3 h-3 rounded-[2px] object-cover ring-1 ring-black/60 shadow-xs"
                                   />
                                 </span>
                                 <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">
@@ -640,11 +646,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                           onClick={() => openProjectRecord(proj)}
                           className="group text-left rounded-md overflow-hidden bg-white dark:bg-[#232326] border border-zinc-200/80 dark:border-[#303036] hover:border-sky-500/80 transition-colors"
                         >
-                          <div className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard">
+                          <div className="relative aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard">
                             <img
-                              src={proj.originalDataUrl}
+                              src={proj.originalDataUrl || BRAND_EMBLEM_URL}
                               alt={proj.name}
                               className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                            <img
+                              src={BRAND_EMBLEM_URL}
+                              alt=""
+                              aria-hidden="true"
+                              className="absolute bottom-1.5 right-1.5 w-5 h-5 rounded-xs object-cover ring-1 ring-black/60 shadow-sm"
                             />
                           </div>
                           <div className="p-3">
@@ -842,9 +854,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                           className="aspect-[16/10] w-full overflow-hidden bg-zinc-200 dark:bg-zinc-900 alpha-checkerboard text-left relative"
                         >
                           <img
-                            src={proj.originalDataUrl}
+                            src={proj.originalDataUrl || BRAND_EMBLEM_URL}
                             alt={proj.name}
                             className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
+                          />
+                          <img
+                            src={BRAND_EMBLEM_URL}
+                            alt=""
+                            aria-hidden="true"
+                            className="absolute bottom-1.5 right-1.5 w-5 h-5 rounded-xs object-cover ring-1 ring-black/60 shadow-sm"
                           />
                         </button>
                         <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
