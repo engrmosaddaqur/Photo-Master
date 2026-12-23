@@ -18,7 +18,13 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { RightPanelTab } from '../types/editor';
+
+const DOCK_SPRING = { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.72 };
+const PANE_SPRING = { type: 'spring' as const, stiffness: 390, damping: 34, mass: 0.75 };
+const BODY_SPRING = { type: 'spring' as const, stiffness: 440, damping: 38, mass: 0.65 };
+const INSTANT_TRANSITION = { duration: 0 };
 import {
   WDockConfig,
   WPanelGroupSlot,
@@ -419,8 +425,14 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
   onResetLayout,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [hoveredAutoHide, setHoveredAutoHide] = useState<'primary' | 'secondary' | null>(null);
+  const lastEdgeLabelRef = useRef<string>('');
+  const [hoveredAutoHide, setHoveredAutoHide] = useState<string | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<'primary' | 'secondary' | null>(null);
+  const [stackWeights, setStackWeights] = useState<Record<string, number>>({});
+  const [isResizing, setIsResizing] = useState(false);
+
+  const stackedIds = (dock.stackedPanels ?? []).filter((id) => panels[id]?.open && panels[id]?.zone === side);
+  const isMultiStacked = stackedIds.length >= 2;
 
   const primaryTabs = dock.primaryOrder.filter((id) => panels[id]?.open);
   const secondaryTabs = dock.splitActive ? dock.secondaryOrder.filter((id) => panels[id]?.open) : [];
@@ -432,21 +444,27 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
     ? dock.activeSecondary
     : secondaryTabs[0] ?? null;
 
-  if (!activePrimaryId && !activeSecondaryId) return null;
+  const hasContent = isMultiStacked || Boolean(activePrimaryId) || Boolean(activeSecondaryId);
 
-  const primaryPanel = activePrimaryId ? panels[activePrimaryId] : null;
-  const secondaryPanel = activeSecondaryId ? panels[activeSecondaryId] : null;
+  const primaryPanel = isMultiStacked ? panels[stackedIds[0]] : activePrimaryId ? panels[activePrimaryId] : null;
+  const secondaryPanel = isMultiStacked ? panels[stackedIds[1]] : activeSecondaryId ? panels[activeSecondaryId] : null;
 
   const primaryAutoHidden = Boolean(primaryPanel?.autoHide && hoveredAutoHide !== 'primary');
   const secondaryAutoHidden = Boolean(secondaryPanel?.autoHide && hoveredAutoHide !== 'secondary');
   const dockLocked = Boolean(primaryPanel?.locked);
 
   // If the entire dock's primary panel is auto-hidden and there is no visible secondary panel, show sleek edge tab
-  const collapsedToEdge = primaryAutoHidden && (!activeSecondaryId || secondaryAutoHidden);
+  const collapsedToEdge = hasContent && !isMultiStacked && primaryAutoHidden && (!activeSecondaryId || secondaryAutoHidden);
+
+  const edgeTargetId = activePrimaryId ?? activeSecondaryId;
+  if (edgeTargetId) {
+    lastEdgeLabelRef.current = getWPanelLabel(edgeTargetId);
+  }
 
   const startResizeEdge = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dockLocked) return;
     e.preventDefault();
+    setIsResizing(true);
     const startX = e.clientX;
     const startW = dock.width;
 
@@ -456,6 +474,7 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
       onUpdateDock(side, { width: Math.round(next) });
     };
     const onUp = () => {
+      setIsResizing(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -466,8 +485,12 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
   const startSplitResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (secondaryPanel?.locked || primaryPanel?.locked) return;
     e.preventDefault();
+    setIsResizing(true);
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect) {
+      setIsResizing(false);
+      return;
+    }
 
     const onMove = (ev: PointerEvent) => {
       const ratio =
@@ -477,6 +500,7 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
       onUpdateDock(side, { splitRatio: Math.max(0.2, Math.min(0.8, Number(ratio.toFixed(3)))) });
     };
     const onUp = () => {
+      setIsResizing(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
@@ -583,39 +607,34 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
         </header>
 
         {/* Panel Body */}
-        {!autoHidden ? (
-          <div className="flex-1 min-h-0 overflow-auto">{renderStudioPanel(activeId)}</div>
-        ) : (
-          <div className="px-2 py-1 text-[11px] text-[var(--ws-muted)] italic">
-            Auto-hidden — hover header to expand
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {!autoHidden ? (
+            <motion.div
+              key={activeId}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={isResizing ? INSTANT_TRANSITION : BODY_SPRING}
+              className="flex-1 min-h-0 overflow-auto"
+            >
+              {renderStudioPanel(activeId)}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="auto-hide-hint"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={BODY_SPRING}
+              className="px-2 py-1 text-[11px] text-[var(--ws-muted)] italic overflow-hidden"
+            >
+              Auto-hidden — hover header to expand
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   };
-
-  if (collapsedToEdge) {
-    return (
-      <div
-        onMouseEnter={() => setHoveredAutoHide('primary')}
-        className={`w-7 shrink-0 bg-[var(--ws-header)] border-[var(--ws-border)] ${
-          side === 'left' ? 'border-r' : 'border-l'
-        } flex flex-col items-center py-3 gap-2 select-none cursor-pointer hover:bg-[var(--ws-hover)]`}
-        title={`Hover or click to expand ${getWPanelLabel(activePrimaryId ?? activeSecondaryId!)}`}
-        onClick={() => {
-          const id = activePrimaryId ?? activeSecondaryId;
-          if (id) onUpdatePanel(id, { autoHide: false, pinned: true });
-        }}
-      >
-        <span
-          className="text-[11px] font-medium text-[var(--ws-muted)] tracking-wide"
-          style={{ writingMode: 'vertical-rl' }}
-        >
-          {getWPanelLabel(activePrimaryId ?? activeSecondaryId!)}
-        </span>
-      </div>
-    );
-  }
 
   const resizeHandle = (
     <div
@@ -642,7 +661,143 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
       ? Math.max(dock.width, 460)
       : dock.width;
 
-  const dockBody = (
+  const startStackPairResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    upperId: RightPanelTab,
+    lowerId: RightPanelTab
+  ) => {
+    if (panels[upperId]?.locked || panels[lowerId]?.locked) return;
+    e.preventDefault();
+    setIsResizing(true);
+    const container = containerRef.current;
+    if (!container) {
+      setIsResizing(false);
+      return;
+    }
+    const upperEl = container.querySelector<HTMLElement>(`[data-stack-pane="${upperId}"]`);
+    const lowerEl = container.querySelector<HTMLElement>(`[data-stack-pane="${lowerId}"]`);
+    if (!upperEl || !lowerEl) {
+      setIsResizing(false);
+      return;
+    }
+
+    const startY = e.clientY;
+    const startUpperH = upperEl.getBoundingClientRect().height;
+    const startLowerH = lowerEl.getBoundingClientRect().height;
+    const totalPairH = Math.max(160, startUpperH + startLowerH);
+    const totalPairWeight = (stackWeights[upperId] ?? 1) + (stackWeights[lowerId] ?? 1);
+
+    const onMove = (ev: PointerEvent) => {
+      const nextUpperH = Math.max(96, Math.min(totalPairH - 96, startUpperH + (ev.clientY - startY)));
+      const ratio = nextUpperH / totalPairH;
+      setStackWeights((prev) => ({
+        ...prev,
+        [upperId]: Number((totalPairWeight * ratio).toFixed(3)),
+        [lowerId]: Number((totalPairWeight * (1 - ratio)).toFixed(3)),
+      }));
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const dockBody = isMultiStacked ? (
+    <aside
+      ref={containerRef}
+      aria-label={`${side === 'left' ? 'Left' : 'Right'} Studio Dock`}
+      style={{ width: `${dock.width}px` }}
+      onMouseLeave={() => setHoveredAutoHide(null)}
+      className={`shrink-0 flex flex-col min-h-0 overflow-hidden border-[var(--ws-border)] ${
+        side === 'left' ? 'border-r' : 'border-l'
+      }`}
+    >
+      <AnimatePresence initial={false}>
+        {stackedIds.map((id, idx) => {
+          const p = panels[id];
+          const autoHidden = Boolean(p.autoHide && hoveredAutoHide !== id);
+          const weight = stackWeights[id] ?? 1;
+          const nextId = stackedIds[idx + 1];
+          return (
+            <React.Fragment key={id}>
+              <motion.div
+                layout={isResizing ? false : 'position'}
+                data-stack-pane={id}
+                data-panel-id={id}
+                data-panel-zone={side}
+                initial={{ opacity: 0, flexGrow: 0.0001, flexBasis: 0 }}
+                animate={{
+                  opacity: 1,
+                  flexGrow: autoHidden ? 0 : weight,
+                  flexBasis: autoHidden ? 32 : 0,
+                }}
+                exit={{ opacity: 0, flexGrow: 0.0001, flexBasis: 0 }}
+                transition={isResizing ? INSTANT_TRANSITION : PANE_SPRING}
+                onMouseEnter={() => p.autoHide && setHoveredAutoHide(id)}
+                onMouseLeave={() => hoveredAutoHide === id && setHoveredAutoHide(null)}
+                className="ps-panel flex flex-col min-w-0 min-h-[32px] overflow-hidden bg-[var(--ws-surface)]"
+              >
+                <header className="h-8 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-1 shrink-0 select-none">
+                  <span className="text-[11px] font-semibold text-[var(--ws-text)] truncate">
+                    {getWPanelLabel(id)}
+                  </span>
+                  <PanelHeaderControls
+                    panel={p}
+                    isSplitActive={true}
+                    splitDirection="vertical"
+                    onUpdatePanel={onUpdatePanel}
+                    onMovePanel={onMovePanel}
+                    onAddToTabGroup={(memberId, zone, targetSlot) => onMovePanel(memberId, zone, targetSlot)}
+                    onToggleSplit={() => onToggleSplit(side, id)}
+                    onClose={onClosePanel}
+                    onResetSize={() => setStackWeights({})}
+                    onResetLayout={onResetLayout}
+                  />
+                </header>
+                <AnimatePresence initial={false}>
+                  {!autoHidden && (
+                    <motion.div
+                      key={`${id}-body`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={isResizing ? INSTANT_TRANSITION : BODY_SPRING}
+                      className="flex-1 min-h-0 overflow-auto"
+                    >
+                      {renderStudioPanel(id)}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+              {nextId && (
+                <motion.div
+                  key={`sep-${id}`}
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={`Resize between ${getWPanelLabel(id)} and ${getWPanelLabel(nextId)}`}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={BODY_SPRING}
+                  onPointerDown={(e) => startStackPairResize(e, id, nextId)}
+                  onDoubleClick={() => setStackWeights({})}
+                  title="Drag to resize panels (Double-click to equalize)"
+                  className={`h-1 w-full shrink-0 transition-colors ${
+                    p.locked || panels[nextId]?.locked
+                      ? 'cursor-not-allowed bg-amber-500/25'
+                      : 'cursor-row-resize bg-[var(--ws-border)] hover:bg-sky-500'
+                  }`}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </AnimatePresence>
+    </aside>
+  ) : (
     <aside
       ref={containerRef}
       aria-label={`${side === 'left' ? 'Left' : 'Right'} Studio Dock`}
@@ -653,60 +808,125 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
       } ${dock.splitActive && dock.splitDirection === 'horizontal' ? 'flex-row' : 'flex-col'}`}
     >
       {activePrimaryId && (
-        <div
-          style={
+        <motion.div
+          animate={
             dock.splitActive && activeSecondaryId
               ? dock.splitDirection === 'vertical'
-                ? { height: `${Math.round(dock.splitRatio * 100)}%` }
-                : { width: `${Math.round(dock.splitRatio * 100)}%` }
-              : undefined
+                ? { height: `${Math.round(dock.splitRatio * 100)}%`, width: '100%' }
+                : { width: `${Math.round(dock.splitRatio * 100)}%`, height: '100%' }
+              : { height: '100%', width: '100%' }
           }
-          className={`flex min-w-0 min-h-0 ${dock.splitActive && activeSecondaryId ? 'shrink-0' : 'flex-1'}`}
+          transition={isResizing ? INSTANT_TRANSITION : PANE_SPRING}
+          className={`flex min-w-0 min-h-0 overflow-hidden ${dock.splitActive && activeSecondaryId ? 'shrink-0' : 'flex-1'}`}
         >
           {renderSlot('primary', primaryTabs, activePrimaryId)}
-        </div>
+        </motion.div>
       )}
 
-      {dock.splitActive && activePrimaryId && activeSecondaryId && (
-        <div
-          role="separator"
-          aria-orientation={dock.splitDirection === 'vertical' ? 'horizontal' : 'vertical'}
-          aria-label={`Resize ${side === 'left' ? 'Left' : 'Right'} Split`}
-          onPointerDown={startSplitResize}
-          onDoubleClick={() =>
-            !(primaryPanel?.locked || secondaryPanel?.locked) && onUpdateDock(side, { splitRatio: 0.5 })
-          }
-          title={
-            primaryPanel?.locked || secondaryPanel?.locked
-              ? 'Split locked — unlock to resize'
-              : 'Drag to resize split pane (Double-click snaps 50/50)'
-          }
-          className={`shrink-0 transition-colors ${
-            dock.splitDirection === 'vertical' ? 'h-1 w-full' : 'w-1 h-full'
-          } ${
-            primaryPanel?.locked || secondaryPanel?.locked
-              ? 'cursor-not-allowed bg-amber-500/25'
-              : dock.splitDirection === 'vertical'
-                ? 'cursor-row-resize bg-[var(--ws-border)] hover:bg-sky-500'
-                : 'cursor-col-resize bg-[var(--ws-border)] hover:bg-sky-500'
-          }`}
-        />
-      )}
+      <AnimatePresence initial={false}>
+        {dock.splitActive && activePrimaryId && activeSecondaryId && (
+          <motion.div
+            key="split-sep"
+            role="separator"
+            aria-orientation={dock.splitDirection === 'vertical' ? 'horizontal' : 'vertical'}
+            aria-label={`Resize ${side === 'left' ? 'Left' : 'Right'} Split`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={BODY_SPRING}
+            onPointerDown={startSplitResize}
+            onDoubleClick={() =>
+              !(primaryPanel?.locked || secondaryPanel?.locked) && onUpdateDock(side, { splitRatio: 0.5 })
+            }
+            title={
+              primaryPanel?.locked || secondaryPanel?.locked
+                ? 'Split locked — unlock to resize'
+                : 'Drag to resize split pane (Double-click snaps 50/50)'
+            }
+            className={`shrink-0 transition-colors ${
+              dock.splitDirection === 'vertical' ? 'h-1 w-full' : 'w-1 h-full'
+            } ${
+              primaryPanel?.locked || secondaryPanel?.locked
+                ? 'cursor-not-allowed bg-amber-500/25'
+                : dock.splitDirection === 'vertical'
+                  ? 'cursor-row-resize bg-[var(--ws-border)] hover:bg-sky-500'
+                  : 'cursor-col-resize bg-[var(--ws-border)] hover:bg-sky-500'
+            }`}
+          />
+        )}
+      </AnimatePresence>
 
-      {dock.splitActive && activeSecondaryId && (
-        <div className="flex flex-1 min-w-0 min-h-0">
-          {renderSlot('secondary', secondaryTabs, activeSecondaryId)}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {dock.splitActive && activeSecondaryId && (
+          <motion.div
+            key={`secondary-${dock.splitDirection}`}
+            initial={
+              dock.splitDirection === 'vertical'
+                ? { opacity: 0, height: 0 }
+                : { opacity: 0, width: 0 }
+            }
+            animate={
+              dock.splitDirection === 'vertical'
+                ? { opacity: 1, height: 'auto' }
+                : { opacity: 1, width: 'auto' }
+            }
+            exit={
+              dock.splitDirection === 'vertical'
+                ? { opacity: 0, height: 0 }
+                : { opacity: 0, width: 0 }
+            }
+            transition={isResizing ? INSTANT_TRANSITION : PANE_SPRING}
+            className="flex flex-1 min-w-0 min-h-0 overflow-hidden"
+          >
+            {renderSlot('secondary', secondaryTabs, activeSecondaryId)}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </aside>
   );
 
   return (
-    <div className="flex shrink-0 min-h-0">
-      {side === 'right' && resizeHandle}
-      {dockBody}
-      {side === 'left' && resizeHandle}
-    </div>
+    <AnimatePresence initial={false}>
+      {hasContent && collapsedToEdge && (
+        <motion.div
+          key="dock-edge"
+          initial={{ opacity: 0, width: 0 }}
+          animate={{ opacity: 1, width: 28 }}
+          exit={{ opacity: 0, width: 0 }}
+          transition={DOCK_SPRING}
+          onMouseEnter={() => setHoveredAutoHide('primary')}
+          className={`shrink-0 overflow-hidden bg-[var(--ws-header)] border-[var(--ws-border)] ${
+            side === 'left' ? 'border-r' : 'border-l'
+          } flex flex-col items-center py-3 gap-2 select-none cursor-pointer hover:bg-[var(--ws-hover)]`}
+          title={`Hover or click to expand ${lastEdgeLabelRef.current}`}
+          onClick={() => {
+            if (edgeTargetId) onUpdatePanel(edgeTargetId, { autoHide: false, pinned: true });
+          }}
+        >
+          <span
+            className="text-[11px] font-medium text-[var(--ws-muted)] tracking-wide whitespace-nowrap"
+            style={{ writingMode: 'vertical-rl' }}
+          >
+            {lastEdgeLabelRef.current}
+          </span>
+        </motion.div>
+      )}
+
+      {hasContent && !collapsedToEdge && (
+        <motion.div
+          key="dock-open"
+          initial={{ opacity: 0, width: 0 }}
+          animate={{ opacity: 1, width: effectiveWidth + 4 }}
+          exit={{ opacity: 0, width: 0 }}
+          transition={isResizing ? INSTANT_TRANSITION : DOCK_SPRING}
+          className="flex shrink-0 min-h-0 overflow-hidden"
+        >
+          {side === 'right' && resizeHandle}
+          {dockBody}
+          {side === 'left' && resizeHandle}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };
 

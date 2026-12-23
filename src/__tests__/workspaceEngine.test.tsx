@@ -15,6 +15,8 @@ import {
   clampToolbarFloatPos,
   closePanelInState,
   createDefaultWorkspaceState,
+  expandSinglePanelFromRail,
+  getVisibleRightColumnPanels,
   groupToolbarsIntoTracks,
   loadCustomWorkspacePreset,
   loadWorkspaceState,
@@ -26,6 +28,7 @@ import {
   saveCustomWorkspacePreset,
   saveWorkspaceState,
   toggleSplitForDock,
+  toggleStackPanelInRail,
 } from '../workspace/workspaceEngine';
 import { ToolbarFrame } from '../workspace/ToolbarSystem';
 import { PanelHeaderControls } from '../workspace/PanelSystem';
@@ -377,5 +380,73 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
     expect(runBlur).toHaveBeenCalledTimes(1);
     expect(runExport).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('photomaster_command_history_v1')).toContain('APPLY BLUR');
+  });
+
+  it('expands strictly one panel on rail click and stacks panels by rail icon order on double-click', () => {
+    const railOrder = [
+      'layers',
+      'properties',
+      'adjustments',
+      'presets',
+      'color',
+      'history',
+      'navigator',
+      'channels',
+      'paths',
+      'brush-settings',
+      'actions',
+      'clone-source',
+      'timeline',
+      'info',
+      'notes',
+      'ai-assistant',
+    ] as const;
+
+    let state = createDefaultWorkspaceState();
+
+    // Single click on Color -> ONLY Color is expanded in right column (Layers & Properties closed)
+    state = expandSinglePanelFromRail(state, 'color');
+    expect(getVisibleRightColumnPanels(state)).toEqual(['color']);
+    expect(state.panels.layers.open).toBe(false);
+    expect(state.panels.properties.open).toBe(false);
+    expect(state.panels.color.open).toBe(true);
+
+    // Single click on History -> replaces Color with ONLY History
+    state = expandSinglePanelFromRail(state, 'history');
+    expect(getVisibleRightColumnPanels(state)).toEqual(['history']);
+    expect(state.panels.color.open).toBe(false);
+
+    // Double-click Layers (index 0, above History index 5) -> placed ABOVE History
+    state = toggleStackPanelInRail(state, 'layers', [...railOrder]);
+    expect(getVisibleRightColumnPanels(state)).toEqual(['layers', 'history']);
+
+    // Double-click Properties (index 1, between Layers and History) -> placed BETWEEN them
+    state = toggleStackPanelInRail(state, 'properties', [...railOrder]);
+    expect(getVisibleRightColumnPanels(state)).toEqual(['layers', 'properties', 'history']);
+
+    // Double-click Info (index 13, below History) -> placed at BOTTOM
+    state = toggleStackPanelInRail(state, 'info', [...railOrder]);
+    expect(getVisibleRightColumnPanels(state)).toEqual(['layers', 'properties', 'history', 'info']);
+
+    // Persists stacked order cleanly across reload
+    saveWorkspaceState(state);
+    const reloaded = loadWorkspaceState();
+    expect(reloaded.rightDock.stackedPanels).toEqual(['layers', 'properties', 'history', 'info']);
+
+    // Double-clicking an already stacked panel collapses just that one
+    state = toggleStackPanelInRail(state, 'properties', [...railOrder]);
+    expect(getVisibleRightColumnPanels(state)).toEqual(['layers', 'history', 'info']);
+
+    // Closing one stacked panel leaves the others open
+    state = closePanelInState(state, 'history');
+    expect(getVisibleRightColumnPanels(state)).toEqual(['layers', 'info']);
+
+    // Single-clicking another panel collapses the whole stack back to strictly 1 panel
+    state = expandSinglePanelFromRail(state, 'presets');
+    expect(getVisibleRightColumnPanels(state)).toEqual(['presets']);
+
+    // Single-clicking the sole expanded panel toggles it closed
+    state = expandSinglePanelFromRail(state, 'presets');
+    expect(getVisibleRightColumnPanels(state)).toEqual([]);
   });
 });

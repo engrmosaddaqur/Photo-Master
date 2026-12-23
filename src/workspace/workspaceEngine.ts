@@ -187,6 +187,7 @@ export interface WDockConfig {
   activeSecondary: RightPanelTab | null;
   primaryOrder: RightPanelTab[];
   secondaryOrder: RightPanelTab[];
+  stackedPanels?: RightPanelTab[]; // Optional vertical multi-panel stack in exact rail icon order
 }
 
 export interface WorkspaceEngineState {
@@ -411,6 +412,11 @@ export function loadWorkspaceState(): WorkspaceEngineState {
       const validIds = new Set(W_PANEL_CATALOG.map((p) => p.id));
       const cleanOrder = (list: unknown, def: RightPanelTab[]) =>
         Array.isArray(list) ? list.filter((x): x is RightPanelTab => typeof x === 'string' && validIds.has(x as RightPanelTab)) : def;
+      const cleanedStacked = Array.isArray(saved.stackedPanels)
+        ? saved.stackedPanels.filter(
+            (x): x is RightPanelTab => typeof x === 'string' && validIds.has(x as RightPanelTab)
+          )
+        : undefined;
       return {
         width: typeof saved.width === 'number' ? clampNumber(saved.width, 220, 560) : base.width,
         splitActive: typeof saved.splitActive === 'boolean' ? saved.splitActive : base.splitActive,
@@ -420,6 +426,7 @@ export function loadWorkspaceState(): WorkspaceEngineState {
         activeSecondary: saved.activeSecondary && validIds.has(saved.activeSecondary) ? saved.activeSecondary : base.activeSecondary,
         primaryOrder: cleanOrder(saved.primaryOrder, base.primaryOrder),
         secondaryOrder: cleanOrder(saved.secondaryOrder, base.secondaryOrder),
+        ...(cleanedStacked && cleanedStacked.length > 0 ? { stackedPanels: cleanedStacked } : {}),
       };
     };
 
@@ -462,15 +469,21 @@ export function movePanelToZone(
   const panel = state.panels[panelId];
   if (!panel || (panel.locked && !allowLocked)) return state;
 
-  let leftDock = {
+  let leftDock: WDockConfig = {
     ...state.leftDock,
     primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
     secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
+    stackedPanels: state.leftDock.stackedPanels
+      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
+      : undefined,
   };
-  let rightDock = {
+  let rightDock: WDockConfig = {
     ...state.rightDock,
     primaryOrder: removeFromOrder(state.rightDock.primaryOrder, panelId),
     secondaryOrder: removeFromOrder(state.rightDock.secondaryOrder, panelId),
+    stackedPanels: state.rightDock.stackedPanels
+      ? removeFromOrder(state.rightDock.stackedPanels, panelId)
+      : undefined,
   };
 
   if (targetZone === 'left') {
@@ -538,6 +551,12 @@ export function closePanelInState(state: WorkspaceEngineState, panelId: RightPan
   const leftSecondary = removeFromOrder(state.leftDock.secondaryOrder, panelId);
   const rightPrimary = removeFromOrder(state.rightDock.primaryOrder, panelId);
   const rightSecondary = removeFromOrder(state.rightDock.secondaryOrder, panelId);
+  const leftStacked = state.leftDock.stackedPanels
+    ? removeFromOrder(state.leftDock.stackedPanels, panelId)
+    : undefined;
+  const rightStacked = state.rightDock.stackedPanels
+    ? removeFromOrder(state.rightDock.stackedPanels, panelId)
+    : undefined;
 
   return {
     ...state,
@@ -552,6 +571,7 @@ export function closePanelInState(state: WorkspaceEngineState, panelId: RightPan
       activePrimary: normalizeActive(leftPrimary, state.leftDock.activePrimary),
       activeSecondary: normalizeActive(leftSecondary, state.leftDock.activeSecondary),
       splitActive: leftSecondary.length > 0 ? state.leftDock.splitActive : false,
+      stackedPanels: leftStacked && leftStacked.length > 0 ? leftStacked : undefined,
     },
     rightDock: {
       ...state.rightDock,
@@ -560,6 +580,184 @@ export function closePanelInState(state: WorkspaceEngineState, panelId: RightPan
       activePrimary: normalizeActive(rightPrimary, state.rightDock.activePrimary),
       activeSecondary: normalizeActive(rightSecondary, state.rightDock.activeSecondary),
       splitActive: rightSecondary.length > 0 ? state.rightDock.splitActive : false,
+      stackedPanels: rightStacked && rightStacked.length > 0 ? rightStacked : undefined,
+    },
+  };
+}
+
+/**
+ * Returns the currently expanded panel IDs in the right dock column,
+ * in top-to-bottom visual order.
+ */
+export function getVisibleRightColumnPanels(state: WorkspaceEngineState): RightPanelTab[] {
+  const dock = state.rightDock;
+  if (dock.stackedPanels && dock.stackedPanels.length > 0) {
+    return dock.stackedPanels.filter((id) => state.panels[id]?.open && state.panels[id]?.zone === 'right');
+  }
+  const result: RightPanelTab[] = [];
+  const primaryOpen = dock.primaryOrder.filter((id) => state.panels[id]?.open && state.panels[id]?.zone === 'right');
+  const activeP = dock.activePrimary && primaryOpen.includes(dock.activePrimary) ? dock.activePrimary : primaryOpen[0];
+  if (activeP) result.push(activeP);
+  if (dock.splitActive) {
+    const secondaryOpen = dock.secondaryOrder.filter((id) => state.panels[id]?.open && state.panels[id]?.zone === 'right');
+    const activeS =
+      dock.activeSecondary && secondaryOpen.includes(dock.activeSecondary)
+        ? dock.activeSecondary
+        : secondaryOpen[0];
+    if (activeS && !result.includes(activeS)) result.push(activeS);
+  }
+  return result;
+}
+
+/**
+ * Single-click on the right panel icon rail:
+ * - Always expands strictly ONE panel in the right column (collapsing all other right-dock panels).
+ * - If that panel is already the sole expanded right-dock panel, toggles it closed.
+ */
+export function expandSinglePanelFromRail(
+  state: WorkspaceEngineState,
+  panelId: RightPanelTab
+): WorkspaceEngineState {
+  const panel = state.panels[panelId];
+  if (!panel) return state;
+
+  const visibleRight = getVisibleRightColumnPanels(state);
+  if (visibleRight.length === 1 && visibleRight[0] === panelId && !panel.minimized) {
+    return closePanelInState(state, panelId);
+  }
+
+  // If the clicked panel is locked inside another zone (left / floating), just un-minimize/leave it safe
+  if (panel.locked && panel.zone !== 'right') {
+    return openPanelInState(state, panelId);
+  }
+
+  const nextPanels: Record<RightPanelTab, WPanelState> = { ...state.panels };
+  for (const entry of W_PANEL_CATALOG) {
+    const p = nextPanels[entry.id];
+    if (!p) continue;
+    if (entry.id === panelId) {
+      nextPanels[entry.id] = {
+        ...p,
+        open: true,
+        zone: 'right',
+        groupSlot: 'primary',
+        minimized: false,
+        autoHide: false,
+        pinned: true,
+      };
+    } else if (p.zone === 'right' && p.open) {
+      nextPanels[entry.id] = { ...p, open: false };
+    }
+  }
+
+  const leftDock: WDockConfig = {
+    ...state.leftDock,
+    primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
+    secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
+    stackedPanels: state.leftDock.stackedPanels
+      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
+      : undefined,
+  };
+  leftDock.activePrimary = normalizeActive(leftDock.primaryOrder, leftDock.activePrimary);
+  leftDock.activeSecondary = normalizeActive(leftDock.secondaryOrder, leftDock.activeSecondary);
+  if (leftDock.secondaryOrder.length === 0) leftDock.splitActive = false;
+
+  return {
+    ...state,
+    panels: nextPanels,
+    leftDock,
+    rightDock: {
+      ...state.rightDock,
+      primaryOrder: [panelId],
+      secondaryOrder: [],
+      activePrimary: panelId,
+      activeSecondary: null,
+      splitActive: false,
+      splitDirection: 'vertical',
+      stackedPanels: [panelId],
+    },
+  };
+}
+
+/**
+ * Double-click on the right panel icon rail:
+ * - If another panel is already expanded in the right column, stacks `panelId` in the SAME column,
+ *   automatically placed above or below according to `railOrder` (the exact vertical icon order).
+ * - If `panelId` is already stacked in the right column, removes/collapses it while keeping others open.
+ * - If no panel is open in the right column, expands `panelId` alone.
+ */
+export function toggleStackPanelInRail(
+  state: WorkspaceEngineState,
+  panelId: RightPanelTab,
+  railOrder: RightPanelTab[]
+): WorkspaceEngineState {
+  const panel = state.panels[panelId];
+  if (!panel) return state;
+
+  const current = getVisibleRightColumnPanels(state);
+  const rank = (id: RightPanelTab) => {
+    const idx = railOrder.indexOf(id);
+    return idx === -1 ? 999 : idx;
+  };
+
+  let nextStack: RightPanelTab[];
+  if (current.includes(panelId)) {
+    nextStack = current.filter((id) => id !== panelId);
+  } else {
+    if (panel.locked && panel.zone !== 'right') {
+      return openPanelInState(state, panelId);
+    }
+    nextStack = [...current, panelId].sort((a, b) => rank(a) - rank(b));
+  }
+
+  const nextPanels: Record<RightPanelTab, WPanelState> = { ...state.panels };
+  for (const entry of W_PANEL_CATALOG) {
+    const p = nextPanels[entry.id];
+    if (!p) continue;
+    if (nextStack.includes(entry.id)) {
+      const slot: WPanelGroupSlot = entry.id === nextStack[0] ? 'primary' : 'secondary';
+      nextPanels[entry.id] = {
+        ...p,
+        open: true,
+        zone: 'right',
+        groupSlot: slot,
+        minimized: false,
+        autoHide: false,
+        pinned: true,
+      };
+    } else if (p.zone === 'right' && p.open) {
+      nextPanels[entry.id] = { ...p, open: false };
+    }
+  }
+
+  const leftDock: WDockConfig = {
+    ...state.leftDock,
+    primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
+    secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
+    stackedPanels: state.leftDock.stackedPanels
+      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
+      : undefined,
+  };
+  leftDock.activePrimary = normalizeActive(leftDock.primaryOrder, leftDock.activePrimary);
+  leftDock.activeSecondary = normalizeActive(leftDock.secondaryOrder, leftDock.activeSecondary);
+  if (leftDock.secondaryOrder.length === 0) leftDock.splitActive = false;
+
+  const primaryList = nextStack.length > 0 ? [nextStack[0]] : [];
+  const secondaryList = nextStack.length > 1 ? nextStack.slice(1) : [];
+
+  return {
+    ...state,
+    panels: nextPanels,
+    leftDock,
+    rightDock: {
+      ...state.rightDock,
+      primaryOrder: primaryList,
+      secondaryOrder: secondaryList,
+      activePrimary: primaryList[0] ?? null,
+      activeSecondary: secondaryList[0] ?? null,
+      splitActive: secondaryList.length > 0,
+      splitDirection: 'vertical',
+      stackedPanels: nextStack.length > 0 ? nextStack : undefined,
     },
   };
 }

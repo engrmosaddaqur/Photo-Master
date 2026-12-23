@@ -39,6 +39,7 @@ import {
   Save,
   Eye,
 } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import { useEditor } from '../state/EditorContext';
 import { RightPanelTab } from '../types/editor';
 import { CanvasStage } from './CanvasStage';
@@ -75,6 +76,8 @@ import {
   closePanelInState,
   compactToolbarDockTracks,
   createDefaultWorkspaceState,
+  expandSinglePanelFromRail,
+  getVisibleRightColumnPanels,
   groupToolbarsIntoTracks,
   loadWorkspaceState,
   movePanelToZone,
@@ -85,6 +88,7 @@ import {
   saveCustomWorkspacePreset,
   saveWorkspaceState,
   toggleSplitForDock,
+  toggleStackPanelInRail,
 } from '../workspace/workspaceEngine';
 import { ActiveToolbarDrag, StudioToolbarRenderer } from '../workspace/ToolbarSystem';
 import { DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
@@ -128,6 +132,8 @@ const PANEL_RAIL_ICONS: Array<{ id: RightPanelTab; label: string; icon: React.FC
   { id: 'notes', label: 'Notes', icon: MessageSquare },
   { id: 'ai-assistant', label: 'Smart Tools', icon: Wand2 },
 ];
+
+const PANEL_RAIL_ORDER: RightPanelTab[] = PANEL_RAIL_ICONS.map((item) => item.id);
 
 export const DesktopWorkspace: React.FC = () => {
   const ed = useEditor();
@@ -206,6 +212,15 @@ export const DesktopWorkspace: React.FC = () => {
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const railClickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (railClickTimerRef.current !== null) {
+        window.clearTimeout(railClickTimerRef.current);
+      }
+    };
+  }, []);
 
   // Persist every workspace layout change cleanly
   useEffect(() => {
@@ -378,6 +393,20 @@ export const DesktopWorkspace: React.FC = () => {
   const togglePanelOpenFromManager = useCallback((id: RightPanelTab) => {
     setWs((prev) => (prev.panels[id]?.open ? closePanelInState(prev, id) : openPanelInState(prev, id)));
   }, []);
+
+  const handleRailPanelSingleClick = useCallback((id: RightPanelTab) => {
+    setWs((prev) => expandSinglePanelFromRail(prev, id));
+  }, []);
+
+  const handleRailPanelDoubleClick = useCallback((id: RightPanelTab) => {
+    if (railClickTimerRef.current !== null) {
+      window.clearTimeout(railClickTimerRef.current);
+      railClickTimerRef.current = null;
+    }
+    setWs((prev) => toggleStackPanelInRail(prev, id, PANEL_RAIL_ORDER));
+  }, []);
+
+  const visibleRightColumnIds = useMemo(() => getVisibleRightColumnPanels(ws), [ws]);
 
   const selectDockTab = useCallback((side: 'left' | 'right', slot: WPanelGroupSlot, tabId: RightPanelTab) => {
     setWs((prev) => {
@@ -660,6 +689,7 @@ export const DesktopWorkspace: React.FC = () => {
   const isPresentation = layoutViewMode === 'presentation';
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
       {/* 1. TITLE BAR (Logo, Name, Doc Name + Format, Save Indicator, Preset Selector, Profile, Quick Settings, Fullscreen, Export) */}
       {!isPresentation && (
@@ -1466,22 +1496,49 @@ export const DesktopWorkspace: React.FC = () => {
             className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-1.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0"
           >
             {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
-              const isOpen = ws.panels[id]?.open;
+              const isExpandedInColumn = visibleRightColumnIds.includes(id);
+              const isStackedMulti = isExpandedInColumn && visibleRightColumnIds.length > 1;
               return (
                 <button
                   key={id}
                   type="button"
                   aria-label={`Toggle ${label}`}
-                  aria-pressed={isOpen}
-                  title={label}
-                  onClick={() => openOrTogglePanel(id)}
-                  className={`w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
-                    isOpen
+                  aria-pressed={isExpandedInColumn}
+                  title={`${label} — Click: expand single · Double-click: stack in column`}
+                  onClick={(e) => {
+                    if (railClickTimerRef.current !== null) {
+                      window.clearTimeout(railClickTimerRef.current);
+                      railClickTimerRef.current = null;
+                    }
+                    // Keyboard activation (Enter/Space) fires with detail === 0 -> run immediately
+                    if (e.detail === 0) {
+                      handleRailPanelSingleClick(id);
+                      return;
+                    }
+                    // Ignore second click of a double-click sequence
+                    if (e.detail >= 2) return;
+                    railClickTimerRef.current = window.setTimeout(() => {
+                      railClickTimerRef.current = null;
+                      handleRailPanelSingleClick(id);
+                    }, 220);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.preventDefault();
+                    handleRailPanelDoubleClick(id);
+                  }}
+                  className={`relative w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
+                    isExpandedInColumn
                       ? 'bg-sky-500/20 text-sky-400'
                       : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
+                  {isStackedMulti && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -1780,5 +1837,6 @@ export const DesktopWorkspace: React.FC = () => {
         </footer>
       )}
     </div>
+    </MotionConfig>
   );
 };
