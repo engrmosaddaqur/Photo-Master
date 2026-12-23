@@ -3,27 +3,33 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
+  CUSTOM_WORKSPACE_PRESET_KEY,
   WORKSPACE_STORAGE_KEY,
   W_PANEL_CATALOG,
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
+  W_WORKSPACE_PRESETS,
   applyToolbarDropTarget,
+  applyWorkspacePreset,
   clampFloatingRect,
   clampToolbarFloatPos,
   closePanelInState,
   createDefaultWorkspaceState,
   groupToolbarsIntoTracks,
+  loadCustomWorkspacePreset,
   loadWorkspaceState,
   movePanelToZone,
   moveToolbarToDockTrack,
   moveToolbarWithinTrack,
   openPanelInState,
   reorderPanelTabOrder,
+  saveCustomWorkspacePreset,
   saveWorkspaceState,
   toggleSplitForDock,
 } from '../workspace/workspaceEngine';
 import { ToolbarFrame } from '../workspace/ToolbarSystem';
 import { PanelHeaderControls } from '../workspace/PanelSystem';
+import { CommandBar } from '../workspace/CommandBar';
 import { Brush, Move } from 'lucide-react';
 
 describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
@@ -310,5 +316,66 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
     };
     const lockedAttempt = moveToolbarToDockTrack(state, 'tools', 'right', 0, true);
     expect(lockedAttempt.toolbars.tools.dock).toBe('top');
+  });
+
+  it('supports all 7 PDF workspace presets and Custom preset persistence', () => {
+    expect(W_WORKSPACE_PRESETS.map((p) => p.id)).toEqual([
+      'photography',
+      'graphic-design',
+      'retouching',
+      'document-editing',
+      'annotation',
+      'minimal',
+      'custom',
+    ]);
+
+    const photo = applyWorkspacePreset('photography');
+    expect(photo.rightDock.primaryOrder).toContain('adjustments');
+    expect(photo.toolbars.modify.visible).toBe(false);
+
+    const anno = applyWorkspacePreset('annotation');
+    expect(anno.toolbars.annotation.visible).toBe(true);
+    expect(anno.rightDock.primaryOrder).toContain('notes');
+
+    const minimal = applyWorkspacePreset('minimal');
+    expect(minimal.toolbars.standard.visible).toBe(false);
+    expect(minimal.toolbars.tools.visible).toBe(true);
+    expect(minimal.rightDock.primaryOrder).toHaveLength(0);
+
+    // Save custom layout & restore via applyWorkspacePreset('custom')
+    const customState = createDefaultWorkspaceState();
+    customState.toolbars.colors.dock = 'bottom';
+    customState.toolbars.colors.orientation = 'horizontal';
+    saveCustomWorkspacePreset(customState);
+    expect(window.localStorage.getItem(CUSTOM_WORKSPACE_PRESET_KEY)).toBeTruthy();
+
+    const loadedCustom = loadCustomWorkspacePreset();
+    expect(loadedCustom?.toolbars.colors.dock).toBe('bottom');
+    expect(applyWorkspacePreset('custom').toolbars.colors.dock).toBe('bottom');
+  });
+
+  it('filters and executes commands via CommandBar with Enter and saves history', () => {
+    const runBlur = vi.fn();
+    const runExport = vi.fn();
+    const inputRef = React.createRef<HTMLInputElement>();
+    render(
+      <CommandBar
+        visible={true}
+        inputRef={inputRef}
+        commands={[
+          { id: '1', command: 'APPLY BLUR', label: 'Gaussian Blur Studio', category: 'Command', run: runBlur },
+          { id: '2', command: 'EXPORT PNG', label: 'Export Dialog', category: 'Command', run: runExport },
+        ]}
+      />
+    );
+
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'blur' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(runBlur).toHaveBeenCalledTimes(1);
+    expect(runExport).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem('photomaster_command_history_v1')).toContain('APPLY BLUR');
   });
 });

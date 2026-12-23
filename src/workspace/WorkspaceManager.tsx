@@ -34,6 +34,8 @@ import {
   W_PANEL_CATALOG,
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
+  W_WORKSPACE_PRESETS,
+  WWorkspacePresetId,
   WorkspaceEngineState,
   getToolbarTrackNeighbors,
   isHorizontalDock,
@@ -43,6 +45,9 @@ interface WorkspaceManagerProps {
   open: boolean;
   onClose: () => void;
   state: WorkspaceEngineState;
+  activePreset: WWorkspacePresetId;
+  onApplyPreset: (preset: WWorkspacePresetId) => void;
+  onSaveCustomPreset: () => void;
   onUpdateToolbar: (id: WToolbarId, patch: Partial<WToolbarState>) => void;
   onMoveToolbarToTrack: (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack?: boolean) => void;
   onMoveToolbarWithinTrack: (id: WToolbarId, delta: -1 | 1) => void;
@@ -57,6 +62,9 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
   open,
   onClose,
   state,
+  activePreset,
+  onApplyPreset,
+  onSaveCustomPreset,
   onUpdateToolbar,
   onMoveToolbarToTrack,
   onMoveToolbarWithinTrack,
@@ -149,6 +157,33 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
               <span>Reset Default Layout</span>
             </button>
           </div>
+        </div>
+
+        {/* 7 Workspace Presets Bar */}
+        <div className="px-5 py-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)]/50 flex flex-wrap items-center gap-1.5 shrink-0 text-[11px]">
+          <span className="text-[var(--ws-muted)] font-medium mr-1">Workspace Preset:</span>
+          {W_WORKSPACE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              title={preset.description}
+              onClick={() => onApplyPreset(preset.id)}
+              className={`px-2 py-0.5 rounded-xs border transition-colors whitespace-nowrap ${
+                activePreset === preset.id
+                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-400 font-medium'
+                  : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onSaveCustomPreset}
+            className="ml-auto px-2 py-0.5 rounded-xs border border-sky-500/40 text-sky-400 hover:bg-sky-500/15 font-medium whitespace-nowrap"
+          >
+            Save as Custom
+          </button>
         </div>
 
         {/* Content */}

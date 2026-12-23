@@ -879,3 +879,145 @@ export function getToolbarTrackNeighbors(
   const index = tracks[trackIndex].findIndex((item) => item.id === id);
   return { index, count: tracks[trackIndex].length, trackIndex, trackCount: tracks.length };
 }
+
+export type WWorkspacePresetId =
+  | 'photography'
+  | 'graphic-design'
+  | 'retouching'
+  | 'document-editing'
+  | 'annotation'
+  | 'minimal'
+  | 'custom';
+
+export interface WWorkspacePresetMeta {
+  id: WWorkspacePresetId;
+  label: string;
+  description: string;
+}
+
+export const W_WORKSPACE_PRESETS: WWorkspacePresetMeta[] = [
+  { id: 'photography', label: 'Photography', description: 'Adjustments, Presets, History & Layers focused' },
+  { id: 'graphic-design', label: 'Graphic Design', description: 'Tools, Modify, Layers, Properties & Paths' },
+  { id: 'retouching', label: 'Photo Retouching', description: 'Brushes, Layers, History, Clone Source & Navigator' },
+  { id: 'document-editing', label: 'Document Editing', description: 'Standard, Tools, Properties & Info focused' },
+  { id: 'annotation', label: 'Annotation', description: 'Markup Toolbar, Notes, Layers & Properties' },
+  { id: 'minimal', label: 'Minimal', description: 'Maximum canvas space with slim Tools palette only' },
+  { id: 'custom', label: 'Custom', description: 'Your saved toolbar & panel layout configuration' },
+];
+
+export const CUSTOM_WORKSPACE_PRESET_KEY = 'photomaster_custom_workspace_preset_v1';
+
+export function saveCustomWorkspacePreset(state: WorkspaceEngineState): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(CUSTOM_WORKSPACE_PRESET_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadCustomWorkspacePreset(): WorkspaceEngineState | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_WORKSPACE_PRESET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceEngineState;
+    if (!parsed || !parsed.toolbars || !parsed.panels) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function applyWorkspacePreset(
+  presetId: WWorkspacePresetId,
+  currentState?: WorkspaceEngineState
+): WorkspaceEngineState {
+  if (presetId === 'custom') {
+    const custom = loadCustomWorkspacePreset();
+    return custom ?? currentState ?? createDefaultWorkspaceState();
+  }
+
+  const base = createDefaultWorkspaceState();
+
+  const setRight = (primary: RightPanelTab[], secondary: RightPanelTab[] = [], split = secondary.length > 0) => {
+    for (const p of W_PANEL_CATALOG) {
+      const inP = primary.includes(p.id);
+      const inS = secondary.includes(p.id);
+      base.panels[p.id] = {
+        ...base.panels[p.id],
+        open: inP || inS,
+        zone: 'right',
+        groupSlot: inS ? 'secondary' : 'primary',
+        autoHide: false,
+        pinned: true,
+        minimized: false,
+      };
+    }
+    base.leftDock = {
+      ...base.leftDock,
+      primaryOrder: [],
+      secondaryOrder: [],
+      activePrimary: null,
+      activeSecondary: null,
+      splitActive: false,
+    };
+    base.rightDock = {
+      ...base.rightDock,
+      primaryOrder: primary,
+      secondaryOrder: secondary,
+      activePrimary: primary[0] ?? null,
+      activeSecondary: secondary[0] ?? null,
+      splitActive: split,
+    };
+  };
+
+  if (presetId === 'photography') {
+    base.toolbars.standard.visible = true;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = false;
+    base.toolbars.annotation.visible = false;
+    base.toolbars.colors.visible = true;
+    setRight(['adjustments', 'presets', 'layers', 'history'], ['navigator', 'info'], true);
+  } else if (presetId === 'graphic-design') {
+    base.toolbars.standard.visible = true;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = true;
+    base.toolbars.annotation.visible = false;
+    base.toolbars.colors.visible = true;
+    setRight(['layers', 'color', 'paths', 'actions'], ['properties'], true);
+  } else if (presetId === 'retouching') {
+    base.toolbars.standard.visible = true;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = true;
+    base.toolbars.annotation.visible = false;
+    base.toolbars.colors.visible = true;
+    setRight(['layers', 'brush-settings', 'clone-source', 'history'], ['navigator'], true);
+  } else if (presetId === 'document-editing') {
+    base.toolbars.standard.visible = true;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = true;
+    base.toolbars.annotation.visible = false;
+    base.toolbars.colors.visible = true;
+    setRight(['properties', 'layers', 'info', 'actions'], [], false);
+  } else if (presetId === 'annotation') {
+    base.toolbars.standard.visible = true;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = false;
+    base.toolbars.annotation.visible = true;
+    base.toolbars.annotation.track = 1;
+    base.toolbars.annotation.order = 0;
+    base.toolbars.colors.visible = true;
+    setRight(['notes', 'layers', 'properties'], [], false);
+  } else if (presetId === 'minimal') {
+    base.toolbars.standard.visible = false;
+    base.toolbars.tools.visible = true;
+    base.toolbars.modify.visible = false;
+    base.toolbars.annotation.visible = false;
+    base.toolbars.colors.visible = false;
+    setRight([], [], false);
+  }
+
+  return base;
+}
+

@@ -11,20 +11,27 @@ import {
   Ban,
   Brush,
   Circle,
+  ClipboardCopy,
+  ClipboardPaste,
+  Cloud,
   Columns2,
   Copy,
   Crop,
+  Crosshair,
   Download,
   Eraser,
   ExternalLink,
   EyeOff,
   FilePlus2,
+  Fingerprint,
+  Flame,
   FlipHorizontal2,
   FlipVertical2,
   FolderOpen,
   FolderPlus,
   Grid3x3,
   Hand,
+  Hash,
   Highlighter,
   Lasso,
   Lock,
@@ -48,12 +55,15 @@ import {
   Rows2,
   Ruler,
   Save,
+  Scan,
   Shapes,
   Sparkles,
   Square,
   Stamp,
+  Star,
   Sun,
   Trash2,
+  Triangle,
   Type,
   Undo2,
   Unlock,
@@ -66,7 +76,7 @@ import {
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { ToolId } from '../types/editor';
-import { openUniversalOpenDialog } from '../components/UniversalFileDialog';
+import { openUniversalOpenDialog, openUniversalSaveDialog } from '../components/UniversalFileDialog';
 import {
   ToolbarDropTarget,
   W_TOOLBAR_META,
@@ -1025,16 +1035,20 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       { id: 'new', label: 'New Document', shortcut: 'Ctrl+N', icon: FilePlus2, onClick: () => ed.setNewDocModalOpen(true) },
       { id: 'open', label: 'Open File', shortcut: 'Ctrl+O', icon: FolderOpen, onClick: () => openUniversalOpenDialog() },
       { id: 'save', label: 'Save Project', shortcut: 'Ctrl+S', icon: Save, disabled: !activeDoc, onClick: () => void ed.saveCurrentProject() },
+      { id: 'save-as', label: 'Save As (.pmd)', shortcut: 'Ctrl+Shift+S', icon: FilePlus2, disabled: !activeDoc, onClick: () => openUniversalSaveDialog('pmd') },
       { id: 'undo', label: 'Undo', shortcut: 'Ctrl+Z', icon: Undo2, disabled: !ed.canUndo, onClick: () => ed.undo() },
       { id: 'redo', label: 'Redo', shortcut: 'Ctrl+Shift+Z', icon: Redo2, disabled: !ed.canRedo, onClick: () => ed.redo() },
+      { id: 'copy', label: 'Copy', shortcut: 'Ctrl+C', icon: ClipboardCopy, disabled: !activeDoc, onClick: () => void ed.copySelectionToClipboard() },
+      { id: 'paste', label: 'Paste', shortcut: 'Ctrl+V', icon: ClipboardPaste, disabled: !activeDoc, onClick: () => void ed.pasteClipboard() },
       { id: 'zoom-in', label: 'Zoom In', shortcut: 'Ctrl++', icon: ZoomIn, disabled: !activeDoc, onClick: () => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2)))) },
       { id: 'zoom-out', label: 'Zoom Out', shortcut: 'Ctrl+-', icon: ZoomOut, disabled: !activeDoc, onClick: () => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2)))) },
       { id: 'fit', label: 'Fit to Screen', shortcut: 'Ctrl+0', icon: Maximize2, disabled: !activeDoc, onClick: () => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); } },
+      { id: 'actual', label: 'Actual Size (100%)', shortcut: 'Ctrl+1', icon: Scan, disabled: !activeDoc, onClick: () => ed.setZoom(1) },
       { id: 'rulers', label: 'Toggle Rulers', shortcut: 'Ctrl+R', icon: Ruler, active: ed.showRulers, onClick: () => ed.setShowRulers(!ed.showRulers) },
       { id: 'grid', label: 'Toggle Grid', shortcut: "Ctrl+'", icon: Grid3x3, active: ed.showGrid, onClick: () => ed.setShowGrid(!ed.showGrid) },
       {
         id: 'split',
-        label: 'Before / After Split',
+        label: 'Preview / Split Compare',
         shortcut: '\\',
         icon: Columns2,
         active: ed.comparisonMode === 'split',
@@ -1049,25 +1063,30 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
   if (state.id === 'tools') {
     const items: ToolbarActionItem[] = [
       { id: 'move', label: 'Move Tool', shortcut: 'V', icon: Move, active: activeTool === 'move', onClick: () => setTool('move') },
+      { id: 'select', label: 'Selection Tool', shortcut: 'W', icon: Crosshair, active: activeTool === 'object-select', onClick: () => setTool('object-select') },
       { id: 'marquee', label: 'Rectangle Select', shortcut: 'M', icon: Square, active: activeTool === 'marquee', onClick: () => setTool('marquee') },
+      { id: 'ellipse', label: 'Ellipse Select', shortcut: 'Shift+M', icon: Circle, active: activeTool === 'elliptical-marquee', onClick: () => setTool('elliptical-marquee') },
       { id: 'lasso', label: 'Lasso Tool', shortcut: 'L', icon: Lasso, active: activeTool === 'lasso', onClick: () => setTool('lasso') },
       { id: 'wand', label: 'Magic Wand', shortcut: 'W', icon: Wand2, active: activeTool === 'magic-wand', onClick: () => setTool('magic-wand') },
       { id: 'crop', label: 'Crop Tool', shortcut: 'C', icon: Crop, active: activeTool === 'crop', onClick: () => setTool('crop') },
-      { id: 'eyedropper', label: 'Eyedropper', shortcut: 'I', icon: Pipette, active: activeTool === 'eyedropper', onClick: () => setTool('eyedropper') },
-      { id: 'healing', label: 'Healing Brush', shortcut: 'J', icon: Bandage, active: activeTool === 'healing', onClick: () => setTool('healing') },
       { id: 'brush', label: 'Brush Tool', shortcut: 'B', icon: Brush, active: activeTool === 'brush', onClick: () => setTool('brush') },
       { id: 'pencil', label: 'Pencil Tool', shortcut: 'B', icon: Pencil, active: activeTool === 'pencil', onClick: () => setTool('pencil') },
-      { id: 'clone', label: 'Clone Stamp', shortcut: 'S', icon: Stamp, active: activeTool === 'clone-stamp', onClick: () => setTool('clone-stamp') },
       { id: 'eraser', label: 'Eraser Tool', shortcut: 'E', icon: Eraser, active: activeTool === 'eraser', onClick: () => setTool('eraser') },
+      { id: 'clone', label: 'Clone Stamp', shortcut: 'S', icon: Stamp, active: activeTool === 'clone-stamp', onClick: () => setTool('clone-stamp') },
+      { id: 'healing', label: 'Healing Tool', shortcut: 'J', icon: Bandage, active: activeTool === 'healing', onClick: () => setTool('healing') },
       { id: 'gradient', label: 'Gradient Tool', shortcut: 'G', icon: Blend, active: activeTool === 'gradient', onClick: () => setTool('gradient') },
-      { id: 'bucket', label: 'Paint Bucket', shortcut: 'G', icon: PaintBucket, active: activeTool === 'paint-bucket', onClick: () => setTool('paint-bucket') },
-      { id: 'retouch', label: 'Blur / Soften', icon: Droplet, active: activeTool === 'retouch', onClick: () => setTool('retouch') },
-      { id: 'dodge', label: 'Dodge / Burn', shortcut: 'O', icon: Sun, active: activeTool === 'dodge-burn', onClick: () => setTool('dodge-burn') },
+      { id: 'bucket', label: 'Fill Tool', shortcut: 'G', icon: PaintBucket, active: activeTool === 'paint-bucket', onClick: () => setTool('paint-bucket') },
+      { id: 'retouch', label: 'Blur Tool', icon: Droplet, active: activeTool === 'retouch', onClick: () => setTool('retouch') },
+      { id: 'sharpen', label: 'Sharpen Tool', icon: Triangle, active: activeTool === 'sharpen', onClick: () => setTool('sharpen') },
+      { id: 'smudge', label: 'Smudge Tool', icon: Fingerprint, active: activeTool === 'smudge', onClick: () => setTool('smudge') },
+      { id: 'dodge', label: 'Dodge Tool', shortcut: 'O', icon: Sun, active: activeTool === 'dodge-burn', onClick: () => setTool('dodge-burn') },
+      { id: 'burn', label: 'Burn Tool', shortcut: 'Shift+O', icon: Flame, active: activeTool === 'remove-tool', onClick: () => setTool('remove-tool') },
       { id: 'pen', label: 'Pen Tool', shortcut: 'P', icon: PenTool, active: activeTool === 'pen', onClick: () => setTool('pen') },
-      { id: 'text', label: 'Type Tool', shortcut: 'T', icon: Type, active: activeTool === 'text', onClick: () => setTool('text') },
+      { id: 'text', label: 'Text Tool', shortcut: 'T', icon: Type, active: activeTool === 'text', onClick: () => setTool('text') },
       { id: 'shape', label: 'Shape Tool', shortcut: 'U', icon: Shapes, active: activeTool === 'shape', onClick: () => setTool('shape') },
-      { id: 'hand', label: 'Hand Tool', shortcut: 'H', icon: Hand, active: activeTool === 'hand', onClick: () => setTool('hand') },
+      { id: 'eyedropper', label: 'Eyedropper', shortcut: 'I', icon: Pipette, active: activeTool === 'eyedropper', onClick: () => setTool('eyedropper') },
       { id: 'zoom', label: 'Zoom Tool', shortcut: 'Z', icon: ZoomIn, active: activeTool === 'zoom', onClick: () => setTool('zoom') },
+      { id: 'hand', label: 'Hand Tool', shortcut: 'H', icon: Hand, active: activeTool === 'hand', onClick: () => setTool('hand') },
     ];
     return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
@@ -1077,7 +1096,9 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
     const selectedId = activeDoc?.selectedLayerId;
     const items: ToolbarActionItem[] = [
       { id: 'auto', label: 'Auto Enhance', shortcut: 'A', icon: Sparkles, disabled: !activeDoc, onClick: () => void ed.runAutoEnhance('balanced') },
-      { id: 'transform', label: 'Free Transform', shortcut: 'Ctrl+T', icon: MousePointer2, active: ed.freeTransformActive, disabled: !activeDoc, onClick: () => ed.setFreeTransformActive(!ed.freeTransformActive) },
+      { id: 'transform', label: 'Scale / Free Transform', shortcut: 'Ctrl+T', icon: MousePointer2, active: ed.freeTransformActive, disabled: !activeDoc, onClick: () => ed.setFreeTransformActive(!ed.freeTransformActive) },
+      { id: 'resize', label: 'Resize Image', icon: Maximize2, disabled: !activeDoc, onClick: () => ed.setImageSizeModalOpen(true) },
+      { id: 'warp', label: 'Skew / Distort / Warp', icon: Grid3x3, disabled: !activeDoc, onClick: () => ed.setMeshWarpModalOpen(true) },
       {
         id: 'rot-cw',
         label: 'Rotate +90° CW',
@@ -1107,6 +1128,8 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       { id: 'align-l', label: 'Align Left', icon: AlignLeft, disabled: !activeDoc, onClick: () => ed.alignSelectedLayers('left') },
       { id: 'align-c', label: 'Align Center', icon: AlignCenterHorizontal, disabled: !activeDoc, onClick: () => ed.alignSelectedLayers('center-h') },
       { id: 'align-r', label: 'Align Right', icon: AlignRight, disabled: !activeDoc, onClick: () => ed.alignSelectedLayers('right') },
+      { id: 'dist-h', label: 'Distribute Horizontally', icon: Columns2, disabled: !activeDoc, onClick: () => ed.alignSelectedLayers('dist-h') },
+      { id: 'dist-v', label: 'Distribute Vertically', icon: Rows2, disabled: !activeDoc, onClick: () => ed.alignSelectedLayers('dist-v') },
       { id: 'dup', label: 'Duplicate Layer', shortcut: 'Ctrl+J', icon: Copy, disabled: !selectedId, onClick: () => selectedId && ed.duplicateLayer(selectedId) },
       { id: 'grp', label: 'Group Layer', shortcut: 'Ctrl+G', icon: FolderPlus, disabled: !activeDoc, onClick: () => ed.groupSelectedLayer() },
       { id: 'del', label: 'Delete Layer', icon: Trash2, danger: true, disabled: !selectedId || (activeDoc?.layers.length ?? 0) <= 1, onClick: () => selectedId && ed.deleteLayer(selectedId) },
@@ -1123,12 +1146,12 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
         disabled: !activeDoc,
         onClick: () => {
           const parentId = ensureAnnotationLayer();
-          ed.addLayer('text', { name: 'Markup Text', parentId, textContent: 'Note', fillColor: '#38bdf8' });
+          ed.addLayer('text', { name: 'Markup Text', parentId, textContent: 'Note', textColor: '#38bdf8' });
         },
       },
       {
         id: 'arrow',
-        label: 'Arrow Markup',
+        label: 'Arrow / Leader',
         icon: ArrowUpRight,
         disabled: !activeDoc,
         onClick: () => {
@@ -1157,11 +1180,28 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
         },
       },
       {
+        id: 'cloud',
+        label: 'Revision Cloud',
+        icon: Cloud,
+        disabled: !activeDoc,
+        onClick: () => {
+          const parentId = ensureAnnotationLayer();
+          ed.addLayer('shape', { name: 'Revision Cloud', parentId, shapeKind: 'circle', width: 0.24, height: 0.16, fillColor: 'transparent', strokeColor: '#a855f7' });
+        },
+      },
+      {
         id: 'callout',
-        label: 'Comment Pin',
+        label: 'Comment Callout',
         icon: MessageSquare,
         active: activeTool === 'note',
         onClick: () => setTool('note'),
+      },
+      {
+        id: 'freehand',
+        label: 'Freehand Mark',
+        icon: PenTool,
+        active: activeTool === 'freeform-pen',
+        onClick: () => setTool('freeform-pen'),
       },
       {
         id: 'highlight',
@@ -1174,11 +1214,38 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
         },
       },
       {
+        id: 'dim',
+        label: 'Dimension Label',
+        icon: Maximize2,
+        disabled: !activeDoc,
+        onClick: () => {
+          const parentId = ensureAnnotationLayer();
+          ed.addLayer('text', { name: 'Dimension', parentId, textContent: `${activeDoc?.width ?? 0} × ${activeDoc?.height ?? 0} px`, textColor: '#f59e0b' });
+        },
+      },
+      {
         id: 'measure',
         label: 'Measure / Ruler Tool',
         icon: Ruler,
         active: activeTool === 'ruler',
         onClick: () => setTool('ruler'),
+      },
+      {
+        id: 'marker',
+        label: 'Number Marker',
+        icon: Hash,
+        active: activeTool === 'count',
+        onClick: () => setTool('count'),
+      },
+      {
+        id: 'symbol',
+        label: 'Symbol Stamp',
+        icon: Star,
+        disabled: !activeDoc,
+        onClick: () => {
+          const parentId = ensureAnnotationLayer();
+          ed.addLayer('text', { name: 'Symbol Marker', parentId, textContent: '★', textColor: '#facc15' });
+        },
       },
     ];
     return <ToolbarFrame {...sharedFrameProps} items={items} />;

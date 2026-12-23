@@ -30,11 +30,29 @@ import {
   Film,
   Stamp,
   Settings,
+  Magnet,
+  Maximize2,
+  Minimize2,
+  Printer,
+  User,
+  Layout,
+  Save,
+  Eye,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { RightPanelTab } from '../types/editor';
 import { CanvasStage } from './CanvasStage';
-import { openUniversalOpenDialog } from './UniversalFileDialog';
+import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
+import { FilterGalleryModal } from './FilterGalleryModal';
+import {
+  AdjustmentStudioModal,
+  AdjustmentStudioTab,
+  FilterStudioModal,
+  FilterStudioTab,
+} from './PhotoshopWorkflowModals';
+import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
+import { LayerEngineModal, LayerEngineTab } from './LayerEngineModal';
+import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import {
   ToolbarDropTarget,
@@ -45,11 +63,14 @@ import {
   WToolbarDockedZone,
   WToolbarId,
   WToolbarState,
+  WWorkspacePresetId,
   W_PANEL_CATALOG,
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
+  W_WORKSPACE_PRESETS,
   WorkspaceEngineState,
   applyToolbarDropTarget,
+  applyWorkspacePreset,
   clampToolbarFloatPos,
   closePanelInState,
   compactToolbarDockTracks,
@@ -61,14 +82,33 @@ import {
   moveToolbarWithinTrack,
   openPanelInState,
   reorderPanelTabOrder,
+  saveCustomWorkspacePreset,
   saveWorkspaceState,
   toggleSplitForDock,
 } from '../workspace/workspaceEngine';
 import { ActiveToolbarDrag, StudioToolbarRenderer } from '../workspace/ToolbarSystem';
 import { DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
 import { WorkspaceManager } from '../workspace/WorkspaceManager';
+import { PdfRibbonBar, RibbonStudioCallbacks } from '../workspace/PdfRibbonBar';
+import { CommandBar, WorkspaceCommandEntry } from '../workspace/CommandBar';
 
-type TopMenuKey = 'file' | 'edit' | 'view' | 'toolbars' | 'panels' | 'help' | null;
+type TopMenuKey =
+  | 'file'
+  | 'edit'
+  | 'image'
+  | 'select'
+  | 'layer'
+  | 'effects'
+  | 'colors'
+  | 'view'
+  | 'window'
+  | 'help'
+  | null;
+
+type LayoutViewMode = 'model' | 'layout-01' | 'layout-02' | 'presentation';
+
+const ACTIVE_PRESET_KEY = 'photomaster_active_preset_v1';
+const RIBBON_PREFS_KEY = 'photomaster_ribbon_prefs_v1';
 
 const PANEL_RAIL_ICONS: Array<{ id: RightPanelTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'layers', label: 'Layers (F7)', icon: Layers },
@@ -95,12 +135,107 @@ export const DesktopWorkspace: React.FC = () => {
   const [openMenu, setOpenMenu] = useState<TopMenuKey>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [activeToolbarDrag, setActiveToolbarDrag] = useState<ActiveToolbarDrag | null>(null);
+  const [activePreset, setActivePreset] = useState<WWorkspacePresetId>(() => {
+    try {
+      const saved = window.localStorage.getItem(ACTIVE_PRESET_KEY) as WWorkspacePresetId | null;
+      return saved && W_WORKSPACE_PRESETS.some((p) => p.id === saved) ? saved : 'graphic-design';
+    } catch {
+      return 'graphic-design';
+    }
+  });
+  const [ribbonVisible, setRibbonVisible] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { visible?: boolean };
+        if (typeof parsed.visible === 'boolean') return parsed.visible;
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const [ribbonCollapsed, setRibbonCollapsed] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { collapsed?: boolean };
+        if (typeof parsed.collapsed === 'boolean') return parsed.collapsed;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  });
+  const [commandBarVisible, setCommandBarVisible] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { commandBar?: boolean };
+        if (typeof parsed.commandBar === 'boolean') return parsed.commandBar;
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const [layoutViewMode, setLayoutViewMode] = useState<LayoutViewMode>('model');
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number } | null>(null);
+  const [filterGalleryOpen, setFilterGalleryOpen] = useState(false);
+  const [adjStudio, setAdjStudio] = useState<{ open: boolean; tab: AdjustmentStudioTab }>({
+    open: false,
+    tab: 'levels',
+  });
+  const [filterStudio, setFilterStudio] = useState<{ open: boolean; tab: FilterStudioTab }>({
+    open: false,
+    tab: 'gaussian-blur',
+  });
+  const [selectStudio, setSelectStudio] = useState<{ open: boolean; tab: SelectStudioTab }>({
+    open: false,
+    tab: 'modify',
+  });
+  const [layerEngine, setLayerEngine] = useState<{ open: boolean; tab: LayerEngineTab }>({
+    open: false,
+    tab: 'styles',
+  });
+  const [devPipeline, setDevPipeline] = useState<{ open: boolean; tab: DevPipelineTab }>({
+    open: false,
+    tab: 'code',
+  });
+
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
 
   // Persist every workspace layout change cleanly
   useEffect(() => {
     saveWorkspaceState(ws);
   }, [ws]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ACTIVE_PRESET_KEY, activePreset);
+    } catch {
+      // ignore
+    }
+  }, [activePreset]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        RIBBON_PREFS_KEY,
+        JSON.stringify({ visible: ribbonVisible, collapsed: ribbonCollapsed, commandBar: commandBarVisible })
+      );
+    } catch {
+      // ignore
+    }
+  }, [ribbonVisible, ribbonCollapsed, commandBarVisible]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   // Close top menus on outside click or Escape
   useEffect(() => {
@@ -287,12 +422,53 @@ export const DesktopWorkspace: React.FC = () => {
     const fresh = createDefaultWorkspaceState();
     setWs(fresh);
     saveWorkspaceState(fresh);
+    setActivePreset('graphic-design');
+    setRibbonVisible(true);
+    setRibbonCollapsed(false);
+    setCommandBarVisible(true);
+    setLayoutViewMode('model');
     ed.showToast('Default workspace layout restored');
   }, [ed]);
 
-  // Global keyboard shortcuts for toolbars & layout reset
+  const handleApplyPreset = useCallback(
+    (presetId: WWorkspacePresetId) => {
+      setWs((prev) => applyWorkspacePreset(presetId, prev));
+      setActivePreset(presetId);
+      const label = W_WORKSPACE_PRESETS.find((p) => p.id === presetId)?.label ?? presetId;
+      ed.showToast(`${label} workspace applied`);
+    },
+    [ed]
+  );
+
+  const handleSaveCustomPreset = useCallback(() => {
+    saveCustomWorkspacePreset(ws);
+    setActivePreset('custom');
+    ed.showToast('Current layout saved as Custom Workspace');
+  }, [ws, ed]);
+
+  const toggleFullscreen = useCallback(() => {
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+      } else {
+        void document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      setLayoutViewMode((m) => (m === 'presentation' ? 'model' : 'presentation'));
+    }
+  }, []);
+
+  // Global keyboard shortcuts for toolbars, Ctrl+K command bar & layout reset
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+K / Cmd+K focuses Command & Search Bar
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandBarVisible(true);
+        setTimeout(() => commandInputRef.current?.focus(), 0);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -371,6 +547,92 @@ export const DesktopWorkspace: React.FC = () => {
 
   const allToolbarsLocked = W_TOOLBAR_ORDER.every((id) => ws.toolbars[id].locked);
   const activeDoc = ed.activeDoc;
+  const activeDocFormat = useMemo(() => {
+    if (!activeDoc?.name) return 'PMD';
+    const parts = activeDoc.name.split('.');
+    const ext = parts.length > 1 ? parts[parts.length - 1].toUpperCase() : 'PMD';
+    return ext.length <= 5 ? ext : 'PMD';
+  }, [activeDoc?.name]);
+
+  const estDocSizeMb = useMemo(() => {
+    if (!activeDoc) return '0.0';
+    const bytesPerChannel = (activeDoc.bitDepth ?? 8) / 8;
+    const rawBytes = activeDoc.width * activeDoc.height * 4 * bytesPerChannel * Math.max(1, activeDoc.layers.length * 0.45 + 0.55);
+    return (rawBytes / (1024 * 1024)).toFixed(1);
+  }, [activeDoc]);
+
+  const ribbonCallbacks = useMemo<RibbonStudioCallbacks>(
+    () => ({
+      openFilterGallery: () => setFilterGalleryOpen(true),
+      openAdjustmentStudio: (tab) => setAdjStudio({ open: true, tab }),
+      openFilterStudio: (tab) => setFilterStudio({ open: true, tab }),
+      openSelectStudio: (tab) => setSelectStudio({ open: true, tab }),
+      openLayerEngine: (tab) => setLayerEngine({ open: true, tab }),
+      openDevPipeline: (tab) => setDevPipeline({ open: true, tab }),
+      openWorkspaceManager: () => setManagerOpen(true),
+      openPanel: (id) => openOrTogglePanel(id),
+      toggleFullscreen,
+      isFullscreen,
+    }),
+    [openOrTogglePanel, toggleFullscreen, isFullscreen]
+  );
+
+  const commandEntries = useMemo<WorkspaceCommandEntry[]>(() => {
+    const cmds: WorkspaceCommandEntry[] = [
+      { id: 'cmd-open', command: 'OPEN IMAGE', label: 'Open Image / PSD / PSB / RAW', category: 'Command', shortcut: 'Ctrl+O', run: () => openUniversalOpenDialog() },
+      { id: 'cmd-new', command: 'NEW DOCUMENT', label: 'Create New Canvas', category: 'Command', shortcut: 'Ctrl+N', run: () => ed.setNewDocModalOpen(true) },
+      { id: 'cmd-save', command: 'SAVE PROJECT', label: 'Save Current Project', category: 'Command', shortcut: 'Ctrl+S', run: () => void ed.saveCurrentProject() },
+      { id: 'cmd-save-pmd', command: 'SAVE AS PMD', label: 'Save As Photo Master (.pmd)', category: 'Command', run: () => openUniversalSaveDialog('pmd') },
+      { id: 'cmd-resize', command: 'RESIZE IMAGE', label: 'Open Image Size Dialog', category: 'Command', shortcut: 'Alt+Ctrl+I', run: () => ed.setImageSizeModalOpen(true) },
+      { id: 'cmd-canvas-size', command: 'CANVAS SIZE', label: 'Open Canvas Size Dialog', category: 'Command', run: () => ed.setCanvasSizeModalOpen(true) },
+      { id: 'cmd-new-layer', command: 'CREATE NEW LAYER', label: 'Add Raster Layer', category: 'Command', shortcut: 'Shift+Ctrl+N', run: () => ed.addLayer('paint') },
+      { id: 'cmd-dup-layer', command: 'DUPLICATE LAYER', label: 'Duplicate Active Layer', category: 'Command', shortcut: 'Ctrl+J', run: () => activeDoc?.selectedLayerId && ed.duplicateLayer(activeDoc.selectedLayerId) },
+      { id: 'cmd-group-layer', command: 'GROUP LAYER', label: 'Group Selected Layer', category: 'Command', shortcut: 'Ctrl+G', run: () => ed.groupSelectedLayer() },
+      { id: 'cmd-blur', command: 'APPLY BLUR', label: 'Open Gaussian Blur Studio', category: 'Command', run: () => setFilterStudio({ open: true, tab: 'gaussian-blur' }) },
+      { id: 'cmd-sharpen', command: 'APPLY SHARPEN', label: 'Open Unsharp Mask Studio', category: 'Command', run: () => setFilterStudio({ open: true, tab: 'unsharp-mask' }) },
+      { id: 'cmd-gallery', command: 'FILTER GALLERY', label: 'Open Artistic Filter Gallery', category: 'Command', run: () => setFilterGalleryOpen(true) },
+      { id: 'cmd-auto', command: 'AUTO ENHANCE', label: 'Run One-Click Auto Enhance', category: 'Command', run: () => void ed.runAutoEnhance('balanced') },
+      { id: 'cmd-export-png', command: 'EXPORT PNG', label: 'Open Export Dialog', category: 'Command', shortcut: 'Ctrl+E', run: () => ed.setExportModalOpen(true) },
+      { id: 'cmd-print', command: 'PRINT PREVIEW', label: 'Open Print & Multi-page Layout', category: 'Command', shortcut: 'Ctrl+P', run: () => ed.openPrintModal() },
+      { id: 'cmd-batch', command: 'BATCH PROCESS', label: 'Batch Image Processor', category: 'Command', run: () => ed.openBatchModal() },
+      { id: 'cmd-fit', command: 'FIT SCREEN', label: 'Reset Zoom to 100%', category: 'View', shortcut: 'Ctrl+0', run: () => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); } },
+      { id: 'cmd-zoom-in', command: 'ZOOM IN', label: 'Zoom In Canvas', category: 'View', shortcut: 'Ctrl++', run: () => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2)))) },
+      { id: 'cmd-zoom-out', command: 'ZOOM OUT', label: 'Zoom Out Canvas', category: 'View', shortcut: 'Ctrl+-', run: () => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2)))) },
+      { id: 'cmd-grid', command: 'TOGGLE GRID', label: 'Show / Hide Grid', category: 'View', shortcut: "Ctrl+'", run: () => ed.setShowGrid(!ed.showGrid) },
+      { id: 'cmd-rulers', command: 'TOGGLE RULERS', label: 'Show / Hide Rulers', category: 'View', shortcut: 'Ctrl+R', run: () => ed.setShowRulers(!ed.showRulers) },
+      { id: 'cmd-snap', command: 'TOGGLE SNAP', label: 'Enable / Disable Snap', category: 'View', run: () => ed.setSnapToGuides(!ed.snapToGuides) },
+      { id: 'cmd-ribbon', command: 'TOGGLE RIBBON', label: 'Show / Hide Ribbon Bar', category: 'View', run: () => setRibbonVisible((v) => !v) },
+      { id: 'cmd-fs', command: 'FULL SCREEN', label: 'Toggle Full Screen Editing', category: 'View', run: () => toggleFullscreen() },
+      { id: 'cmd-model', command: 'MODEL VIEW', label: 'Switch to Model Canvas Tab', category: 'View', run: () => setLayoutViewMode('model') },
+      { id: 'cmd-l1', command: 'LAYOUT 01', label: 'Switch to Portrait Print Layout', category: 'View', run: () => setLayoutViewMode('layout-01') },
+      { id: 'cmd-l2', command: 'LAYOUT 02', label: 'Switch to Landscape Print Layout', category: 'View', run: () => setLayoutViewMode('layout-02') },
+      { id: 'cmd-pres', command: 'PRESENTATION', label: 'Enter Presentation Mode', category: 'View', run: () => setLayoutViewMode('presentation') },
+      { id: 'cmd-reset', command: 'RESET LAYOUT', label: 'Reset Default Workspace Layout', category: 'Command', shortcut: 'Alt+Shift+0', run: () => resetDefaultLayout() },
+      { id: 'cmd-ws', command: 'CUSTOMIZE WORKSPACE', label: 'Open Workspace Manager', category: 'Command', run: () => setManagerOpen(true) },
+    ];
+    for (const p of W_PANEL_CATALOG) {
+      cmds.push({
+        id: `panel-${p.id}`,
+        command: `PANEL ${p.label.toUpperCase()}`,
+        label: `Toggle ${p.label} Panel`,
+        category: 'Panel',
+        shortcut: p.shortcut,
+        run: () => openOrTogglePanel(p.id),
+      });
+    }
+    for (const id of W_TOOLBAR_ORDER) {
+      const meta = W_TOOLBAR_META[id];
+      cmds.push({
+        id: `tb-${id}`,
+        command: `TOOLBAR ${meta.shortLabel.toUpperCase()}`,
+        label: `Toggle ${meta.label}`,
+        category: 'Toolbar',
+        shortcut: meta.shortcut,
+        run: () => updateToolbar(id, { visible: !ws.toolbars[id].visible }),
+      });
+    }
+    return cmds;
+  }, [ed, activeDoc, openOrTogglePanel, updateToolbar, ws.toolbars, resetDefaultLayout, toggleFullscreen]);
 
   const cycleTheme = () => {
     const order: Array<'dark' | 'midnight' | 'light'> = ['dark', 'midnight', 'light'];
@@ -385,7 +647,7 @@ export const DesktopWorkspace: React.FC = () => {
       type="button"
       aria-expanded={openMenu === key}
       onClick={() => setOpenMenu((prev) => (prev === key ? null : key))}
-      className={`px-2.5 py-1 rounded-xs text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+      className={`px-2 py-0.5 rounded-xs text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
         openMenu === key
           ? 'bg-sky-500 text-white'
           : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
@@ -395,219 +657,478 @@ export const DesktopWorkspace: React.FC = () => {
     </button>
   );
 
+  const isPresentation = layoutViewMode === 'presentation';
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
-      {/* 1. CLEAN SINGLE-ROW TOP APPLICATION BAR */}
-      <header className="h-11 px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-4 shrink-0 z-40">
-        {/* Zone 1: Brand */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <img
-            src={BRAND_EMBLEM_URL}
-            alt="Photo Master"
-            className="w-6 h-6 rounded-sm object-cover shrink-0"
-          />
-          <span className="font-display text-sm font-semibold tracking-tight whitespace-nowrap shrink-0">
-            Photo Master
-          </span>
-        </div>
+      {/* 1. TITLE BAR (Logo, Name, Doc Name + Format, Save Indicator, Preset Selector, Profile, Quick Settings, Fullscreen, Export) */}
+      {!isPresentation && (
+        <header className="h-10 px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-3 shrink-0 z-40">
+          {/* Left: Brand & Active Document Status */}
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={BRAND_EMBLEM_URL}
+              alt="Photo Master"
+              className="w-6 h-6 rounded-sm object-cover shrink-0"
+            />
+            <span className="font-display text-xs font-semibold tracking-tight whitespace-nowrap shrink-0">
+              PHOTO MASTER
+            </span>
+            <span className="text-[10px] text-[var(--ws-muted)] font-mono-nums shrink-0">v1.0</span>
+            {activeDoc && (
+              <>
+                <span aria-hidden="true" className="text-[var(--ws-border-strong)] shrink-0">|</span>
+                <span className="text-[11px] font-medium truncate max-w-52">{activeDoc.name}</span>
+                <span className="px-1.5 py-0.5 rounded-xs bg-sky-500/15 text-sky-400 text-[9px] font-semibold font-mono-nums shrink-0">
+                  {activeDocFormat}
+                </span>
+                <span
+                  title={activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved changes' : 'Saved'}
+                  className={`flex items-center gap-1 text-[10px] whitespace-nowrap shrink-0 ${
+                    activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                  {activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved' : 'Saved'}
+                </span>
+              </>
+            )}
+          </div>
 
-        {/* Zone 2: Menus */}
-        <div ref={menuContainerRef} className="relative flex items-center gap-1 min-w-0">
-          {renderMenuButton('file', 'File')}
-          {renderMenuButton('edit', 'Edit')}
-          {renderMenuButton('view', 'View')}
-          {renderMenuButton('toolbars', 'Toolbars')}
-          {renderMenuButton('panels', 'Panels')}
-          {renderMenuButton('help', 'Help')}
-
-          {openMenu && (
-            <div
-              role="menu"
-              className="absolute top-full left-0 mt-1.5 z-[160] w-64 rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1.5 text-xs space-y-0.5"
+          {/* Right: Workspace Selector, User Profile, Quick Settings, Window Controls, Export */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <select
+              aria-label="Workspace Preset"
+              value={activePreset}
+              onChange={(e) => handleApplyPreset(e.target.value as WWorkspacePresetId)}
+              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[11px] text-[var(--ws-text)] outline-none hover:border-sky-500/60"
             >
-              {openMenu === 'file' && (
-                <>
-                  <button type="button" role="menuitem" onClick={() => { ed.setNewDocModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span>New Document</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+N</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { openUniversalOpenDialog(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span>Open File...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+O</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.saveCurrentProject(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Save Project</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+S</span>
-                  </button>
-                  <div className="my-1 border-t border-[var(--ws-border)]" />
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setExportModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Export...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+E</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.openPrintModal(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Print...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+P</span>
-                  </button>
-                </>
-              )}
+              {W_WORKSPACE_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              title="Developer Profile: Mosaddaq"
+              onClick={() => ed.setAboutModalOpen(true)}
+              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <User className="w-3 h-3 text-sky-400" />
+              <span>Mosaddaq</span>
+            </button>
+            <button
+              type="button"
+              title="Quick Settings & Preferences"
+              aria-label="Quick Settings"
+              onClick={() => ed.setSettingsModalOpen(true)}
+              className="h-6 w-6 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Customize Toolbars & Panels"
+              aria-label="Customize Workspace"
+              onClick={() => setManagerOpen(true)}
+              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Workspace</span>
+            </button>
+            <button
+              type="button"
+              aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+              title={isFullscreen ? 'Restore Window' : 'Maximize / Full Screen'}
+              onClick={toggleFullscreen}
+              className="h-6 w-6 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
+            >
+              {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              disabled={!activeDoc}
+              onClick={() => ed.setExportModalOpen(true)}
+              className="h-6 px-2.5 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+            >
+              <Download className="w-3 h-3" />
+              <span>Export</span>
+            </button>
+          </div>
+        </header>
+      )}
 
-              {openMenu === 'edit' && (
-                <>
-                  <button type="button" role="menuitem" disabled={!ed.canUndo} onClick={() => { ed.undo(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Undo</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Z</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={!ed.canRedo} onClick={() => { ed.redo(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Redo</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Shift+Z</span>
-                  </button>
-                  <div className="my-1 border-t border-[var(--ws-border)]" />
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.runAutoEnhance('balanced'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Auto Enhance</span><span className="text-[10px] opacity-70 font-mono-nums">A</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.resetAllEdits(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Reset All Edits</span><span className="text-[10px] opacity-70 font-mono-nums">Shift+BS</span>
-                  </button>
-                </>
-              )}
+      {/* 2. MAIN MENU BAR (10 PDF Menus: File, Edit, Image, Select, Layer, Effects, Colors, View, Window, Help) */}
+      {!isPresentation && (
+        <nav
+          aria-label="Main Menu Bar"
+          className="h-7 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex items-center justify-between gap-2 shrink-0 z-30"
+        >
+          <div ref={menuContainerRef} className="relative flex items-center gap-0.5 min-w-0">
+            {renderMenuButton('file', 'File')}
+            {renderMenuButton('edit', 'Edit')}
+            {renderMenuButton('image', 'Image')}
+            {renderMenuButton('select', 'Select')}
+            {renderMenuButton('layer', 'Layer')}
+            {renderMenuButton('effects', 'Effects')}
+            {renderMenuButton('colors', 'Colors')}
+            {renderMenuButton('view', 'View')}
+            {renderMenuButton('window', 'Window')}
+            {renderMenuButton('help', 'Help')}
 
-              {openMenu === 'view' && (
-                <>
-                  <button type="button" role="menuitem" onClick={() => { ed.setShowRulers(!ed.showRulers); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span className="flex items-center gap-2">{ed.showRulers ? <Check className="w-3 h-3" /> : <span className="w-3" />}Rulers</span>
-                    <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+R</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { ed.setShowGrid(!ed.showGrid); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span className="flex items-center gap-2">{ed.showGrid ? <Check className="w-3 h-3" /> : <span className="w-3" />}Grid</span>
-                    <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+&apos;</span>
-                  </button>
-                  <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
-                    <span>Fit to Screen (100%)</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+0</span>
-                  </button>
-                  <div className="my-1 border-t border-[var(--ws-border)]" />
-                  <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('dark'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    {ed.theme === 'dark' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Dark Studio Theme
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('midnight'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    {ed.theme === 'midnight' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Midnight Blue Theme
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('light'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    {ed.theme === 'light' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Light Studio Theme
-                  </button>
-                </>
-              )}
+            {openMenu && (
+              <div
+                role="menu"
+                className="absolute top-full left-0 mt-1 z-[160] w-64 rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1.5 text-xs space-y-0.5"
+              >
+                {openMenu === 'file' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { ed.setNewDocModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>New Document</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+N</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { openUniversalOpenDialog(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Open / Import...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+O</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.saveCurrentProject(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Save Project</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+S</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { openUniversalSaveDialog('pmd'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Save As (.pmd)...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Shift+S</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { ed.openBatchModal(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Batch Process...</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setExportModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Export...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+E</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.openPrintModal(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Print...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+P</span>
+                    </button>
+                  </>
+                )}
 
-              {openMenu === 'toolbars' && (
-                <>
-                  {W_TOOLBAR_ORDER.map((id) => {
-                    const tb = ws.toolbars[id];
-                    const meta = W_TOOLBAR_META[id];
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitem"
-                        disabled={tb.locked && tb.visible}
-                        onClick={() => updateToolbar(id, { visible: !tb.visible })}
-                        className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35"
-                      >
-                        <span className="flex items-center gap-2">
-                          {tb.visible ? <Check className="w-3 h-3" /> : <span className="w-3" />}
-                          <span>{meta.label}</span>
-                        </span>
-                        <span className="text-[10px] opacity-70 font-mono-nums">{meta.shortcut}</span>
-                      </button>
-                    );
-                  })}
-                  <div className="my-1 border-t border-[var(--ws-border)]" />
-                  <button type="button" role="menuitem" onClick={() => { lockAllToolbars(!allToolbarsLocked); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span className="flex items-center gap-2">
-                      {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
-                      <span>{allToolbarsLocked ? 'Unlock All Toolbars' : 'Lock All Toolbars'}</span>
-                    </span>
-                    <span className="text-[10px] opacity-70 font-mono-nums">Alt+Shift+L</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { setManagerOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    <SlidersHorizontal className="w-3 h-3" />
-                    <span>Customize Toolbars...</span>
-                  </button>
-                </>
-              )}
+                {openMenu === 'edit' && (
+                  <>
+                    <button type="button" role="menuitem" disabled={!ed.canUndo} onClick={() => { ed.undo(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Undo</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Z</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!ed.canRedo} onClick={() => { ed.redo(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Redo</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Shift+Z</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.cutSelectionToClipboard(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Cut</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+X</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.copySelectionToClipboard(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Copy</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+C</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.pasteClipboard(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Paste</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+V</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setMeshWarpModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Perspective / Warp...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setSettingsModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Preferences...</span>
+                    </button>
+                  </>
+                )}
 
-              {openMenu === 'panels' && (
-                <>
-                  <div className="max-h-64 overflow-y-auto space-y-0.5">
-                    {W_PANEL_CATALOG.map((entry) => {
-                      const p = ws.panels[entry.id];
+                {openMenu === 'image' && (
+                  <>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setImageSizeModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Image Size...</span><span className="text-[10px] opacity-70 font-mono-nums">Alt+Ctrl+I</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setCanvasSizeModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Canvas Size...</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setResolutionModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Enhance Resolution...</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.updateTransform({ rotation90: (((activeDoc?.transform?.rotation90 ?? 0) + 90) % 360) as 0 | 90 | 180 | 270 }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Rotate 90° CW</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.updateTransform({ rotation90: (((activeDoc?.transform?.rotation90 ?? 0) + 270) % 360) as 0 | 90 | 180 | 270 }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Rotate 90° CCW</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.updateTransform({ flipH: !activeDoc?.transform?.flipH }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Flip Horizontal</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.updateTransform({ flipV: !activeDoc?.transform?.flipV }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Flip Vertical</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.runAutoEnhance('balanced'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Auto Enhance</span>
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'select' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { ed.setActiveTool('marquee'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Rectangle Selection</span><span className="text-[10px] opacity-70 font-mono-nums">M</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setActiveTool('lasso'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Lasso Selection</span><span className="text-[10px] opacity-70 font-mono-nums">L</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.invertActiveSelection(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Invert Selection</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Shift+I</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.reselectLastSelection(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Reselect</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { setSelectStudio({ open: true, tab: 'modify' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Modify Selection Studio...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setColorRangeModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Color Range...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setSelectAndMaskModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Select and Mask...</span>
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'layer' && (
+                  <>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.addLayer('paint'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>New Raster Layer</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+Shift+N</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc?.selectedLayerId} onClick={() => { activeDoc?.selectedLayerId && ed.duplicateLayer(activeDoc.selectedLayerId); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Duplicate Layer</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+J</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.groupSelectedLayer(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Group Layer</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+G</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc?.selectedLayerId} onClick={() => { activeDoc?.selectedLayerId && void ed.mergeDownLayer(activeDoc.selectedLayerId); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Merge Down</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+E</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.stampVisibleLayer(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Stamp Visible</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { void ed.flattenAllLayers(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Flatten Image</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { setLayerEngine({ open: true, tab: 'styles' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Layer Styles & Engine...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setLayerEngine({ open: true, tab: 'smart' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Smart Objects...</span>
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'effects' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { setFilterGalleryOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Filter Gallery...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setFilterStudio({ open: true, tab: 'gaussian-blur' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Gaussian Blur...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setFilterStudio({ open: true, tab: 'unsharp-mask' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Sharpen (Unsharp Mask)...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setFilterStudio({ open: true, tab: 'noise-reduction' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Noise Reduction...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setLiquifyModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Liquify...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setDevPipeline({ open: true, tab: 'code' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Dev Pipeline (CSS/SVG/Slices)...</span>
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'colors' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'brightness-contrast' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Brightness / Contrast...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'exposure' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Exposure...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'levels' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Levels...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+L</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'curves' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Curves...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+M</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'hue-sat' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Hue / Saturation...</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+U</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setAdjStudio({ open: true, tab: 'color-balance' }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Color Balance...</span>
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'view' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { ed.setShowRulers(!ed.showRulers); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2">{ed.showRulers ? <Check className="w-3 h-3" /> : <span className="w-3" />}Rulers</span>
+                      <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+R</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setShowGrid(!ed.showGrid); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2">{ed.showGrid ? <Check className="w-3 h-3" /> : <span className="w-3" />}Grid</span>
+                      <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+&apos;</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setSnapToGuides(!ed.snapToGuides); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2">{ed.snapToGuides ? <Check className="w-3 h-3" /> : <span className="w-3" />}Snap to Guides & Grid</span>
+                    </button>
+                    <button type="button" role="menuitem" disabled={!activeDoc} onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35">
+                      <span>Fit to Screen (100%)</span><span className="text-[10px] opacity-70 font-mono-nums">Ctrl+0</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { toggleFullscreen(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Full Screen Editing</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('dark'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      {ed.theme === 'dark' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Dark Professional
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('midnight'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      {ed.theme === 'midnight' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Midnight Blue
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('light'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      {ed.theme === 'light' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Light Professional
+                    </button>
+                  </>
+                )}
+
+                {openMenu === 'window' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { setRibbonVisible((v) => !v); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      {ribbonVisible ? <Check className="w-3 h-3" /> : <span className="w-3" />}Ribbon Toolbar
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setCommandBarVisible((v) => !v); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2">{commandBarVisible ? <Check className="w-3 h-3" /> : <span className="w-3" />}Command Bar</span>
+                      <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+K</span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <div className="px-2 py-0.5 text-[10px] text-[var(--ws-muted)] font-semibold uppercase tracking-wide">Toolbars</div>
+                    {W_TOOLBAR_ORDER.map((id) => {
+                      const tb = ws.toolbars[id];
+                      const meta = W_TOOLBAR_META[id];
                       return (
                         <button
-                          key={entry.id}
+                          key={id}
                           type="button"
                           role="menuitem"
-                          onClick={() => openOrTogglePanel(entry.id)}
-                          className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white"
+                          disabled={tb.locked && tb.visible}
+                          onClick={() => updateToolbar(id, { visible: !tb.visible })}
+                          className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white disabled:opacity-35"
                         >
                           <span className="flex items-center gap-2">
-                            {p.open ? <Check className="w-3 h-3" /> : <span className="w-3" />}
-                            <span>{entry.label}</span>
+                            {tb.visible ? <Check className="w-3 h-3" /> : <span className="w-3" />}
+                            <span>{meta.label}</span>
                           </span>
-                          <span className="text-[10px] opacity-65 capitalize">{p.open ? p.zone : entry.shortcut ?? ''}</span>
+                          <span className="text-[10px] opacity-70 font-mono-nums">{meta.shortcut}</span>
                         </button>
                       );
                     })}
-                  </div>
-                  <div className="my-1 border-t border-[var(--ws-border)]" />
-                  <button type="button" role="menuitem" onClick={() => { resetDefaultLayout(); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span className="flex items-center gap-2"><RotateCcw className="w-3 h-3" />Reset Default Layout</span>
-                    <span className="text-[10px] opacity-70 font-mono-nums">Alt+Shift+0</span>
-                  </button>
-                </>
-              )}
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <div className="px-2 py-0.5 text-[10px] text-[var(--ws-muted)] font-semibold uppercase tracking-wide">Panels</div>
+                    <div className="max-h-36 overflow-y-auto space-y-0.5">
+                      {W_PANEL_CATALOG.map((entry) => {
+                        const p = ws.panels[entry.id];
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => openOrTogglePanel(entry.id)}
+                            className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white"
+                          >
+                            <span className="flex items-center gap-2">
+                              {p.open ? <Check className="w-3 h-3" /> : <span className="w-3" />}
+                              <span>{entry.label}</span>
+                            </span>
+                            <span className="text-[10px] opacity-65 capitalize">{p.open ? p.zone : entry.shortcut ?? ''}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { lockAllToolbars(!allToolbarsLocked); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2">
+                        {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
+                        <span>{allToolbarsLocked ? 'Unlock All Toolbars' : 'Lock All Toolbars'}</span>
+                      </span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setManagerOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      <SlidersHorizontal className="w-3 h-3" /><span>Workspace Manager...</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { resetDefaultLayout(); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span className="flex items-center gap-2"><RotateCcw className="w-3 h-3" />Reset Default Layout</span>
+                      <span className="text-[10px] opacity-70 font-mono-nums">Alt+Shift+0</span>
+                    </button>
+                  </>
+                )}
 
-              {openMenu === 'help' && (
-                <>
-                  <button type="button" role="menuitem" onClick={() => { ed.setShortcutsModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
-                    <span>Keyboard Shortcuts</span><span className="text-[10px] opacity-70 font-mono-nums">?</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { ed.setSettingsModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    Preferences
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { ed.setAboutModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                    About Photo Master
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+                {openMenu === 'help' && (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { ed.setShortcutsModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
+                      <span>Keyboard Shortcuts & Docs</span><span className="text-[10px] opacity-70 font-mono-nums">?</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { ed.setAboutModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      <span>About Photo Master</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
-        {/* Zone 3: Workspace Controls & Primary Action */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setManagerOpen(true)}
-            title="Customize all toolbars & panels"
-            className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Customize</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Reset Default Layout"
-            title="Reset Default Layout (Alt+Shift+0)"
-            onClick={resetDefaultLayout}
-            className="p-1.5 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] shrink-0"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={!activeDoc}
-            onClick={() => ed.setExportModalOpen(true)}
-            className="px-3 py-1 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export</span>
-          </button>
-        </div>
-      </header>
+          <div className="flex items-center gap-1.5 text-[10px] text-[var(--ws-muted)] shrink-0">
+            <button
+              type="button"
+              onClick={() => { setCommandBarVisible(true); setTimeout(() => commandInputRef.current?.focus(), 0); }}
+              className="px-1.5 py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1 font-mono-nums"
+              title="Universal Search & Commands (Ctrl+K)"
+            >
+              <span>Search</span>
+              <span className="px-1 rounded-xs border border-[var(--ws-border)] text-[9px]">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveCustomPreset}
+              title="Save current layout as Custom Workspace"
+              className="px-1.5 py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1"
+            >
+              <Save className="w-3 h-3" />
+              <span>Save Layout</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Reset Default Layout"
+              title="Reset Default Layout (Alt+Shift+0)"
+              onClick={resetDefaultLayout}
+              className="p-1 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          </div>
+        </nav>
+      )}
 
-      {/* 2. TOP DOCKED TOOLBARS (share any row side-by-side) */}
-      {topTracks.length > 0 && (
+      {/* 3. CATEGORY-BASED RIBBON TAB & RIBBON TOOLBAR (11 PDF Tabs) */}
+      <PdfRibbonBar
+        callbacks={ribbonCallbacks}
+        visible={!isPresentation && ribbonVisible}
+        collapsed={ribbonCollapsed}
+        onToggleCollapsed={() => setRibbonCollapsed((c) => !c)}
+      />
+
+      {/* 4. STANDARD / TOP DOCKED TOOLBARS (share any row side-by-side) */}
+      {!isPresentation && topTracks.length > 0 && (
         <div
           data-toolbar-dock-zone="top"
           className="px-1 py-1 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
@@ -640,8 +1161,8 @@ export const DesktopWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* 3. OPEN DOCUMENT TABS */}
-      {ed.documents.length > 0 && (
+      {/* 5. OPEN DOCUMENT TABS */}
+      {!isPresentation && ed.documents.length > 0 && (
         <div className="h-8 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-1 overflow-x-auto shrink-0">
           {ed.documents.map((doc) => {
             const isActive = activeDoc?.id === doc.id;
@@ -681,10 +1202,10 @@ export const DesktopWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* 4. MAIN WORKSPACE AREA */}
+      {/* 6. MAIN WORKSPACE AREA */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {/* LEFT DOCKED TOOLBARS (share any column top-to-bottom) */}
-        {leftTracks.length > 0 && (
+        {!isPresentation && leftTracks.length > 0 && (
           <div
             data-toolbar-dock-zone="left"
             className="p-0.5 gap-0.5 border-r border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -718,23 +1239,32 @@ export const DesktopWorkspace: React.FC = () => {
         )}
 
         {/* LEFT DOCKABLE PANELS */}
-        <DockPanelRegion
-          side="left"
-          dock={ws.leftDock}
-          panels={ws.panels}
-          onSelectTab={selectDockTab}
-          onUpdateDock={updateDock}
-          onUpdatePanel={updatePanel}
-          onMovePanel={movePanel}
-          onToggleSplit={toggleSplitDock}
-          onReorderTab={reorderTab}
-          onClosePanel={closePanel}
-          onResetLayout={resetDefaultLayout}
-        />
+        {!isPresentation && (
+          <DockPanelRegion
+            side="left"
+            dock={ws.leftDock}
+            panels={ws.panels}
+            onSelectTab={selectDockTab}
+            onUpdateDock={updateDock}
+            onUpdatePanel={updatePanel}
+            onMovePanel={movePanel}
+            onToggleSplit={toggleSplitDock}
+            onReorderTab={reorderTab}
+            onClosePanel={closePanel}
+            onResetLayout={resetDefaultLayout}
+          />
+        )}
 
         {/* CENTER CANVAS VIEWPORT */}
         <main
           data-ws-canvas-stage="true"
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.round(e.clientX - rect.left);
+            const relY = Math.round(e.clientY - rect.top);
+            setCursorCoords({ x: relX, y: relY });
+          }}
+          onMouseLeave={() => setCursorCoords(null)}
           className="flex-1 min-w-0 min-h-0 relative overflow-hidden bg-[var(--ws-canvas)] flex flex-col"
         >
           {activeDoc ? (
@@ -845,25 +1375,58 @@ export const DesktopWorkspace: React.FC = () => {
               />
             </>
           )}
+          {/* SHEET FRAME OVERLAY FOR LAYOUT 01 (A4 PORTRAIT) / LAYOUT 02 (LANDSCAPE) */}
+          {(layoutViewMode === 'layout-01' || layoutViewMode === 'layout-02') && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 z-20"
+            >
+              <div
+                className={`border-2 border-dashed border-sky-400/70 bg-white/[0.02] shadow-[0_0_0_9999px_rgba(0,0,0,0.28)] relative ${
+                  layoutViewMode === 'layout-01' ? 'h-full aspect-[210/297]' : 'w-full max-w-4xl aspect-[297/210]'
+                }`}
+              >
+                <span className="absolute -top-5 left-0 text-[10px] font-mono-nums text-sky-300 whitespace-nowrap">
+                  {layoutViewMode === 'layout-01'
+                    ? 'Layout 01 · A4 Portrait (210 × 297 mm · 300 DPI)'
+                    : 'Layout 02 · A4 Landscape (297 × 210 mm · 300 DPI)'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* EXIT PRESENTATION OVERLAY */}
+          {isPresentation && (
+            <button
+              type="button"
+              onClick={() => setLayoutViewMode('model')}
+              className="fixed top-3 right-3 z-[220] px-3 py-1.5 rounded-md bg-[var(--ws-menu)]/90 border border-[var(--ws-border-strong)] text-xs font-medium text-[var(--ws-text)] shadow-xl hover:bg-sky-500 hover:text-white flex items-center gap-1.5"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Exit Presentation</span>
+            </button>
+          )}
         </main>
 
         {/* RIGHT DOCKABLE PANELS */}
-        <DockPanelRegion
-          side="right"
-          dock={ws.rightDock}
-          panels={ws.panels}
-          onSelectTab={selectDockTab}
-          onUpdateDock={updateDock}
-          onUpdatePanel={updatePanel}
-          onMovePanel={movePanel}
-          onToggleSplit={toggleSplitDock}
-          onReorderTab={reorderTab}
-          onClosePanel={closePanel}
-          onResetLayout={resetDefaultLayout}
-        />
+        {!isPresentation && (
+          <DockPanelRegion
+            side="right"
+            dock={ws.rightDock}
+            panels={ws.panels}
+            onSelectTab={selectDockTab}
+            onUpdateDock={updateDock}
+            onUpdatePanel={updatePanel}
+            onMovePanel={movePanel}
+            onToggleSplit={toggleSplitDock}
+            onReorderTab={reorderTab}
+            onClosePanel={closePanel}
+            onResetLayout={resetDefaultLayout}
+          />
+        )}
 
         {/* RIGHT DOCKED TOOLBARS (share any column top-to-bottom) */}
-        {rightTracks.length > 0 && (
+        {!isPresentation && rightTracks.length > 0 && (
           <div
             data-toolbar-dock-zone="right"
             className="p-0.5 gap-0.5 border-l border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -897,35 +1460,37 @@ export const DesktopWorkspace: React.FC = () => {
         )}
 
         {/* RIGHT SLIM PANEL ICON RAIL */}
-        <aside
-          aria-label="Panel Quick Access Rail"
-          className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-1.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0"
-        >
-          {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
-            const isOpen = ws.panels[id]?.open;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-label={`Toggle ${label}`}
-                aria-pressed={isOpen}
-                title={label}
-                onClick={() => openOrTogglePanel(id)}
-                className={`w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
-                  isOpen
-                    ? 'bg-sky-500/20 text-sky-400'
-                    : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            );
-          })}
-        </aside>
+        {!isPresentation && (
+          <aside
+            aria-label="Panel Quick Access Rail"
+            className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-1.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0"
+          >
+            {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
+              const isOpen = ws.panels[id]?.open;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={`Toggle ${label}`}
+                  aria-pressed={isOpen}
+                  title={label}
+                  onClick={() => openOrTogglePanel(id)}
+                  className={`w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
+                    isOpen
+                      ? 'bg-sky-500/20 text-sky-400'
+                      : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              );
+            })}
+          </aside>
+        )}
       </div>
 
-      {/* 4B. BOTTOM DOCKED TOOLBARS (share any row side-by-side) */}
-      {bottomTracks.length > 0 && (
+      {/* 6B. BOTTOM DOCKED TOOLBARS (share any row side-by-side) */}
+      {!isPresentation && bottomTracks.length > 0 && (
         <div
           data-toolbar-dock-zone="bottom"
           className="px-1 py-1 border-t border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
@@ -1027,6 +1592,9 @@ export const DesktopWorkspace: React.FC = () => {
         open={managerOpen}
         onClose={() => setManagerOpen(false)}
         state={ws}
+        activePreset={activePreset}
+        onApplyPreset={handleApplyPreset}
+        onSaveCustomPreset={handleSaveCustomPreset}
         onUpdateToolbar={updateToolbar}
         onMoveToolbarToTrack={handleMoveToolbarToTrack}
         onMoveToolbarWithinTrack={handleMoveToolbarWithinTrack}
@@ -1037,86 +1605,180 @@ export const DesktopWorkspace: React.FC = () => {
         onResetDefaultLayout={resetDefaultLayout}
       />
 
-      {/* 8. QUIET BOTTOM STATUS BAR */}
-      <footer className="h-7 px-3 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-4 text-[11px] text-[var(--ws-muted)] shrink-0">
-        <div className="flex items-center gap-3 min-w-0 font-mono-nums">
-          <span className="text-[var(--ws-text)] capitalize whitespace-nowrap">{ed.activeTool.replace(/-/g, ' ')}</span>
-          {activeDoc && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">
-                {activeDoc.width} × {activeDoc.height} px
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="whitespace-nowrap">{activeDoc.layers.length} layers</span>
-            </>
-          )}
-        </div>
+      {/* 7B. STUDIO MODALS (Filters, Adjustments, Selection, Layers, Dev Pipeline) */}
+      <FilterGalleryModal open={filterGalleryOpen} onClose={() => setFilterGalleryOpen(false)} />
+      <AdjustmentStudioModal
+        open={adjStudio.open}
+        initialTab={adjStudio.tab}
+        onClose={() => setAdjStudio((s) => ({ ...s, open: false }))}
+      />
+      <FilterStudioModal
+        open={filterStudio.open}
+        initialTab={filterStudio.tab}
+        onClose={() => setFilterStudio((s) => ({ ...s, open: false }))}
+      />
+      <SelectStudioModal
+        open={selectStudio.open}
+        initialTab={selectStudio.tab}
+        onClose={() => setSelectStudio((s) => ({ ...s, open: false }))}
+      />
+      <LayerEngineModal
+        open={layerEngine.open}
+        initialTab={layerEngine.tab}
+        onClose={() => setLayerEngine((s) => ({ ...s, open: false }))}
+      />
+      <DevPipelineModal
+        open={devPipeline.open}
+        initialTab={devPipeline.tab}
+        onClose={() => setDevPipeline((s) => ({ ...s, open: false }))}
+      />
 
-        <div className="flex items-center gap-2 shrink-0">
+      {/* 8. MODEL & LAYOUT TAB STRIP (PDF Section 11) */}
+      {!isPresentation && (
+        <div
+          aria-label="Model and Layout Tabs"
+          className="h-6 px-2 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-0.5 text-[10px] font-medium shrink-0 select-none"
+        >
+          {(
+            [
+              { id: 'model', label: 'Model', icon: Layout },
+              { id: 'layout-01', label: 'Layout 01', icon: Layout },
+              { id: 'layout-02', label: 'Layout 02', icon: Layout },
+              { id: 'presentation', label: 'Presentation', icon: Eye },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setLayoutViewMode(tab.id)}
+              className={`h-5 px-2.5 rounded-t-xs flex items-center gap-1 transition-colors ${
+                layoutViewMode === tab.id
+                  ? 'bg-[var(--ws-surface)] text-sky-400 border-x border-t border-[var(--ws-border)]'
+                  : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+              }`}
+            >
+              <tab.icon className="w-2.5 h-2.5" />
+              <span>{tab.label}</span>
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => ed.setShowRulers(!ed.showRulers)}
-            title="Toggle Rulers (Ctrl+R)"
-            className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
-              ed.showRulers ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
-            }`}
+            disabled={!activeDoc}
+            onClick={() => ed.openPrintModal()}
+            className="h-5 px-2.5 rounded-t-xs flex items-center gap-1 text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] disabled:opacity-35 transition-colors"
           >
-            <Ruler className="w-3 h-3" />
-            <span>Rulers</span>
+            <Printer className="w-2.5 h-2.5" />
+            <span>Print Preview</span>
           </button>
-          <button
-            type="button"
-            onClick={() => ed.setShowGrid(!ed.showGrid)}
-            title="Toggle Grid (Ctrl+')"
-            className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
-              ed.showGrid ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
-            }`}
-          >
-            <Grid3x3 className="w-3 h-3" />
-            <span>Grid</span>
-          </button>
-          <button
-            type="button"
-            onClick={cycleTheme}
-            title="Switch theme (Dark / Midnight / Light)"
-            className="px-1.5 py-0.5 rounded-xs flex items-center gap-1 hover:bg-[var(--ws-hover)] capitalize"
-          >
-            {ed.theme === 'light' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-            <span>{ed.theme}</span>
-          </button>
-          <span aria-hidden="true">|</span>
-          <div className="flex items-center gap-1 font-mono-nums">
-            <button
-              type="button"
-              aria-label="Zoom Out"
-              disabled={!activeDoc}
-              onClick={() => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2))))}
-              className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              title="Reset zoom to 100% (Ctrl+0)"
-              disabled={!activeDoc}
-              onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); }}
-              className="w-11 text-center text-[var(--ws-text)] hover:text-sky-400 disabled:opacity-40"
-            >
-              {Math.round(ed.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom In"
-              disabled={!activeDoc}
-              onClick={() => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2))))}
-              className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
-            >
-              +
-            </button>
-          </div>
         </div>
-      </footer>
+      )}
+
+      {/* 9. COMMAND & UNIVERSAL SEARCH BAR (PDF Section 12) */}
+      <CommandBar
+        visible={!isPresentation && commandBarVisible}
+        commands={commandEntries}
+        inputRef={commandInputRef}
+      />
+
+      {/* 10. COMPLETE STATUS BAR (PDF Section 13) */}
+      {!isPresentation && (
+        <footer className="h-7 px-3 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-3 text-[10px] text-[var(--ws-muted)] shrink-0 overflow-x-auto">
+          <div className="flex items-center gap-2.5 min-w-0 font-mono-nums whitespace-nowrap">
+            <span className="text-[var(--ws-text)] capitalize font-medium">{ed.activeTool.replace(/-/g, ' ')}</span>
+            <span aria-hidden="true">·</span>
+            <span>X: {cursorCoords ? cursorCoords.x : '—'} Y: {cursorCoords ? cursorCoords.y : '—'}</span>
+            {activeDoc && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{activeDoc.width} × {activeDoc.height} px</span>
+                <span aria-hidden="true">·</span>
+                <span>{activeDoc.dpi ?? 300} DPI</span>
+                <span aria-hidden="true">·</span>
+                <span>RGB/{activeDoc.bitDepth ?? 8}</span>
+                <span aria-hidden="true">·</span>
+                <span>{estDocSizeMb} MB</span>
+                <span aria-hidden="true">·</span>
+                <span>{activeDoc.layers.length} layers</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => ed.setShowRulers(!ed.showRulers)}
+              title="Toggle Rulers (Ctrl+R)"
+              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+                ed.showRulers ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
+              }`}
+            >
+              <Ruler className="w-3 h-3" />
+              <span>Rulers</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => ed.setShowGrid(!ed.showGrid)}
+              title="Toggle Grid (Ctrl+')"
+              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+                ed.showGrid ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
+              }`}
+            >
+              <Grid3x3 className="w-3 h-3" />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => ed.setSnapToGuides(!ed.snapToGuides)}
+              title="Toggle Snap to Grid & Guides"
+              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+                ed.snapToGuides ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
+              }`}
+            >
+              <Magnet className="w-3 h-3" />
+              <span>Snap</span>
+            </button>
+            <button
+              type="button"
+              onClick={cycleTheme}
+              title="Switch theme (Dark / Midnight / Light)"
+              className="px-1.5 py-0.5 rounded-xs flex items-center gap-1 hover:bg-[var(--ws-hover)] capitalize"
+            >
+              {ed.theme === 'light' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+              <span>{ed.theme}</span>
+            </button>
+            <span aria-hidden="true">|</span>
+            <div className="flex items-center gap-1 font-mono-nums">
+              <button
+                type="button"
+                aria-label="Zoom Out"
+                disabled={!activeDoc}
+                onClick={() => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2))))}
+                className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                title="Reset zoom to 100% (Ctrl+0)"
+                disabled={!activeDoc}
+                onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); }}
+                className="w-10 text-center text-[var(--ws-text)] hover:text-sky-400 disabled:opacity-40"
+              >
+                {Math.round(ed.zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom In"
+                disabled={!activeDoc}
+                onClick={() => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2))))}
+                className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </footer>
+      )}
     </div>
   );
 };
