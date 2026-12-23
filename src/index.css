@@ -25,21 +25,44 @@
 /* Authentic Photoshop CC Dark Mode Palette — unified across ALL panels */
 :root,
 html.dark {
-  --ps-panel-bg: #535353;
-  --ps-panel-surface: #4b4b4b;
-  --ps-panel-tabbar: #424242;
-  --ps-panel-tab-active: #535353;
-  --ps-panel-border: #383838;
-  --ps-panel-border-strong: #2c2c2c;
-  --ps-panel-row-active: #6a6a6a;
-  --ps-panel-row-hover: #5c5c5c;
-  --ps-panel-input: #3a3a3a;
-  --ps-panel-text: #ededed;
-  --ps-panel-muted: #c2c2c2;
-  --ps-panel-well: #3d3d3d;
+  --ps-panel-bg: #262930;
+  --ps-panel-surface: #21242b;
+  --ps-panel-tabbar: #1b1e24;
+  --ps-panel-tab-active: #262930;
+  --ps-panel-border: #303540;
+  --ps-panel-border-strong: #14171c;
+  --ps-panel-row-active: #343b49;
+  --ps-panel-row-hover: #2d323d;
+  --ps-panel-input: #171a20;
+  --ps-panel-text: #e6edf3;
+  --ps-panel-muted: #9aa4b2;
+  --ps-panel-well: #191c22;
+
+  --ws-canvas: #121418;
+  --ws-surface: #1e2128;
+  --ws-header: #181b21;
+  --ws-menu: #1d2129;
+  --ws-hover: rgba(255, 255, 255, 0.08);
+  --ws-border: #2c313c;
+  --ws-border-strong: #3e4554;
+  --ws-text: #e6edf3;
+  --ws-muted: #9aa4b2;
 }
 
-/* Midnight Blue Professional Theme (PDF Section 16) */
+/* Light Studio Theme */
+html:not(.dark):not(.midnight) {
+  --ws-canvas: #e8ecf1;
+  --ws-surface: #ffffff;
+  --ws-header: #f3f5f8;
+  --ws-menu: #ffffff;
+  --ws-hover: rgba(15, 23, 42, 0.07);
+  --ws-border: #d5dce6;
+  --ws-border-strong: #b6c2d2;
+  --ws-text: #0f172a;
+  --ws-muted: #5b6677;
+}
+
+/* Midnight Blue Professional Theme */
 html.midnight {
   --ps-panel-bg: #131b2b;
   --ps-panel-surface: #182236;
@@ -53,6 +76,16 @@ html.midnight {
   --ps-panel-text: #eaf1ff;
   --ps-panel-muted: #93a7c7;
   --ps-panel-well: #0f1728;
+
+  --ws-canvas: #0b111d;
+  --ws-surface: #121a2a;
+  --ws-header: #0e1523;
+  --ws-menu: #151f33;
+  --ws-hover: rgba(148, 163, 184, 0.14);
+  --ws-border: #22304a;
+  --ws-border-strong: #32466a;
+  --ws-text: #eaf1ff;
+  --ws-muted: #8ea4c6;
 }
 
 .ps-panel {
@@ -116,7 +149,7 @@ html.midnight {
   .bg-zinc-900\/80,
   .bg-zinc-950\/40
 ):not([style*="background"]) {
-  background-color: #454545;
+  background-color: var(--ps-panel-surface);
 }
 
 .ps-panel :is(
@@ -128,15 +161,15 @@ html.midnight {
   .bg-zinc-800\/70,
   .bg-zinc-800\/80
 ):not([style*="background"]) {
-  background-color: #3d3d3d;
+  background-color: var(--ps-panel-well);
 }
 
 .ps-panel :is(.text-zinc-900, .text-zinc-800, .text-zinc-700, .dark\:text-zinc-100, .dark\:text-zinc-200) {
-  color: #ededed;
+  color: var(--ps-panel-text);
 }
 
 .ps-panel :is(.text-zinc-600, .text-zinc-500, .text-zinc-400, .dark\:text-zinc-300, .dark\:text-zinc-400) {
-  color: #c2c2c2;
+  color: var(--ps-panel-muted);
 }
 
 .ps-panel :is(
@@ -148,7 +181,7 @@ html.midnight {
   .border-zinc-700,
   .border-zinc-800
 ) {
-  border-color: #383838;
+  border-color: var(--ps-panel-border);
 }
 
 .ps-panel :is(
@@ -156,24 +189,24 @@ html.midnight {
   select,
   textarea
 ) {
-  background-color: #3a3a3a;
-  color: #ededed;
-  border-color: #5c5c5c;
+  background-color: var(--ps-panel-input);
+  color: var(--ps-panel-text);
+  border-color: var(--ps-panel-border);
   color-scheme: dark;
 }
 
 .ps-panel select option {
-  background-color: #363636;
-  color: #ededed;
+  background-color: var(--ps-panel-tabbar);
+  color: var(--ps-panel-text);
 }
 
 .ps-panel input::placeholder,
 .ps-panel textarea::placeholder {
-  color: #a6a6a6;
+  color: var(--ps-panel-muted);
 }
 
 .ps-panel :is(.bg-white, .bg-zinc-100, .bg-zinc-200, .bg-zinc-800):hover {
-  background-color: #5c5c5c;
+  background-color: var(--ps-panel-row-hover);
 }
 
 .ps-menu :is(.text-zinc-900, .text-zinc-800, .text-zinc-700) {

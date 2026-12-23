@@ -1,0 +1,385 @@
+import React, { useState } from 'react';
+import {
+  Columns2,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Lock,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
+  Pin,
+  PinOff,
+  RotateCcw,
+  Rows2,
+  SlidersHorizontal,
+  Unlock,
+  X,
+} from 'lucide-react';
+import { RightPanelTab } from '../types/editor';
+import {
+  WPanelGroupSlot,
+  WPanelState,
+  WPanelZone,
+  WToolbarDock,
+  WToolbarIconSize,
+  WToolbarId,
+  WToolbarState,
+  W_PANEL_CATALOG,
+  W_TOOLBAR_META,
+  W_TOOLBAR_ORDER,
+  WorkspaceEngineState,
+} from './workspaceEngine';
+
+interface WorkspaceManagerProps {
+  open: boolean;
+  onClose: () => void;
+  state: WorkspaceEngineState;
+  onUpdateToolbar: (id: WToolbarId, patch: Partial<WToolbarState>) => void;
+  onLockAllToolbars: (locked: boolean) => void;
+  onUpdatePanel: (id: RightPanelTab, patch: Partial<WPanelState>) => void;
+  onTogglePanelOpen: (id: RightPanelTab) => void;
+  onMovePanel: (id: RightPanelTab, zone: WPanelZone, slot?: WPanelGroupSlot) => void;
+  onResetDefaultLayout: () => void;
+}
+
+export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
+  open,
+  onClose,
+  state,
+  onUpdateToolbar,
+  onLockAllToolbars,
+  onUpdatePanel,
+  onTogglePanelOpen,
+  onMovePanel,
+  onResetDefaultLayout,
+}) => {
+  const [tab, setTab] = useState<'toolbars' | 'panels'>('toolbars');
+
+  if (!open) return null;
+
+  const allToolbarsLocked = W_TOOLBAR_ORDER.every((id) => state.toolbars[id].locked);
+
+  return (
+    <div
+      className="fixed inset-0 z-[150] bg-black/45 flex items-center justify-center p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Workspace Manager"
+        className="w-full max-w-2xl max-h-[82vh] rounded-lg border border-[var(--ws-border-strong)] bg-[var(--ws-surface)] text-[var(--ws-text)] shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <header className="px-5 py-3.5 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <SlidersHorizontal className="w-4 h-4 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold leading-tight truncate">Workspace Manager</h2>
+              <p className="text-[11px] text-[var(--ws-muted)] truncate">
+                Configure every toolbar & panel independently · Alt+Shift+0 resets default layout
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close Workspace Manager"
+            onClick={onClose}
+            className="p-1.5 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </header>
+
+        {/* Tab Strip */}
+        <div className="px-5 py-2 border-b border-[var(--ws-border)] flex items-center justify-between gap-3 shrink-0 bg-[var(--ws-surface)]">
+          <div className="flex items-center gap-1 p-0.5 rounded-md bg-[var(--ws-header)] border border-[var(--ws-border)]">
+            <button
+              type="button"
+              onClick={() => setTab('toolbars')}
+              className={`px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
+                tab === 'toolbars' ? 'bg-sky-500 text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+              }`}
+            >
+              Toolbars ({W_TOOLBAR_ORDER.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('panels')}
+              className={`px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
+                tab === 'panels' ? 'bg-sky-500 text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+              }`}
+            >
+              Panels ({W_PANEL_CATALOG.length})
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {tab === 'toolbars' && (
+              <button
+                type="button"
+                onClick={() => onLockAllToolbars(!allToolbarsLocked)}
+                className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
+              >
+                {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
+                <span>{allToolbarsLocked ? 'Unlock All' : 'Lock All'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onResetDefaultLayout}
+              className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset Default Layout</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+          {tab === 'toolbars' ? (
+            W_TOOLBAR_ORDER.map((id) => {
+              const tb = state.toolbars[id];
+              const meta = W_TOOLBAR_META[id];
+              return (
+                <div
+                  key={id}
+                  className="p-3 rounded-md border border-[var(--ws-border)] bg-[var(--ws-header)]/60 flex flex-col gap-2.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold truncate">{meta.label}</span>
+                        <span className="text-[11px] font-mono-nums text-[var(--ws-muted)]">{meta.shortcut}</span>
+                      </div>
+                      <p className="text-[11px] text-[var(--ws-muted)] truncate">{meta.description}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`${tb.visible ? 'Hide' : 'Show'} ${meta.label}`}
+                        disabled={tb.locked && tb.visible}
+                        onClick={() => onUpdateToolbar(id, { visible: !tb.visible })}
+                        className={`px-2 py-1 rounded-xs text-[11px] font-medium flex items-center gap-1 border transition-colors disabled:opacity-35 ${
+                          tb.visible
+                            ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                            : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
+                        }`}
+                      >
+                        {tb.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        <span>{tb.visible ? 'Shown' : 'Hidden'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${tb.locked ? 'Unlock' : 'Lock'} ${meta.label}`}
+                        onClick={() => onUpdateToolbar(id, { locked: !tb.locked })}
+                        className={`p-1 rounded-xs border transition-colors ${
+                          tb.locked
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-400'
+                            : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
+                        }`}
+                        title={tb.locked ? 'Unlock Toolbar' : 'Lock Toolbar'}
+                      >
+                        {tb.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[var(--ws-muted)] mr-1">Dock:</span>
+                      {(
+                        [
+                          { dock: 'left', label: 'Left', icon: PanelLeft },
+                          { dock: 'right', label: 'Right', icon: PanelRight },
+                          { dock: 'top', label: 'Top', icon: PanelTop },
+                          { dock: 'floating', label: 'Float', icon: ExternalLink },
+                        ] as Array<{ dock: WToolbarDock; label: string; icon: React.FC<{ className?: string }> }>
+                      ).map(({ dock, label, icon: Icon }) => (
+                        <button
+                          key={dock}
+                          type="button"
+                          disabled={tb.locked}
+                          onClick={() =>
+                            onUpdateToolbar(id, {
+                              dock,
+                              orientation: dock === 'top' ? 'horizontal' : dock === 'left' || dock === 'right' ? 'vertical' : tb.orientation,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded-xs border flex items-center gap-1 disabled:opacity-35 ${
+                            tb.dock === dock
+                              ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                              : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <span className="text-[var(--ws-muted)] mr-1">Layout:</span>
+                      <button
+                        type="button"
+                        disabled={tb.locked}
+                        onClick={() => onUpdateToolbar(id, { orientation: 'vertical' })}
+                        className={`px-2 py-0.5 rounded-xs border flex items-center gap-1 disabled:opacity-35 ${
+                          tb.orientation === 'vertical'
+                            ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                            : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                        }`}
+                      >
+                        <Columns2 className="w-3 h-3" />
+                        <span>Vert</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={tb.locked}
+                        onClick={() => onUpdateToolbar(id, { orientation: 'horizontal' })}
+                        className={`px-2 py-0.5 rounded-xs border flex items-center gap-1 disabled:opacity-35 ${
+                          tb.orientation === 'horizontal'
+                            ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                            : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                        }`}
+                      >
+                        <Rows2 className="w-3 h-3" />
+                        <span>Horiz</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <span className="text-[var(--ws-muted)] mr-1">Icons:</span>
+                      {(['sm', 'md', 'lg'] as WToolbarIconSize[]).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => onUpdateToolbar(id, { iconSize: sz })}
+                          className={`px-2 py-0.5 rounded-xs border uppercase ${
+                            tb.iconSize === sz
+                              ? 'bg-sky-500/20 border-sky-500/50 text-sky-400 font-medium'
+                              : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      ))}
+                    </div>
+
+                    {tb.dock !== 'floating' && (
+                      <div className="flex items-center gap-1">
+                        <span className="text-[var(--ws-muted)] mr-1">
+                          {tb.dock === 'top' ? 'Row:' : 'Col:'}
+                        </span>
+                        {[0, 1, 2].map((idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={tb.locked}
+                            onClick={() => onUpdateToolbar(id, { track: idx })}
+                            className={`px-2 py-0.5 rounded-xs border disabled:opacity-35 ${
+                              tb.track === idx
+                                ? 'bg-sky-500/20 border-sky-500/50 text-sky-400 font-medium'
+                                : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                            }`}
+                          >
+                            {idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {W_PANEL_CATALOG.map((entry) => {
+                const p = state.panels[entry.id];
+                return (
+                  <div
+                    key={entry.id}
+                    className="p-2.5 rounded-md border border-[var(--ws-border)] bg-[var(--ws-header)]/60 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold truncate">{entry.label}</span>
+                          {entry.shortcut && (
+                            <span className="text-[10px] font-mono-nums text-[var(--ws-muted)]">{entry.shortcut}</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--ws-muted)] truncate">{entry.description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePanelOpen(entry.id)}
+                        className={`px-2 py-0.5 rounded-xs text-[11px] font-medium border shrink-0 ${
+                          p.open
+                            ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                            : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
+                        }`}
+                      >
+                        {p.open ? 'Open' : 'Hidden'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <div className="flex items-center gap-1">
+                        {(['left', 'right', 'floating'] as WPanelZone[]).map((z) => (
+                          <button
+                            key={z}
+                            type="button"
+                            disabled={p.locked}
+                            onClick={() => onMovePanel(entry.id, z, 'primary')}
+                            className={`px-1.5 py-0.5 rounded-xs border capitalize disabled:opacity-35 ${
+                              p.open && p.zone === z
+                                ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
+                                : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
+                            }`}
+                          >
+                            {z}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          title={p.pinned ? 'Unpin (Auto Hide)' : 'Pin Open'}
+                          onClick={() => onUpdatePanel(entry.id, { pinned: !p.pinned, autoHide: p.pinned })}
+                          className={`p-1 rounded-xs border ${
+                            p.pinned
+                              ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
+                              : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
+                          }`}
+                        >
+                          {p.pinned ? <Pin className="w-3 h-3" /> : <PinOff className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          title={p.locked ? 'Unlock Position' : 'Lock Position'}
+                          onClick={() => onUpdatePanel(entry.id, { locked: !p.locked })}
+                          className={`p-1 rounded-xs border ${
+                            p.locked
+                              ? 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+                              : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
+                          }`}
+                        >
+                          {p.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
