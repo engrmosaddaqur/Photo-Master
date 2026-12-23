@@ -1,5 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PRESETS } from '../presets/library';
+import {
+  TOOLBAR_META,
+  TOOLBAR_ORDER,
+  ToolbarConfig,
+  ToolbarConfigMap,
+  ToolbarId,
+  createDefaultToolbarConfig,
+  createDefaultToolbarConfigs,
+  loadPersistedToolbarConfigs,
+  savePersistedToolbarConfigs,
+} from '../services/toolbarConfig';
 import { analyzeImageMetrics, analyzeResolutionLocally, computeAutoCropSuggestions, computeAutoEnhance, extractImageMetadata, recommendPresetsOffline } from '../preset-engine/analyzer';
 import { combineParameters, DEFAULT_PARAMETERS, DEFAULT_TRANSFORM, renderPresetThumbnailDataUrl } from '../preset-engine/engine';
 import { exportPresetToCubeLut, parseCubeLutToPreset } from '../presets/cubeLut';
@@ -704,6 +715,13 @@ interface EditorContextValue {
   setShowBottomFilmstrip: (v: boolean) => void;
   showLeftToolbar: boolean;
   setShowLeftToolbar: (v: boolean) => void;
+  toolbars: ToolbarConfigMap;
+  updateToolbarConfig: (id: ToolbarId, patch: Partial<ToolbarConfig>) => void;
+  toggleToolbarVisibility: (id: ToolbarId) => void;
+  toggleToolbarLock: (id: ToolbarId) => void;
+  toggleAllToolbarsLock: () => void;
+  resetToolbar: (id: ToolbarId) => void;
+  resetAllToolbars: () => void;
   showHomeScreen: boolean;
   setShowHomeScreen: (v: boolean) => void;
   exportModalOpen: boolean;
@@ -1033,8 +1051,11 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [twoColumnToolbar, setTwoColumnToolbar] = useState<boolean>(false);
   const [floatingPanels, setFloatingPanels] = useState<FloatingPanelState[]>([]);
   const [magneticSnapEnabled, setMagneticSnapEnabled] = useState<boolean>(true);
-  const [showBottomFilmstrip, setShowBottomFilmstrip] = useState<boolean>(true);
-  const [showLeftToolbar, setShowLeftToolbar] = useState<boolean>(true);
+  const [toolbars, setToolbars] = useState<ToolbarConfigMap>(() =>
+    loadPersistedToolbarConfigs({ showLeftToolbar: true, showBottomFilmstrip: false })
+  );
+  const [showBottomFilmstrip, setShowBottomFilmstrip] = useState<boolean>(() => toolbars.filmstrip.visible);
+  const [showLeftToolbar, setShowLeftToolbar] = useState<boolean>(() => toolbars.tools.visible);
   const [showHomeScreen, setShowHomeScreen] = useState<boolean>(false);
   const [savedWorkspacePreset, setSavedWorkspacePreset] = useState<string>('Essentials');
   const [savedLayouts, setSavedLayouts] = useState<WorkspaceLayoutPreset[]>(() => {
@@ -1088,7 +1109,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       brushColor: '#f59e0b',
       brushOpacity: 85,
       toolTolerance: 32,
-      showBottomFilmstrip: true,
+      showBottomFilmstrip: false,
       showLeftToolbar: true,
       rightPanelTab: 'presets',
       activeTool: 'move',
@@ -1182,13 +1203,18 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [theme, systemPrefersDark]
   );
 
-  // Theme sync with <html> class (leveraging CSS @custom-variant dark)
+  // Theme sync with <html> class (leveraging CSS @custom-variant dark + html.midnight)
   useEffect(() => {
     const root = document.documentElement;
     if (resolvedTheme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    if (theme === 'midnight') {
+      root.classList.add('midnight');
+    } else {
+      root.classList.remove('midnight');
     }
     saveMetaValue('theme', theme);
   }, [resolvedTheme, theme]);
@@ -1342,10 +1368,17 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [recordGlobalHistory]
   );
 
+  useEffect(() => {
+    savePersistedToolbarConfigs(toolbars);
+  }, [toolbars]);
+
   const setShowBottomFilmstripTracked = useCallback(
     (v: boolean) => {
       if (v === settingsRef.current.showBottomFilmstrip) return;
       setShowBottomFilmstrip(v);
+      setToolbars((prev) =>
+        prev.filmstrip.visible === v ? prev : { ...prev, filmstrip: { ...prev.filmstrip, visible: v } }
+      );
       recordGlobalHistory({
         label: `Settings: ${v ? 'Show' : 'Hide'} Filmstrip`,
         kind: 'settings',
@@ -1359,6 +1392,9 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (v: boolean) => {
       if (v === settingsRef.current.showLeftToolbar) return;
       setShowLeftToolbar(v);
+      setToolbars((prev) =>
+        prev.tools.visible === v ? prev : { ...prev, tools: { ...prev.tools, visible: v } }
+      );
       recordGlobalHistory({
         label: `Settings: ${v ? 'Show' : 'Hide'} Toolbar`,
         kind: 'settings',
@@ -1367,6 +1403,78 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [recordGlobalHistory]
   );
+
+  const updateToolbarConfig = useCallback(
+    (id: ToolbarId, patch: Partial<ToolbarConfig>) => {
+      setToolbars((prev) => {
+        const nextItem = { ...prev[id], ...patch, id };
+        if (id === 'tools' && typeof patch.visible === 'boolean') {
+          setShowLeftToolbar(patch.visible);
+        }
+        if (id === 'filmstrip' && typeof patch.visible === 'boolean') {
+          setShowBottomFilmstrip(patch.visible);
+        }
+        return { ...prev, [id]: nextItem };
+      });
+    },
+    []
+  );
+
+  const toggleToolbarVisibility = useCallback(
+    (id: ToolbarId) => {
+      setToolbars((prev) => {
+        const nextVisible = !prev[id].visible;
+        if (id === 'tools') setShowLeftToolbar(nextVisible);
+        if (id === 'filmstrip') setShowBottomFilmstrip(nextVisible);
+        showToast(`${TOOLBAR_META[id].label}: ${nextVisible ? 'Shown' : 'Hidden'}`);
+        return { ...prev, [id]: { ...prev[id], visible: nextVisible } };
+      });
+    },
+    [showToast]
+  );
+
+  const toggleToolbarLock = useCallback(
+    (id: ToolbarId) => {
+      setToolbars((prev) => {
+        const nextLocked = !prev[id].locked;
+        showToast(`${TOOLBAR_META[id].label}: ${nextLocked ? 'Locked' : 'Unlocked'}`);
+        return { ...prev, [id]: { ...prev[id], locked: nextLocked } };
+      });
+    },
+    [showToast]
+  );
+
+  const toggleAllToolbarsLock = useCallback(() => {
+    setToolbars((prev) => {
+      const allLocked = TOOLBAR_ORDER.every((id) => prev[id].locked);
+      const nextLocked = !allLocked;
+      const next = { ...prev };
+      for (const id of TOOLBAR_ORDER) {
+        next[id] = { ...prev[id], locked: nextLocked };
+      }
+      showToast(nextLocked ? 'All Toolbars Locked' : 'All Toolbars Unlocked');
+      return next;
+    });
+  }, [showToast]);
+
+  const resetToolbar = useCallback(
+    (id: ToolbarId) => {
+      const def = createDefaultToolbarConfig(id);
+      setToolbars((prev) => ({ ...prev, [id]: def }));
+      if (id === 'tools') setShowLeftToolbar(def.visible);
+      if (id === 'filmstrip') setShowBottomFilmstrip(def.visible);
+      showToast(`${TOOLBAR_META[id].label} Reset`);
+    },
+    [showToast]
+  );
+
+  const resetAllToolbars = useCallback(() => {
+    const defs = createDefaultToolbarConfigs();
+    setToolbars(defs);
+    setShowLeftToolbar(defs.tools.visible);
+    setShowBottomFilmstrip(defs.filmstrip.visible);
+    showToast('All Toolbars Reset to Default');
+  }, [showToast]);
 
   // Responsive viewport listener
   useEffect(() => {
@@ -7250,6 +7358,15 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setTwoColumnToolbar(found.twoColumnToolbar);
       setFloatingPanels(found.floatingPanels);
       setMagneticSnapEnabled(found.magneticSnapEnabled);
+      if (found.toolbars) {
+        setToolbars(found.toolbars);
+      } else {
+        setToolbars((prev) => ({
+          ...prev,
+          tools: { ...prev.tools, visible: found.showLeftToolbar },
+          filmstrip: { ...prev.filmstrip, visible: found.showBottomFilmstrip },
+        }));
+      }
       setSavedWorkspacePreset(found.name);
       if (announce) {
         showToast(`Workspace: ${found.name}`);
@@ -7279,6 +7396,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         twoColumnToolbar,
         floatingPanels,
         magneticSnapEnabled,
+        toolbars,
       });
       setSavedLayouts((prev) => {
         const next = [...prev.filter((l) => l.name !== clean), snapshot];
@@ -7304,6 +7422,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showBottomFilmstrip,
       showLeftToolbar,
       showToast,
+      toolbars,
       twoColumnToolbar,
     ]
   );
@@ -7817,6 +7936,13 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowBottomFilmstrip: setShowBottomFilmstripTracked,
     showLeftToolbar,
     setShowLeftToolbar: setShowLeftToolbarTracked,
+    toolbars,
+    updateToolbarConfig,
+    toggleToolbarVisibility,
+    toggleToolbarLock,
+    toggleAllToolbarsLock,
+    resetToolbar,
+    resetAllToolbars,
     showHomeScreen,
     setShowHomeScreen,
     exportModalOpen,

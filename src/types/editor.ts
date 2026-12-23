@@ -1,4 +1,4 @@
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type ThemeMode = 'dark' | 'light' | 'midnight' | 'system';
 
 export type WorkspacePlatformMode = 'auto' | 'desktop' | 'android';
 

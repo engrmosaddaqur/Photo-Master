@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Settings,
   Smartphone,
+  Sparkles,
   Sun,
   Upload,
   X,
@@ -174,11 +175,12 @@ export const SettingsModal: React.FC = () => {
               </button>
             </label>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(
                 [
-                  { id: 'light', label: 'Light', icon: <Sun className="w-4 h-4" /> },
-                  { id: 'dark', label: 'Always Dark', icon: <Moon className="w-4 h-4" /> },
+                  { id: 'light', label: 'Light Pro', icon: <Sun className="w-4 h-4" /> },
+                  { id: 'dark', label: 'Dark Pro', icon: <Moon className="w-4 h-4" /> },
+                  { id: 'midnight', label: 'Midnight Blue', icon: <Sparkles className="w-4 h-4 text-cyan-400" /> },
                   { id: 'system', label: 'System Default', icon: <Laptop className="w-4 h-4" /> },
                 ] as Array<{ id: ThemeMode; label: string; icon: React.ReactNode }>
               ).map((opt) => {
@@ -190,12 +192,14 @@ export const SettingsModal: React.FC = () => {
                     onClick={() => setThemeMode(opt.id)}
                     className={`py-2.5 px-2 rounded-xl border flex flex-col items-center gap-1.5 font-medium transition-colors ${
                       active
-                        ? 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
+                        ? opt.id === 'midnight'
+                          ? 'border-cyan-400 bg-cyan-500/15 text-cyan-300 font-semibold'
+                          : 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
                         : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400'
                     }`}
                   >
                     {opt.icon}
-                    <span>{opt.label}</span>
+                    <span className="text-[11px]">{opt.label}</span>
                   </button>
                 );
               })}

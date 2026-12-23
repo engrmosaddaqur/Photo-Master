@@ -8,6 +8,9 @@ export function resolveThemeMode(mode: ThemeMode, systemPrefersDark: boolean): '
   if (mode === 'system') {
     return systemPrefersDark ? 'dark' : 'light';
   }
+  if (mode === 'midnight') {
+    return 'dark';
+  }
   return mode;
 }
 

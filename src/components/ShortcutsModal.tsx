@@ -27,6 +27,7 @@ const CATEGORIES: ShortcutDefinition['category'][] = [
   'Canvas & Brush',
   'Selection & Crop',
   'Paint, Retouch & Vector',
+  'Toolbars & Layout',
 ];
 
 export const ShortcutsModal: React.FC = () => {

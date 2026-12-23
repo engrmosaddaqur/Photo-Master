@@ -4,6 +4,7 @@ import {
   AlignLeft,
   AlignRight,
   ArrowLeftRight,
+  ArrowRight,
   ArrowUpDown,
   Bandage,
   Blend,
@@ -13,9 +14,11 @@ import {
   ChevronsLeftRight,
   Circle,
   CircleDashed,
+  Cloud,
   Columns2,
   Compass,
   Contrast,
+  Copy,
   Crop,
   Crosshair,
   Download,
@@ -28,13 +31,16 @@ import {
   Film,
   Flame,
   FlipHorizontal,
+  FlipVertical,
   FolderOpen,
+  FolderPlus,
   Grid,
   GripVertical,
   Hand,
   Hash,
   HeartHandshake,
   Hexagon,
+  Highlighter,
   History as HistoryIcon,
   Home,
   Italic,
@@ -43,6 +49,7 @@ import {
   LayoutGrid,
   Magnet,
   Maximize2,
+  MessageSquare,
   Minus,
   Monitor,
   Moon,
@@ -78,6 +85,7 @@ import {
   Square,
   SquareDashed,
   Stamp,
+  Star,
   StickyNote,
   Sun,
   SunMedium,
@@ -86,6 +94,7 @@ import {
   Type,
   Underline,
   Undo2,
+  Ungroup,
   Upload,
   Wand2,
   Waves,
@@ -93,6 +102,19 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import { MasterTitleBar } from './workspace/MasterTitleBar';
+import { MasterRibbon } from './workspace/MasterRibbon';
+import { StandardToolbar } from './workspace/StandardToolbar';
+import { ModelLayoutTabs, WorkspaceViewMode } from './workspace/ModelLayoutTabs';
+import { CommandBar } from './workspace/CommandBar';
+import {
+  PanelControls,
+  PanelMetaMap,
+  PanelMetaState,
+  getPanelMeta,
+  loadPersistedPanelMeta,
+  savePersistedPanelMeta,
+} from './workspace/PanelControls';
 import { useEditor } from '../state/EditorContext';
 import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
@@ -102,6 +124,15 @@ import { rgbToHsbCmyk } from '../services/pixelTools';
 import { CanvasStage } from './CanvasStage';
 import { formatRulerCoord } from '../services/rulerEngine';
 import { HomeScreen } from './HomeScreen';
+import {
+  TOOLBAR_META,
+  TOOLBAR_ORDER,
+  ToolbarConfig,
+  ToolbarDock,
+  ToolbarId,
+  getToolbarIconMetrics,
+} from '../services/toolbarConfig';
+import { ToolbarHandle, ToolbarManagerModal } from './canvas/ToolbarChrome';
 import { GuidedTourModal } from './GuidedTourModal';
 import {
   AdjustmentStudioModal,
@@ -434,11 +465,12 @@ type MenuName =
   | 'Layer'
   | 'Select'
   | 'Filter'
+  | 'Colors'
   | 'View'
   | 'Window'
   | 'Help';
 
-const MENU_LABEL_KEYS: Record<MenuName, TranslationKey> = {
+const MENU_LABEL_KEYS: Partial<Record<MenuName, TranslationKey>> = {
   File: 'menu.file',
   Edit: 'menu.edit',
   Image: 'menu.image',
@@ -479,6 +511,7 @@ export const DesktopWorkspace: React.FC = () => {
     isAnalyzingCrop,
     updateManualAdjustment,
     addLayer,
+    selectLayer,
     alignSelectedLayers,
     updateLayerProps,
     duplicateLayer,
@@ -613,6 +646,7 @@ export const DesktopWorkspace: React.FC = () => {
     freeTransformActive,
     setFreeTransformActive,
     isProcessingAi,
+    aiStatusMessage,
     performObjectRemoval,
     performBackgroundRemoval,
     showRulers,
@@ -676,6 +710,11 @@ export const DesktopWorkspace: React.FC = () => {
     setShowBottomFilmstrip,
     showLeftToolbar,
     setShowLeftToolbar,
+    toolbars,
+    updateToolbarConfig,
+    toggleAllToolbarsLock,
+    resetToolbar,
+    resetAllToolbars,
     setExportModalOpen,
     openPrintModal,
     openBatchModal,
@@ -769,6 +808,8 @@ export const DesktopWorkspace: React.FC = () => {
   const [layerEngineOpen, setLayerEngineOpen] = useState(false);
   const [layerEngineTab, setLayerEngineTab] = useState<LayerEngineTab>('styles');
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
+  const [toolbarManagerOpen, setToolbarManagerOpen] = useState(false);
+  const [toolbarDropZone, setToolbarDropZone] = useState<ToolbarDock | null>(null);
   const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [draggingPanelTab, setDraggingPanelTab] = useState<RightPanelTab | null>(null);
@@ -781,6 +822,96 @@ export const DesktopWorkspace: React.FC = () => {
     | null
   >(null);
   const [resizingEdge, setResizingEdge] = useState<'left-dock' | 'right-dock' | 'right-split' | null>(null);
+  const [showGuides, setShowGuides] = useState<boolean>(true);
+  const [workspaceViewMode, setWorkspaceViewMode] = useState<WorkspaceViewMode>('model');
+  const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const annotationCounterRef = useRef<number>(1);
+  const [panelMetaMap, setPanelMetaMap] = useState<PanelMetaMap>(() => loadPersistedPanelMeta());
+  const [hoveredAutoHidePanel, setHoveredAutoHidePanel] = useState<RightPanelTab | null>(null);
+
+  const updatePanelMeta = (panelId: RightPanelTab, patch: Partial<PanelMetaState>) => {
+    setPanelMetaMap((prev) => {
+      const next: PanelMetaMap = {
+        ...prev,
+        [panelId]: { ...getPanelMeta(prev, panelId), ...patch },
+      };
+      savePersistedPanelMeta(next);
+      return next;
+    });
+  };
+
+  const handleResetDefaultLayout = () => {
+    setPanelMetaMap({});
+    savePersistedPanelMeta({});
+    setHoveredAutoHidePanel(null);
+    resetActiveWorkspaceLayout();
+    showToast('Reset panels to default layout');
+  };
+
+  const handleToggleSplitForPanel = (panelId: RightPanelTab) => {
+    if (secondaryRightPanelTab === panelId) {
+      setSecondaryRightPanelTab(null);
+    } else if (secondaryRightPanelTab && panelId === rightPanelTab) {
+      setSecondaryRightPanelTab(null);
+    } else {
+      dockPanelToZone(panelId === rightPanelTab ? (rightPanelTab === 'channels' ? 'layers' : 'channels') : panelId, 'right-secondary');
+    }
+  };
+
+  const handleAddAnnotation = (kind: string) => {
+    if (!activeDoc) {
+      showToast('Open or create a document to add annotations');
+      return;
+    }
+    const existing = activeDoc.layers.find(
+      (l) => l.name.toLowerCase() === 'annotations' && l.type === 'group'
+    );
+    const parentGroupId = existing?.id;
+    const count = annotationCounterRef.current++;
+    const labelMap: Record<string, string> = {
+      text: `Note #${count}: Review area`,
+      arrow: `→ #${count}`,
+      leader: `↗ Leader #${count}`,
+      rectangle: 'Annotation Box',
+      circle: 'Annotation Circle',
+      cloud: `☁ Revision #${count}`,
+      callout: `Callout #${count}`,
+      highlight: 'Highlight',
+      dimension: `${activeDoc.width}px ↔`,
+      measurement: `${Math.round(activeDoc.width * 0.25)}px`,
+      number: String(count),
+      symbol: `★ #${count}`,
+    };
+    const isShape = kind === 'rectangle' || kind === 'circle' || kind === 'highlight';
+    if (isShape) {
+      addLayer('shape', {
+        name: existing ? `Annotation ${kind}` : `Annotations · ${kind}`,
+        parentId: parentGroupId,
+        shapeKind: kind === 'circle' ? 'circle' : 'rounded',
+        fillColor: kind === 'highlight' ? '#facc15' : 'transparent',
+        strokeColor: kind === 'highlight' ? '#eab308' : '#38bdf8',
+        opacity: kind === 'highlight' ? 40 : 100,
+        x: 0.5,
+        y: 0.5,
+        width: 0.28,
+        height: 0.2,
+      });
+    } else {
+      addLayer('text', {
+        name: existing ? `Annotation ${kind} #${count}` : `Annotations · ${kind}`,
+        parentId: parentGroupId,
+        textContent: labelMap[kind] ?? `Note #${count}`,
+        textColor: '#38bdf8',
+        fontSize: Math.max(20, Math.round(activeDoc.height * 0.032)),
+        x: 0.5,
+        y: Math.min(0.85, 0.28 + ((count % 5) * 0.1)),
+      });
+    }
+    if (existing) {
+      selectLayer(existing.id);
+    }
+    showToast(`Added non-destructive ${kind} on Annotations layer`);
+  };
   // Video-exact Options Bar control states
   const [marqueeStyle, setMarqueeStyle] = useState<'normal' | 'fixed-ratio' | 'fixed-size'>('normal');
   const [marqueeFixedW, setMarqueeFixedW] = useState<number>(1);
@@ -1356,6 +1487,16 @@ export const DesktopWorkspace: React.FC = () => {
         { label: 'Pencil Sketch', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 85, watercolor: 0, highPass: 0 }); setRightPanelTab('adjustments'); close(); } },
         { label: 'Watercolor Paint', action: () => { updateManualAdjustment('creative', { blur: 0, blurType: 'gaussian', glow: 0, halftone: 0, duotone: false, duotoneShadow: '#000', duotoneHighlight: '#fff', posterize: 0, sketch: 0, watercolor: 65, highPass: 0 }); setRightPanelTab('adjustments'); close(); } }
       );
+    } else if (menu === 'Colors') {
+      items.push(
+        { label: 'Brightness / Contrast...', action: () => { setAdjStudioTab('brightness-contrast'); setAdjStudioOpen(true); close(); } },
+        { label: 'Exposure...', action: () => { setAdjStudioTab('exposure'); setAdjStudioOpen(true); close(); } },
+        { label: 'Levels...', shortcut: 'Ctrl+L', dividerBefore: true, action: () => { setAdjStudioTab('levels'); setAdjStudioOpen(true); close(); } },
+        { label: 'Curves...', shortcut: 'Ctrl+M', action: () => { setAdjStudioTab('curves'); setAdjStudioOpen(true); close(); } },
+        { label: 'Color Balance...', dividerBefore: true, action: () => { setAdjStudioTab('color-balance'); setAdjStudioOpen(true); close(); } },
+        { label: 'Hue / Saturation...', shortcut: 'Ctrl+U', action: () => { setAdjStudioTab('hue-sat'); setAdjStudioOpen(true); close(); } },
+        { label: 'Vibrance...', action: () => { setAdjStudioTab('vibrance'); setAdjStudioOpen(true); close(); } }
+      );
     } else if (menu === 'View') {
       items.push(
         { label: 'Zoom In', shortcut: 'Ctrl++', action: () => { setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2)))); close(); } },
@@ -1399,9 +1540,42 @@ export const DesktopWorkspace: React.FC = () => {
       );
     } else if (menu === 'Window') {
       items.push(
-        { label: 'Tools Dock', checked: showLeftToolbar, action: () => { setShowLeftToolbar(!showLeftToolbar); close(); } },
-        { label: 'Preset Filmstrip', checked: showBottomFilmstrip, action: () => { setShowBottomFilmstrip(!showBottomFilmstrip); close(); } },
-        { label: 'Right Studio Dock', checked: !rightPanelCollapsed, action: () => { setRightPanelCollapsed(!rightPanelCollapsed); close(); } },
+        ...TOOLBAR_ORDER.map((id) => ({
+          label: TOOLBAR_META[id].label,
+          shortcut: TOOLBAR_META[id].shortcut,
+          checked: toolbars[id].visible,
+          action: () => {
+            updateToolbarConfig(id, { visible: !toolbars[id].visible });
+            close();
+          },
+        })),
+        {
+          label: TOOLBAR_ORDER.every((id) => toolbars[id].locked)
+            ? 'Unlock All Toolbars'
+            : 'Lock All Toolbars',
+          shortcut: 'Alt+Shift+L',
+          checked: TOOLBAR_ORDER.every((id) => toolbars[id].locked),
+          action: () => {
+            toggleAllToolbarsLock();
+            close();
+          },
+        },
+        {
+          label: 'Reset All Toolbars',
+          shortcut: 'Alt+Shift+0',
+          action: () => {
+            resetAllToolbars();
+            close();
+          },
+        },
+        {
+          label: 'Toolbar Settings...',
+          action: () => {
+            setToolbarManagerOpen(true);
+            close();
+          },
+        },
+        { label: 'Right Studio Dock', dividerBefore: true, checked: !rightPanelCollapsed, action: () => { setRightPanelCollapsed(!rightPanelCollapsed); close(); } },
         { label: 'Split Dock Pane', checked: Boolean(secondaryRightPanelTab), action: () => { setSecondaryRightPanelTab(secondaryRightPanelTab ? null : 'channels'); close(); } },
         { label: 'Layers', dividerBefore: true, checked: rightPanelTab === 'layers', action: () => { setRightPanelCollapsed(false); setRightPanelTab('layers'); close(); } },
         { label: 'Adjustments', checked: rightPanelTab === 'adjustments', action: () => { setRightPanelCollapsed(false); setRightPanelTab('adjustments'); close(); } },
@@ -1552,22 +1726,22 @@ export const DesktopWorkspace: React.FC = () => {
           </div>
         </div>
       )}
+      {screenMode !== 'fullscreen' && (
+        <MasterTitleBar
+          workspaceName={savedLayouts.some((l) => l.name === savedWorkspacePreset) ? savedWorkspacePreset : 'Essentials'}
+          savedLayouts={savedLayouts}
+          onSelectWorkspace={(name) => loadWorkspaceLayout(name)}
+          onCloseDocument={activeDoc ? () => closeDocument(activeDoc.id) : undefined}
+        />
+      )}
       <nav
         onClick={(e) => e.stopPropagation()}
         className="h-8 px-2.5 flex items-center justify-between border-b border-zinc-300 dark:border-[#35353a] bg-white dark:bg-[#232326] text-xs shrink-0 select-none relative z-50"
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 pr-2 mr-1 border-r border-zinc-300 dark:border-[#3b3b40] shrink-0">
-            <img
-              src={BRAND_EMBLEM_URL}
-              alt="PHOTO MASTER"
-              className="w-4 h-4 rounded-xs object-cover"
-            />
-          </div>
-
           <div className="flex items-center gap-0.5 overflow-x-auto">
             {(
-              ['File', 'Edit', 'View', 'Image', 'Layer', 'Select', 'Filter', 'Presets', 'AI Studio', 'Window', 'Help'] as MenuName[]
+              ['File', 'Edit', 'Image', 'Select', 'Layer', 'Filter', 'Colors', 'View', 'Presets', 'AI Studio', 'Window', 'Help'] as MenuName[]
             ).map((menu) => (
               <button
                 key={menu}
@@ -1593,7 +1767,7 @@ export const DesktopWorkspace: React.FC = () => {
                     : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#343439]'
                 }`}
               >
-                {translate(language, MENU_LABEL_KEYS[menu])}
+                {MENU_LABEL_KEYS[menu] ? translate(language, MENU_LABEL_KEYS[menu]!) : menu}
               </button>
             ))}
           </div>
@@ -1810,13 +1984,6 @@ export const DesktopWorkspace: React.FC = () => {
           >
             {resolvedTheme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
-          <button
-            onClick={() => setSettingsModalOpen(true)}
-            title="Studio Settings & System Theme"
-            className="p-1 rounded-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-[#343439]"
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
           <div className="flex items-center pl-1 border-l border-zinc-300 dark:border-[#3b3b40] gap-0.5">
             <button
               onClick={() => setShowBottomFilmstrip(!showBottomFilmstrip)}
@@ -1825,29 +1992,92 @@ export const DesktopWorkspace: React.FC = () => {
             >
               <Minus className="w-3 h-3" />
             </button>
-            <button
-              onClick={toggleFullscreenWindow}
-              title="Maximize / Fullscreen"
-              className="p-1 rounded-xs hover:bg-zinc-200 dark:hover:bg-[#343439] text-zinc-500"
-            >
-              <Maximize2 className="w-3 h-3" />
-            </button>
-            <button
-              onClick={() => activeDoc && closeDocument(activeDoc.id)}
-              title="Close Active Document"
-              className="p-1 rounded-xs hover:bg-rose-500 hover:text-white text-zinc-500"
-            >
-              <X className="w-3 h-3" />
-            </button>
           </div>
         </div>
       </nav>
 
-      {/* 2. PHOTOSHOP TOOL OPTIONS BAR (UI2 Editor Mode) */}
+      {/* 1B. PDF MASTER 11-TAB RIBBON & STANDARD TOOLBAR */}
       {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
-        <div className="h-9 px-2.5 flex items-center justify-between gap-3 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#2a2a2e] shrink-0 overflow-x-auto select-none">
+        <>
+          <MasterRibbon
+            config={toolbars.ribbon}
+            onUpdate={updateToolbarConfig}
+            onReset={resetToolbar}
+            onOpenManager={() => setToolbarManagerOpen(true)}
+            onDragDockPreview={setToolbarDropZone}
+            onOpenAdjustment={(tab) => {
+              setAdjStudioTab(tab);
+              setAdjStudioOpen(true);
+            }}
+            onOpenFilterGallery={() => setFilterGalleryOpen(true)}
+            onOpenFilterStudio={() => setFilterStudioOpen(true)}
+            onOpenDevPipeline={() => setDevPipelineOpen(true)}
+            onOpenLiquify={() => setLiquifyModalOpen(true)}
+            onAddAnnotation={handleAddAnnotation}
+            showGrid={showGrid}
+            onToggleGrid={() => setShowGrid(!showGrid)}
+            showGuides={showGuides}
+            onToggleGuides={() => {
+              setShowGuides((v) => !v);
+              toggleSnapModeFlag('guides');
+            }}
+          />
+          <StandardToolbar
+            config={toolbars.standard}
+            onUpdate={updateToolbarConfig}
+            onReset={resetToolbar}
+            onOpenManager={() => setToolbarManagerOpen(true)}
+            onDragDockPreview={setToolbarDropZone}
+          />
+        </>
+      )}
+
+      {/* 2. PHOTOSHOP TOOL OPTIONS BAR (UI2 Editor Mode — Dockable, Floatable, Lockable, Resizable) */}
+      {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && toolbars.options.visible && (() => {
+        const optCfg = toolbars.options;
+        const optMetrics = getToolbarIconMetrics(optCfg.iconSize);
+        const optIsVert = optCfg.orientation === 'vertical';
+        const optWrapperClass =
+          optCfg.dock === 'floating'
+            ? `ps-panel-tabbar fixed z-[45] rounded-md border border-[var(--ps-panel-border-strong)] shadow-2xl p-1.5 flex ${
+                optIsVert ? 'flex-col items-stretch max-h-[80vh] max-w-[260px] overflow-y-auto' : 'flex-row items-center max-w-[92vw] overflow-x-auto'
+              } gap-2 select-none`
+            : optCfg.dock === 'left'
+              ? `ps-panel-tabbar fixed left-0 top-8 bottom-7 z-[38] border-r border-[var(--ps-panel-border)] shadow-xl p-1.5 flex ${
+                  optIsVert ? 'flex-col items-stretch w-56 overflow-y-auto' : 'flex-row items-center max-w-[46vw] overflow-x-auto h-10 bottom-auto'
+                } gap-2 select-none`
+              : optCfg.dock === 'right'
+                ? `ps-panel-tabbar fixed right-9 top-8 bottom-7 z-[38] border-l border-[var(--ps-panel-border)] shadow-xl p-1.5 flex ${
+                    optIsVert ? 'flex-col items-stretch w-56 overflow-y-auto' : 'flex-row items-center max-w-[46vw] overflow-x-auto h-10 bottom-auto'
+                  } gap-2 select-none`
+                : `px-2.5 py-1 flex ${
+                    optIsVert ? 'flex-col items-stretch max-h-40 overflow-y-auto' : 'min-h-9 flex-row items-center justify-between'
+                  } gap-3 border-b border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#2a2a2e] shrink-0 overflow-x-auto select-none`;
+        const optStyle: React.CSSProperties | undefined =
+          optCfg.dock === 'floating'
+            ? { left: `${optCfg.floatingX}px`, top: `${optCfg.floatingY}px` }
+            : undefined;
+        return (
+        <div
+          data-toolbar-id="options"
+          data-dock={optCfg.dock}
+          data-orientation={optCfg.orientation}
+          data-locked={String(optCfg.locked)}
+          data-icon-size={optCfg.iconSize}
+          aria-label="Tool Options Bar"
+          style={optStyle}
+          className={optWrapperClass}
+        >
           {/* Context-Sensitive Tool Options */}
-          <div className="flex items-center gap-2 text-xs min-w-0">
+          <div className={`flex ${optIsVert ? 'flex-wrap items-center' : 'items-center'} gap-2 ${optMetrics.textClass} min-w-0`}>
+            <ToolbarHandle
+              config={optCfg}
+              onUpdate={updateToolbarConfig}
+              onReset={resetToolbar}
+              onOpenManager={() => setToolbarManagerOpen(true)}
+              onDragDockPreview={setToolbarDropZone}
+              compact
+            />
             <button
               type="button"
               onClick={() => setShowHomeScreen(true)}
@@ -3617,6 +3847,7 @@ export const DesktopWorkspace: React.FC = () => {
 
           <button
             onClick={() => fileInputRef.current?.click()}
+            title="Import Image or Project (Ctrl+O)"
             className="px-2 py-1 rounded-xs bg-white dark:bg-[#323237] hover:bg-zinc-200 dark:hover:bg-[#3d3d44] border border-zinc-300 dark:border-[#424249] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
             <FolderOpen className="w-3 h-3" /> Import
@@ -3624,6 +3855,7 @@ export const DesktopWorkspace: React.FC = () => {
 
           <button
             onClick={saveCurrentProject}
+            title="Save Project Locally (Ctrl+S)"
             className="px-2 py-1 rounded-xs bg-white dark:bg-[#323237] hover:bg-zinc-200 dark:hover:bg-[#3d3d44] border border-zinc-300 dark:border-[#424249] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
             <Save className="w-3 h-3" /> Save
@@ -3639,13 +3871,15 @@ export const DesktopWorkspace: React.FC = () => {
 
           <button
             onClick={() => setExportModalOpen(true)}
+            title="Export Image or Document (Ctrl+E)"
             className="px-2.5 py-1 rounded-xs bg-[#1473e6] hover:bg-[#0d66d0] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <Download className="w-3 h-3" /> Export
           </button>
         </div>
       </div>
-      )}
+      );
+      })()}
 
       {/* 3. MAIN WORKSPACE AREA: UI1 (No File Opened / Home) OR UI2 (Editor Workspace) */}
       {!activeDoc || showHomeScreen ? (
@@ -3665,383 +3899,722 @@ export const DesktopWorkspace: React.FC = () => {
           </button>
         )}
 
-        {/* LEFT DOCKED PHOTOSHOP TOOLBAR (1-Column / 2-Column Toggleable + Flyouts + FG/BG + QM) */}
-        {showLeftToolbar && screenMode !== 'fullscreen' && (
-          <aside
-            aria-label="Docked Tools Bar"
-            onClick={(e) => e.stopPropagation()}
-            className={`ps-panel-tabbar ${
-              twoColumnToolbar ? 'w-[70px]' : 'w-10'
-            } border-r border-[var(--ps-panel-border)] pb-1.5 flex flex-col items-center shrink-0 relative z-30 select-none transition-[width] duration-150`}
-          >
-            {/* Classic Photoshop Top >>/<< 1-col / 2-col Strip */}
-            <div className="w-full h-5 border-b border-[var(--ps-panel-border)] flex items-center justify-center px-1 mb-0.5">
-              <button
-                type="button"
-                onClick={() => setTwoColumnToolbar(!twoColumnToolbar)}
-                title={twoColumnToolbar ? 'Switch to 1-Column Toolbar' : 'Switch to 2-Column Toolbar'}
-                className="text-[var(--ps-panel-muted)] hover:text-white p-0.5 rounded-xs"
-              >
-                <ChevronsLeftRight className="w-3 h-3" />
-              </button>
-            </div>
+        {/* INDEPENDENT DOCKABLE TOOLBARS (Tools, Quick Actions, Colors & Mode) — LEFT RAIL */}
+        {screenMode !== 'fullscreen' && (() => {
+          const renderToolbarById = (id: ToolbarId, placement: 'left' | 'right' | 'floating') => {
+            const cfg: ToolbarConfig = toolbars[id];
+            if (!cfg.visible) return null;
+            const metrics = getToolbarIconMetrics(cfg.iconSize);
+            const isHoriz = cfg.orientation === 'horizontal';
+            const isRight = placement === 'right';
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+            const floatStyle: React.CSSProperties | undefined =
+              placement === 'floating'
+                ? {
+                    left: `${Math.max(4, Math.min(cfg.floatingX, Math.max(4, vw - 72)))}px`,
+                    top: `${Math.max(36, Math.min(cfg.floatingY, Math.max(36, vh - 160)))}px`,
+                  }
+                : undefined;
 
-            <div
-              className={`flex-1 overflow-y-auto overflow-x-visible w-full px-1 ${
-                twoColumnToolbar
-                  ? 'grid grid-cols-2 auto-rows-min gap-[2px] place-items-center'
-                  : 'flex flex-col items-center gap-[1px]'
-              }`}
-            >
-              {TOOL_GROUPS.map((group) => {
-                const activeInGroup = group.items.find(
-                  (t) =>
-                    t.id === activeTool &&
-                    (!t.dodgeMode || t.dodgeMode === dodgeBurnMode) &&
-                    (!t.shapeKind || t.shapeKind === shapeKindChoice)
-                );
-                const preferredKey = lastToolPerGroup[group.groupId];
-                const displayItem =
-                  activeInGroup ??
-                  group.items.find((t) => t.key === preferredKey) ??
-                  group.items[0];
-                const isGroupActive = Boolean(activeInGroup);
-                const hasSubtools = group.items.length > 1;
-                const isFlyoutOpen = openFlyout?.groupId === group.groupId;
+            const surfaceClass =
+              placement === 'floating'
+                ? 'ps-panel-tabbar fixed z-[45] rounded-md border border-[var(--ps-panel-border-strong)] shadow-2xl select-none w-fit max-w-[90vw] max-h-[calc(100vh-190px)] overflow-y-auto'
+                : `ps-panel-tabbar shrink-0 relative z-30 select-none ${
+                    isRight ? 'border-l' : 'border-r'
+                  } border-[var(--ps-panel-border)]`;
 
-                const activateSlotItem = (item: ToolSlotItem) => {
-                  setActiveTool(item.id);
-                  if (item.dodgeMode) setDodgeBurnMode(item.dodgeMode);
-                  if (item.shapeKind) setShapeKindChoice(item.shapeKind);
-                  setLastToolPerGroup((prev) => ({ ...prev, [group.groupId]: item.key }));
-                };
-
-                return (
-                  <React.Fragment key={group.groupId}>
-                  <div className="relative flex items-center justify-center w-full">
-                    <button
-                      type="button"
-                      onMouseEnter={(e) => {
-                        if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-                        const top = Math.max(48, Math.min(rect.top - 12, vh - 190));
-                        toolHoverTimerRef.current = window.setTimeout(() => {
-                          if (!openFlyout) {
-                            setHoveredToolCard({ item: displayItem, top, hasSubtools });
-                          }
-                        }, 360);
-                      }}
-                      onMouseLeave={() => {
-                        if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
-                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
-                        setHoveredToolCard(null);
-                      }}
-                      onPointerDown={(e) => {
-                        if (!hasSubtools || e.button !== 0) return;
-                        toolHoldOpenedRef.current = false;
-                        const btnEl = e.currentTarget;
-                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
-                        toolHoldTimerRef.current = window.setTimeout(() => {
-                          toolHoldOpenedRef.current = true;
-                          setHoveredToolCard(null);
-                          openFlyoutForButton(group.groupId, btnEl);
-                        }, 280);
-                      }}
-                      onPointerUp={() => {
-                        if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
-                      }}
-                      onClick={(e) => {
-                        setHoveredToolCard(null);
-                        if (toolHoldOpenedRef.current) {
-                          toolHoldOpenedRef.current = false;
-                          return;
-                        }
-                        if (isGroupActive && hasSubtools) {
-                          openFlyoutForButton(group.groupId, e.currentTarget);
-                        } else {
-                          activateSlotItem(displayItem);
-                          setOpenFlyout(null);
-                        }
-                      }}
-                      onContextMenu={(e) => {
-                        if (hasSubtools) {
-                          e.preventDefault();
-                          setHoveredToolCard(null);
-                          openFlyoutForButton(group.groupId, e.currentTarget);
-                        }
-                      }}
-                      title={`${displayItem.label} (${displayItem.shortcut})${hasSubtools ? ' · Click again or right-click for sub-tools' : ''}`}
-                      className={`relative ${
-                        twoColumnToolbar ? 'w-7 h-[22px]' : 'w-8 h-[22px]'
-                      } rounded-xs flex items-center justify-center transition-colors shrink-0 border ${
-                        isGroupActive
-                          ? 'bg-zinc-200 dark:bg-[#141416] border-[#1473e6] text-sky-600 dark:text-sky-400 shadow-inner'
-                          : 'border-transparent text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a]'
-                      }`}
-                    >
-                      {displayItem.icon}
-                      {hasSubtools && (
-                        <span
-                          className={`absolute bottom-0.5 right-0.5 w-0 h-0 border-l-[4px] border-l-transparent border-b-[4px] ${
-                            isGroupActive ? 'border-b-sky-400' : 'border-b-zinc-400'
-                          }`}
-                        />
-                      )}
-                    </button>
-
-                    {hasSubtools && isFlyoutOpen && openFlyout && (
-                      <div
-                        style={{ top: `${openFlyout.top}px` }}
-                        className={`fixed ${
-                          twoColumnToolbar ? 'left-[70px]' : 'left-10'
-                        } ml-1 w-56 rounded-sm bg-white dark:bg-[#232326] border border-zinc-200 dark:border-[#3d3d43] shadow-2xl py-1 z-50`}
+            if (id === 'tools') {
+              const railW = twoColumnToolbar ? metrics.railWidth2Col : metrics.railWidth1Col;
+              return (
+                <aside
+                  key="tools"
+                  aria-label="Docked Tools Bar"
+                  data-toolbar-id="tools"
+                  data-dock={cfg.dock}
+                  data-orientation={cfg.orientation}
+                  data-locked={String(cfg.locked)}
+                  data-icon-size={cfg.iconSize}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    ...floatStyle,
+                    ...(!isHoriz ? { width: `${railW}px` } : {}),
+                  }}
+                  className={`${surfaceClass} ${
+                    isHoriz
+                      ? 'flex flex-row items-center max-w-[90vw] p-0.5 gap-0.5 overflow-x-auto'
+                      : placement === 'floating'
+                        ? 'flex flex-col items-center pb-1 max-h-[calc(100vh-190px)] overflow-y-auto'
+                        : 'flex flex-col items-center pb-1 min-h-0 flex-1 overflow-hidden w-full border-r-0 border-l-0'
+                  } transition-[width] duration-150`}
+                >
+                  <ToolbarHandle
+                    config={cfg}
+                    onUpdate={updateToolbarConfig}
+                    onReset={resetToolbar}
+                    onOpenManager={() => setToolbarManagerOpen(true)}
+                    onDragDockPreview={setToolbarDropZone}
+                    extraControls={
+                      <button
+                        type="button"
+                        onClick={() => setTwoColumnToolbar(!twoColumnToolbar)}
+                        title={twoColumnToolbar ? 'Switch to 1-Column Toolbar' : 'Switch to 2-Column Toolbar'}
+                        className="text-[var(--ps-panel-muted)] hover:text-white p-0.5 rounded-xs"
                       >
-                        {group.items.map((sub) => {
-                          const isSubSelected =
-                            activeTool === sub.id &&
-                            (!sub.dodgeMode || sub.dodgeMode === dodgeBurnMode) &&
-                            (!sub.shapeKind || sub.shapeKind === shapeKindChoice);
-                          return (
+                        <ChevronsLeftRight className="w-3 h-3" />
+                      </button>
+                    }
+                  />
+
+                  <div
+                    className={
+                      isHoriz
+                        ? 'flex flex-row items-center gap-[2px] overflow-x-auto px-0.5'
+                        : `flex-1 overflow-y-auto overflow-x-visible w-full px-1 ${
+                            twoColumnToolbar
+                              ? 'grid grid-cols-2 auto-rows-min gap-[2px] place-items-center'
+                              : 'flex flex-col items-center gap-[1px]'
+                          }`
+                    }
+                  >
+                    {TOOL_GROUPS.map((group) => {
+                      const activeInGroup = group.items.find(
+                        (t) =>
+                          t.id === activeTool &&
+                          (!t.dodgeMode || t.dodgeMode === dodgeBurnMode) &&
+                          (!t.shapeKind || t.shapeKind === shapeKindChoice)
+                      );
+                      const preferredKey = lastToolPerGroup[group.groupId];
+                      const displayItem =
+                        activeInGroup ??
+                        group.items.find((t) => t.key === preferredKey) ??
+                        group.items[0];
+                      const isGroupActive = Boolean(activeInGroup);
+                      const hasSubtools = group.items.length > 1;
+                      const isFlyoutOpen = openFlyout?.groupId === group.groupId;
+
+                      const activateSlotItem = (item: ToolSlotItem) => {
+                        setActiveTool(item.id);
+                        if (item.dodgeMode) setDodgeBurnMode(item.dodgeMode);
+                        if (item.shapeKind) setShapeKindChoice(item.shapeKind);
+                        setLastToolPerGroup((prev) => ({ ...prev, [group.groupId]: item.key }));
+                      };
+
+                      return (
+                        <React.Fragment key={group.groupId}>
+                          <div className={`relative flex items-center justify-center ${isHoriz ? 'shrink-0' : 'w-full'}`}>
                             <button
-                              key={sub.key}
                               type="button"
-                              onClick={() => {
-                                activateSlotItem(sub);
-                                setOpenFlyout(null);
+                              onMouseEnter={(e) => {
+                                if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+                                const top = Math.max(48, Math.min(rect.top - 12, vh - 190));
+                                toolHoverTimerRef.current = window.setTimeout(() => {
+                                  if (!openFlyout) {
+                                    setHoveredToolCard({ item: displayItem, top, hasSubtools });
+                                  }
+                                }, 360);
                               }}
-                              className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
-                                isSubSelected
-                                  ? 'bg-sky-500 text-white font-semibold'
-                                  : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#323238]'
+                              onMouseLeave={() => {
+                                if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                                if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                                setHoveredToolCard(null);
+                              }}
+                              onPointerDown={(e) => {
+                                if (!hasSubtools || e.button !== 0) return;
+                                toolHoldOpenedRef.current = false;
+                                const btnEl = e.currentTarget;
+                                if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                                toolHoldTimerRef.current = window.setTimeout(() => {
+                                  toolHoldOpenedRef.current = true;
+                                  setHoveredToolCard(null);
+                                  openFlyoutForButton(group.groupId, btnEl);
+                                }, 280);
+                              }}
+                              onPointerUp={() => {
+                                if (toolHoldTimerRef.current) window.clearTimeout(toolHoldTimerRef.current);
+                              }}
+                              onClick={(e) => {
+                                setHoveredToolCard(null);
+                                if (toolHoldOpenedRef.current) {
+                                  toolHoldOpenedRef.current = false;
+                                  return;
+                                }
+                                if (isGroupActive && hasSubtools) {
+                                  openFlyoutForButton(group.groupId, e.currentTarget);
+                                } else {
+                                  activateSlotItem(displayItem);
+                                  setOpenFlyout(null);
+                                }
+                              }}
+                              onContextMenu={(e) => {
+                                if (hasSubtools) {
+                                  e.preventDefault();
+                                  setHoveredToolCard(null);
+                                  openFlyoutForButton(group.groupId, e.currentTarget);
+                                }
+                              }}
+                              title={`${displayItem.label} (${displayItem.shortcut})${hasSubtools ? ' · Click again or right-click for sub-tools' : ''}`}
+                              className={`relative ${
+                                twoColumnToolbar ? metrics.toolBtn2ColClass : metrics.toolBtnClass
+                              } rounded-xs flex items-center justify-center transition-colors shrink-0 border ${
+                                isGroupActive
+                                  ? 'bg-zinc-200 dark:bg-[#141416] border-[#1473e6] text-sky-600 dark:text-sky-400 shadow-inner'
+                                  : 'border-transparent text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a]'
                               }`}
                             >
-                              <span className="flex items-center gap-2">
-                                {sub.icon}
-                                <span>{sub.label}</span>
-                              </span>
-                              <span className="text-[10px] opacity-65 font-mono-nums">{sub.shortcut}</span>
+                              {displayItem.icon}
+                              {hasSubtools && (
+                                <span
+                                  className={`absolute bottom-0.5 right-0.5 w-0 h-0 border-l-[4px] border-l-transparent border-b-[4px] ${
+                                    isGroupActive ? 'border-b-sky-400' : 'border-b-zinc-400'
+                                  }`}
+                                />
+                              )}
                             </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                  {!twoColumnToolbar && group.dividerAfter && (
-                    <div className="w-6 my-0.5 border-t border-zinc-200 dark:border-[#36363c]" />
-                  )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
 
-            {/* Photoshop CC Rich Hover Tool Tip Card */}
-            {hoveredToolCard && !openFlyout && (
-              <div
-                onMouseEnter={() => {
-                  if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
-                }}
-                onMouseLeave={() => setHoveredToolCard(null)}
-                style={{ top: `${hoveredToolCard.top}px` }}
-                className={`fixed ${
-                  twoColumnToolbar ? 'left-[74px]' : 'left-11'
-                } w-56 rounded-md bg-white dark:bg-[#232326] border border-zinc-300 dark:border-[#3d3d43] shadow-2xl overflow-hidden z-[95]`}
-              >
-                <div className="h-16 bg-zinc-100 dark:bg-[#1a1a1d] border-b border-zinc-200 dark:border-[#323237] flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-md bg-white dark:bg-[#2c2c31] border border-zinc-200 dark:border-[#404047] flex items-center justify-center text-[#1473e6] scale-125">
-                    {hoveredToolCard.item.icon}
+                            {hasSubtools && isFlyoutOpen && openFlyout && (
+                              <div
+                                style={{ top: `${openFlyout.top}px` }}
+                                className={`fixed ${
+                                  isRight
+                                    ? 'right-[52px] mr-1'
+                                    : placement === 'floating'
+                                      ? 'left-[calc(50%-112px)]'
+                                      : twoColumnToolbar
+                                        ? 'left-[74px] ml-1'
+                                        : 'left-[44px] ml-1'
+                                } w-56 rounded-sm bg-white dark:bg-[#232326] border border-zinc-200 dark:border-[#3d3d43] shadow-2xl py-1 z-50`}
+                              >
+                                {group.items.map((sub) => {
+                                  const isSubSelected =
+                                    activeTool === sub.id &&
+                                    (!sub.dodgeMode || sub.dodgeMode === dodgeBurnMode) &&
+                                    (!sub.shapeKind || sub.shapeKind === shapeKindChoice);
+                                  return (
+                                    <button
+                                      key={sub.key}
+                                      type="button"
+                                      onClick={() => {
+                                        activateSlotItem(sub);
+                                        setOpenFlyout(null);
+                                      }}
+                                      className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                                        isSubSelected
+                                          ? 'bg-sky-500 text-white font-semibold'
+                                          : 'text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#323238]'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2">
+                                        {sub.icon}
+                                        <span>{sub.label}</span>
+                                      </span>
+                                      <span className="text-[10px] opacity-65 font-mono-nums">{sub.shortcut}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                          {!twoColumnToolbar && !isHoriz && group.dividerAfter && (
+                            <div className="w-6 my-0.5 border-t border-zinc-200 dark:border-[#36363c]" />
+                          )}
+                          {isHoriz && group.dividerAfter && (
+                            <div className="h-5 mx-0.5 border-l border-zinc-200 dark:border-[#36363c] shrink-0" />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
-                </div>
-                <div className="p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                      {hoveredToolCard.item.label}
-                    </span>
-                    <span className="text-[10px] font-mono-nums text-zinc-500 dark:text-zinc-400 shrink-0">
-                      {hoveredToolCard.item.shortcut}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                    {TOOL_RICH_DESCRIPTIONS[hoveredToolCard.item.id] ??
-                      'Select to apply this tool directly on the active canvas.'}
-                  </p>
-                  <div className="flex items-center justify-between pt-1">
-                    {hoveredToolCard.hasSubtools ? (
-                      <span className="text-[9px] text-zinc-400">Hold or right-click for more</span>
-                    ) : (
-                      <span />
-                    )}
+
+                  {/* Photoshop CC Rich Hover Tool Tip Card */}
+                  {hoveredToolCard && !openFlyout && (
+                    <div
+                      onMouseEnter={() => {
+                        if (toolHoverTimerRef.current) window.clearTimeout(toolHoverTimerRef.current);
+                      }}
+                      onMouseLeave={() => setHoveredToolCard(null)}
+                      style={{ top: `${hoveredToolCard.top}px` }}
+                      className={`fixed ${
+                        isRight ? 'right-[56px]' : twoColumnToolbar ? 'left-[78px]' : 'left-[48px]'
+                      } w-56 rounded-md bg-white dark:bg-[#232326] border border-zinc-300 dark:border-[#3d3d43] shadow-2xl overflow-hidden z-[95]`}
+                    >
+                      <div className="h-16 bg-zinc-100 dark:bg-[#1a1a1d] border-b border-zinc-200 dark:border-[#323237] flex items-center justify-center">
+                        <div className="w-11 h-11 rounded-md bg-white dark:bg-[#2c2c31] border border-zinc-200 dark:border-[#404047] flex items-center justify-center text-[#1473e6] scale-125">
+                          {hoveredToolCard.item.icon}
+                        </div>
+                      </div>
+                      <div className="p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            {hoveredToolCard.item.label}
+                          </span>
+                          <span className="text-[10px] font-mono-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+                            {hoveredToolCard.item.shortcut}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                          {TOOL_RICH_DESCRIPTIONS[hoveredToolCard.item.id] ??
+                            'Select to apply this tool directly on the active canvas.'}
+                        </p>
+                        <div className="flex items-center justify-between pt-1">
+                          {hoveredToolCard.hasSubtools ? (
+                            <span className="text-[9px] text-zinc-400">Hold or right-click for more</span>
+                          ) : (
+                            <span />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHoveredToolCard(null);
+                              setGuidedTourOpen(true);
+                            }}
+                            className="text-[10px] font-semibold text-[#1473e6] hover:underline"
+                          >
+                            Learn more
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </aside>
+              );
+            }
+
+            if (id === 'quick-actions') {
+              return (
+                <aside
+                  key="quick-actions"
+                  aria-label="Quick Actions Bar"
+                  data-toolbar-id="quick-actions"
+                  data-dock={cfg.dock}
+                  data-orientation={cfg.orientation}
+                  data-locked={String(cfg.locked)}
+                  data-icon-size={cfg.iconSize}
+                  onClick={(e) => e.stopPropagation()}
+                  style={floatStyle}
+                  className={`${surfaceClass} ${
+                    isHoriz
+                      ? 'flex flex-row items-center gap-0.5 p-0.5'
+                      : placement === 'floating'
+                        ? 'flex flex-col items-center gap-0.5 pb-1 w-fit'
+                        : 'flex flex-col items-center gap-0.5 pb-1 border-t border-[var(--ps-panel-border)] w-full border-r-0 border-l-0 shrink-0'
+                  }`}
+                >
+                  <ToolbarHandle
+                    config={cfg}
+                    onUpdate={updateToolbarConfig}
+                    onReset={resetToolbar}
+                    onOpenManager={() => setToolbarManagerOpen(true)}
+                    onDragDockPreview={setToolbarDropZone}
+                    compact
+                  />
+                  <div
+                    className={
+                      isHoriz
+                        ? 'flex flex-row items-center gap-0.5 px-0.5'
+                        : twoColumnToolbar && placement !== 'floating'
+                          ? 'grid grid-cols-2 gap-0.5 place-items-center px-0.5'
+                          : 'flex flex-col items-center gap-0.5 px-0.5'
+                    }
+                  >
+                    <button
+                      type="button"
+                      onClick={() => runAutoEnhance('balanced')}
+                      disabled={!activeDoc}
+                      title="Auto-Enhance (A)"
+                      aria-label="Quick Auto-Enhance"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-amber-500 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
+                    >
+                      <Sparkles className={metrics.smallIconClass} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setHoveredToolCard(null);
-                        setGuidedTourOpen(true);
+                        const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc?.transform ?? {}) };
+                        updateTransform(
+                          { rotation90: ((tr.rotation90 + 90) % 360) as 0 | 90 | 180 | 270 },
+                          'Rotate +90°'
+                        );
                       }}
-                      className="text-[10px] font-semibold text-[#1473e6] hover:underline"
+                      disabled={!activeDoc}
+                      title="Rotate +90° CW (Shift+R)"
+                      aria-label="Quick Rotate +90°"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
                     >
-                      Learn more
+                      <RotateCw className={metrics.smallIconClass} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc?.transform ?? {}) };
+                        updateTransform({ flipH: !tr.flipH }, 'Flip Horizontal');
+                      }}
+                      disabled={!activeDoc}
+                      title="Flip Horizontal (Shift+H)"
+                      aria-label="Quick Flip Horizontal"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
+                    >
+                      <FlipHorizontal className={metrics.smallIconClass} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => performBackgroundRemoval()}
+                      disabled={!activeDoc || isProcessingAi}
+                      title="Remove Background / Subject Cutout"
+                      aria-label="Quick Remove Background"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
+                    >
+                      <Scissors className={metrics.smallIconClass} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copySelectionToLayer()}
+                      disabled={!activeDoc}
+                      title="Copy Selection / Visible to New Layer (Ctrl+J)"
+                      aria-label="Quick Copy to Layer"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
+                    >
+                      <Layers className={metrics.smallIconClass} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLiquifyModalOpen(true)}
+                      disabled={!activeDoc}
+                      title="Open Liquify Warp Studio (Ctrl+Shift+X)"
+                      aria-label="Quick Liquify Studio"
+                      className={`${metrics.actionBtnClass} rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35`}
+                    >
+                      <Waves className={metrics.smallIconClass} />
                     </button>
                   </div>
+                </aside>
+              );
+            }
+
+            if (id === 'colors-mode') {
+              return (
+                <aside
+                  key="colors-mode"
+                  aria-label="Colors & Mode Bar"
+                  data-toolbar-id="colors-mode"
+                  data-dock={cfg.dock}
+                  data-orientation={cfg.orientation}
+                  data-locked={String(cfg.locked)}
+                  data-icon-size={cfg.iconSize}
+                  onClick={(e) => e.stopPropagation()}
+                  style={floatStyle}
+                  className={`${surfaceClass} ${
+                    isHoriz
+                      ? 'flex flex-row items-center gap-1.5 p-0.5 pr-1.5'
+                      : placement === 'floating'
+                        ? 'flex flex-col items-center gap-1 pb-1.5 w-fit'
+                        : 'flex flex-col items-center gap-1 pb-1.5 border-t border-[var(--ps-panel-border)] w-full border-r-0 border-l-0 shrink-0'
+                  }`}
+                >
+                  <ToolbarHandle
+                    config={cfg}
+                    onUpdate={updateToolbarConfig}
+                    onReset={resetToolbar}
+                    onOpenManager={() => setToolbarManagerOpen(true)}
+                    onDragDockPreview={setToolbarDropZone}
+                    compact
+                  />
+                  <div className={`flex ${isHoriz ? 'flex-row items-center gap-1.5' : 'flex-col items-center gap-1'} px-0.5`}>
+                    <div className={`relative ${metrics.swatchOuter} shrink-0`}>
+                      <input
+                        type="color"
+                        value={backgroundColor}
+                        onChange={(e) => setBackgroundColor(e.target.value)}
+                        title="Background Color"
+                        className={`absolute bottom-0 right-0 ${metrics.swatchSquare} rounded-xs border border-zinc-400 dark:border-zinc-500 cursor-pointer p-0`}
+                        style={{ backgroundColor }}
+                      />
+                      <input
+                        type="color"
+                        value={brushColor}
+                        onChange={(e) => setBrushColor(e.target.value)}
+                        title="Foreground Color"
+                        className={`absolute top-0 left-0 ${metrics.swatchSquare} rounded-xs border border-white dark:border-zinc-900 shadow cursor-pointer p-0 z-10`}
+                        style={{ backgroundColor: brushColor }}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={swapFgBgColors}
+                        title="Swap Foreground / Background (X)"
+                        className="p-0.5 rounded-xs text-zinc-500 hover:text-sky-500"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetFgBgColors}
+                        title="Default Black & White (D)"
+                        className="px-1 rounded-xs text-[9px] font-mono-nums text-zinc-500 hover:text-sky-500"
+                      >
+                        B/W
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQuickMaskMode(!quickMaskMode)}
+                      title="Toggle Quick Mask Rubylith Overlay (Q)"
+                      className={`w-8 h-5 rounded-xs text-[10px] font-semibold border transition-colors ${
+                        quickMaskMode
+                          ? 'bg-rose-500 border-rose-500 text-white'
+                          : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-300 dark:border-[#3d3d43] text-zinc-500'
+                      }`}
+                    >
+                      QM
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setScreenMode(
+                          screenMode === 'standard'
+                            ? 'fullscreen-menus'
+                            : screenMode === 'fullscreen-menus'
+                              ? 'fullscreen'
+                              : 'standard'
+                        )
+                      }
+                      title={`Cycle Screen Mode (Shift+S) · Current: ${screenMode}`}
+                      className="w-8 h-5 rounded-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-[#34343a] flex items-center justify-center"
+                    >
+                      <Monitor className="w-3 h-3" />
+                    </button>
+                  </div>
+                </aside>
+              );
+            }
+
+            if (id === 'modify') {
+              const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc?.transform ?? {}) };
+              const modItems: Array<{ label: string; icon: React.ReactNode; onClick: () => void; active?: boolean }> = [
+                { label: 'Move (V)', icon: <MousePointer2 />, onClick: () => setActiveTool('move'), active: activeTool === 'move' },
+                { label: 'Rotate +90° (Shift+R)', icon: <RotateCw />, onClick: () => updateTransform({ rotation90: ((tr.rotation90 + 90) % 360) as 0 | 90 | 180 | 270 }, 'Rotate +90°') },
+                { label: 'Rotate -90° (Shift+L)', icon: <RotateCcw />, onClick: () => updateTransform({ rotation90: ((tr.rotation90 + 270) % 360) as 0 | 90 | 180 | 270 }, 'Rotate -90°') },
+                { label: 'Scale / Free Transform (Ctrl+T)', icon: <Maximize2 />, onClick: () => setFreeTransformActive(!freeTransformActive), active: freeTransformActive },
+                { label: 'Resize Image', icon: <LayoutGrid />, onClick: () => setImageSizeModalOpen(true) },
+                { label: 'Perspective', icon: <Crop />, onClick: () => setActiveTool('perspective-crop'), active: activeTool === 'perspective-crop' },
+                { label: 'Skew / Distort / Warp', icon: <Sliders />, onClick: () => setMeshWarpModalOpen(true) },
+                { label: 'Align Left', icon: <AlignLeft />, onClick: () => alignSelectedLayers('left') },
+                { label: 'Align Center', icon: <AlignCenter />, onClick: () => alignSelectedLayers('center-h') },
+                { label: 'Align Right', icon: <AlignRight />, onClick: () => alignSelectedLayers('right') },
+                { label: 'Distribute H', icon: <ArrowLeftRight />, onClick: () => alignSelectedLayers('dist-h') },
+                { label: 'Group Layers', icon: <FolderPlus />, onClick: () => groupSelectedLayer() },
+                { label: 'Ungroup', icon: <Ungroup />, onClick: () => showToast('Select a group folder in Layers to ungroup') },
+                { label: 'Duplicate Layer', icon: <Copy />, onClick: () => selectedLayer && duplicateLayer(selectedLayer.id) },
+                { label: 'Flip Horizontal', icon: <FlipHorizontal />, onClick: () => updateTransform({ flipH: !tr.flipH }, 'Flip Horizontal') },
+                { label: 'Flip Vertical', icon: <FlipVertical />, onClick: () => updateTransform({ flipV: !tr.flipV }, 'Flip Vertical') },
+              ];
+              return (
+                <aside
+                  key="modify"
+                  aria-label="Modify Toolbar"
+                  data-toolbar-id="modify"
+                  data-dock={cfg.dock}
+                  data-orientation={cfg.orientation}
+                  data-locked={String(cfg.locked)}
+                  data-icon-size={cfg.iconSize}
+                  style={floatStyle}
+                  className={`${surfaceClass} p-0.5 flex ${
+                    isHoriz
+                      ? 'flex-row items-center overflow-x-auto max-w-[90vw]'
+                      : placement === 'floating'
+                        ? 'flex-col items-center overflow-y-auto max-h-[calc(100vh-190px)] w-fit'
+                        : 'flex-col items-center overflow-y-auto h-full shrink-0'
+                  } gap-0.5`}
+                >
+                  <ToolbarHandle
+                    config={cfg}
+                    onUpdate={updateToolbarConfig}
+                    onReset={resetToolbar}
+                    onOpenManager={() => setToolbarManagerOpen(true)}
+                    onDragDockPreview={setToolbarDropZone}
+                    compact
+                  />
+                  <div className={isHoriz ? 'flex flex-row items-center gap-0.5' : 'flex flex-col items-center gap-0.5'}>
+                    {modItems.map((it) => (
+                      <button
+                        key={it.label}
+                        type="button"
+                        onClick={it.onClick}
+                        title={it.label}
+                        aria-label={`Modify: ${it.label}`}
+                        className={`${metrics.toolBtnClass} rounded-xs flex items-center justify-center transition-colors ${
+                          it.active
+                            ? 'bg-sky-500 text-white'
+                            : 'text-[var(--ps-panel-text)] hover:bg-white/10'
+                        }`}
+                      >
+                        <span className={`${metrics.iconClass} flex items-center justify-center [&>svg]:w-full [&>svg]:h-full`}>
+                          {it.icon}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </aside>
+              );
+            }
+
+            if (id === 'annotation') {
+              const annItems: Array<{ label: string; kind: string; icon: React.ReactNode }> = [
+                { label: 'Text Annotation', kind: 'text', icon: <Type /> },
+                { label: 'Arrow Markup', kind: 'arrow', icon: <ArrowRight /> },
+                { label: 'Leader Line', kind: 'leader', icon: <Spline /> },
+                { label: 'Rectangle Markup', kind: 'rectangle', icon: <Square /> },
+                { label: 'Circle Markup', kind: 'circle', icon: <Circle /> },
+                { label: 'Revision Cloud', kind: 'cloud', icon: <Cloud /> },
+                { label: 'Callout Note', kind: 'callout', icon: <MessageSquare /> },
+                { label: 'Freehand Mark', kind: 'freehand', icon: <Pencil /> },
+                { label: 'Highlight Box', kind: 'highlight', icon: <Highlighter /> },
+                { label: 'Dimension Line', kind: 'dimension', icon: <Ruler /> },
+                { label: 'Measurement', kind: 'measurement', icon: <Compass /> },
+                { label: 'Number Marker', kind: 'number', icon: <Hash /> },
+                { label: 'Symbol Stamp', kind: 'symbol', icon: <Star /> },
+              ];
+              return (
+                <aside
+                  key="annotation"
+                  aria-label="Annotation Toolbar"
+                  data-toolbar-id="annotation"
+                  data-dock={cfg.dock}
+                  data-orientation={cfg.orientation}
+                  data-locked={String(cfg.locked)}
+                  data-icon-size={cfg.iconSize}
+                  style={floatStyle}
+                  className={`${surfaceClass} p-0.5 flex ${
+                    isHoriz
+                      ? 'flex-row items-center overflow-x-auto max-w-[90vw]'
+                      : placement === 'floating'
+                        ? 'flex-col items-center overflow-y-auto max-h-[calc(100vh-190px)] w-fit'
+                        : 'flex-col items-center overflow-y-auto h-full shrink-0'
+                  } gap-0.5`}
+                >
+                  <ToolbarHandle
+                    config={cfg}
+                    onUpdate={updateToolbarConfig}
+                    onReset={resetToolbar}
+                    onOpenManager={() => setToolbarManagerOpen(true)}
+                    onDragDockPreview={setToolbarDropZone}
+                    compact
+                  />
+                  <div className={isHoriz ? 'flex flex-row items-center gap-0.5' : 'flex flex-col items-center gap-0.5'}>
+                    {annItems.map((it) => (
+                      <button
+                        key={it.kind}
+                        type="button"
+                        onClick={() => {
+                          if (it.kind === 'freehand') {
+                            setActiveTool('brush');
+                            showToast('Freehand markup brush active');
+                          } else if (it.kind === 'measurement') {
+                            setActiveTool('ruler');
+                            showToast('Ruler measurement active');
+                          } else {
+                            handleAddAnnotation(it.kind);
+                          }
+                        }}
+                        title={`${it.label} (Non-destructive Annotations Layer)`}
+                        aria-label={`Annotation: ${it.label}`}
+                        className={`${metrics.toolBtnClass} rounded-xs flex items-center justify-center text-[var(--ps-panel-text)] hover:bg-sky-500/20 hover:text-sky-400 transition-colors`}
+                      >
+                        <span className={`${metrics.iconClass} flex items-center justify-center [&>svg]:w-full [&>svg]:h-full`}>
+                          {it.icon}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </aside>
+              );
+            }
+
+            return null;
+          };
+
+          const leftIds = (['tools', 'modify', 'annotation', 'quick-actions', 'colors-mode'] as ToolbarId[]).filter(
+            (id) => toolbars[id].visible && toolbars[id].dock === 'left'
+          );
+          const rightIds = (['tools', 'modify', 'annotation', 'quick-actions', 'colors-mode'] as ToolbarId[]).filter(
+            (id) => toolbars[id].visible && toolbars[id].dock === 'right'
+          );
+          const floatingIds = (['tools', 'modify', 'annotation', 'quick-actions', 'colors-mode'] as ToolbarId[]).filter(
+            (id) => toolbars[id].visible && toolbars[id].dock === 'floating'
+          );
+
+          const PRIMARY_RAIL_IDS = new Set<ToolbarId>(['tools', 'quick-actions', 'colors-mode']);
+          const renderDockedRailGroup = (ids: ToolbarId[], side: 'left' | 'right') => {
+            const primaryIds = ids.filter((id) => PRIMARY_RAIL_IDS.has(id));
+            const extraIds = ids.filter((id) => !PRIMARY_RAIL_IDS.has(id));
+            const primaryHasHoriz = primaryIds.some((id) => toolbars[id].orientation === 'horizontal');
+            const isRightSide = side === 'right';
+            return (
+              <div
+                className={`ps-panel-tabbar flex flex-row items-stretch shrink-0 relative z-30 min-h-0 h-full ${
+                  isRightSide ? 'order-last border-l' : 'border-r'
+                } border-[var(--ps-panel-border)]`}
+              >
+                {primaryIds.length > 0 && (
+                  <div
+                    className={`flex shrink-0 min-h-0 h-full ${
+                      primaryHasHoriz
+                        ? 'flex-col items-start max-w-[45vw] overflow-x-auto'
+                        : 'flex-col items-center overflow-hidden'
+                    }`}
+                  >
+                    {primaryIds.map((id) => renderToolbarById(id, side))}
+                  </div>
+                )}
+                {extraIds.map((id) => renderToolbarById(id, side))}
+              </div>
+            );
+          };
+
+          return (
+            <>
+              {leftIds.length > 0 && renderDockedRailGroup(leftIds, 'left')}
+              {rightIds.length > 0 && renderDockedRailGroup(rightIds, 'right')}
+              {floatingIds.map((id) => renderToolbarById(id, 'floating'))}
+
+              {toolbarDropZone && (
+                <div
+                  aria-hidden="true"
+                  className={`fixed z-[115] pointer-events-none rounded-md border-2 border-dashed border-sky-400 bg-sky-500/20 flex items-center justify-center text-xs font-semibold text-sky-200 ${
+                    toolbarDropZone === 'left'
+                      ? 'left-1 top-10 bottom-9 w-16'
+                      : toolbarDropZone === 'right'
+                        ? 'right-1 top-10 bottom-9 w-16'
+                        : toolbarDropZone === 'top'
+                          ? 'left-4 right-4 top-9 h-11'
+                          : 'left-4 right-4 bottom-8 h-12'
+                  }`}
+                >
+                  Dock {toolbarDropZone.toUpperCase()}
                 </div>
-              </div>
-            )}
-
-            {/* Quick Commands Strip directly inside Left Toolbar */}
-            <div
-              className={`pt-1.5 mt-1 border-t border-zinc-200 dark:border-[#35353a] w-full px-1 ${
-                twoColumnToolbar
-                  ? 'grid grid-cols-2 gap-0.5 place-items-center'
-                  : 'flex flex-col items-center gap-0.5'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => runAutoEnhance('balanced')}
-                disabled={!activeDoc}
-                title="Auto-Enhance (A)"
-                aria-label="Quick Auto-Enhance"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-amber-500 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc?.transform ?? {}) };
-                  updateTransform(
-                    { rotation90: ((tr.rotation90 + 90) % 360) as 0 | 90 | 180 | 270 },
-                    'Rotate +90°'
-                  );
-                }}
-                disabled={!activeDoc}
-                title="Rotate +90° CW (Shift+R)"
-                aria-label="Quick Rotate +90°"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const tr = { ...DEFAULT_TRANSFORM, ...(activeDoc?.transform ?? {}) };
-                  updateTransform({ flipH: !tr.flipH }, 'Flip Horizontal');
-                }}
-                disabled={!activeDoc}
-                title="Flip Horizontal (Shift+H)"
-                aria-label="Quick Flip Horizontal"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <FlipHorizontal className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => performBackgroundRemoval()}
-                disabled={!activeDoc || isProcessingAi}
-                title="Remove Background / Subject Cutout"
-                aria-label="Quick Remove Background"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <Scissors className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => copySelectionToLayer()}
-                disabled={!activeDoc}
-                title="Copy Selection / Visible to New Layer (Ctrl+J)"
-                aria-label="Quick Copy to Layer"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <Layers className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setLiquifyModalOpen(true)}
-                disabled={!activeDoc}
-                title="Open Liquify Warp Studio"
-                aria-label="Quick Liquify Studio"
-                className="w-8 h-6 rounded-xs flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-[#34343a] disabled:opacity-35"
-              >
-                <Waves className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Foreground / Background Overlapping Swatches + Quick Mask + Screen Mode */}
-            <div className="pt-2 mt-1 border-t border-zinc-200 dark:border-[#35353a] flex flex-col items-center gap-1.5 w-full">
-              <div className="relative w-8 h-8">
-                <input
-                  type="color"
-                  value={backgroundColor}
-                  onChange={(e) => setBackgroundColor(e.target.value)}
-                  title="Background Color"
-                  className="absolute bottom-0 right-0 w-5 h-5 rounded-xs border border-zinc-400 dark:border-zinc-500 cursor-pointer p-0"
-                  style={{ backgroundColor }}
-                />
-                <input
-                  type="color"
-                  value={brushColor}
-                  onChange={(e) => setBrushColor(e.target.value)}
-                  title="Foreground Color"
-                  className="absolute top-0 left-0 w-5 h-5 rounded-xs border border-white dark:border-zinc-900 shadow cursor-pointer p-0 z-10"
-                  style={{ backgroundColor: brushColor }}
-                />
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={swapFgBgColors}
-                  title="Swap Foreground / Background (X)"
-                  className="p-0.5 rounded-xs text-zinc-500 hover:text-sky-500"
-                >
-                  <ArrowLeftRight className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={resetFgBgColors}
-                  title="Default Black & White (D)"
-                  className="px-1 rounded-xs text-[9px] font-mono-nums text-zinc-500 hover:text-sky-500"
-                >
-                  B/W
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuickMaskMode(!quickMaskMode)}
-                title="Toggle Quick Mask Rubylith Overlay (Q)"
-                className={`w-8 h-5 rounded-xs text-[10px] font-semibold border transition-colors ${
-                  quickMaskMode
-                    ? 'bg-rose-500 border-rose-500 text-white'
-                    : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-300 dark:border-[#3d3d43] text-zinc-500'
-                }`}
-              >
-                QM
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setScreenMode(
-                    screenMode === 'standard'
-                      ? 'fullscreen-menus'
-                      : screenMode === 'fullscreen-menus'
-                        ? 'fullscreen'
-                        : 'standard'
-                  )
-                }
-                title={`Cycle Screen Mode (Shift+S) · Current: ${screenMode}`}
-                className="w-8 h-5 rounded-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200 dark:hover:bg-[#34343a] flex items-center justify-center"
-              >
-                <Monitor className="w-3 h-3" />
-              </button>
-            </div>
-          </aside>
-        )}
+              )}
+            </>
+          );
+        })()}
 
         {/* LEFT DOCKABLE STUDIO PANELS */}
-        {screenMode !== 'fullscreen' && leftDockTabs.length > 0 && leftDockTab && (
-          <div className="flex shrink-0 relative">
+        {screenMode !== 'fullscreen' && leftDockTabs.length > 0 && leftDockTab && (() => {
+          const leftMeta = getPanelMeta(panelMetaMap, leftDockTab);
+          const leftAutoHidden = leftMeta.autoHide && hoveredAutoHidePanel !== leftDockTab;
+          return (
+          <div
+            className="flex shrink-0 relative"
+            onMouseEnter={() => leftMeta.autoHide && setHoveredAutoHidePanel(leftDockTab)}
+            onMouseLeave={() => hoveredAutoHidePanel === leftDockTab && setHoveredAutoHidePanel(null)}
+          >
             <aside
               aria-label="Left Studio Dock"
-              style={{ width: `${leftDockWidth}px` }}
+              style={{ width: leftAutoHidden ? '26px' : `${leftDockWidth}px` }}
               onDragOver={(e) => {
+                if (leftMeta.locked) return;
                 if (e.dataTransfer.types.includes('application/x-pm-panel')) {
                   e.preventDefault();
                   setHoveredDockZone('left-dock');
@@ -4049,6 +4622,7 @@ export const DesktopWorkspace: React.FC = () => {
               }}
               onDragLeave={() => setHoveredDockZone((z) => (z === 'left-dock' ? null : z))}
               onDrop={(e) => {
+                if (leftMeta.locked) return;
                 const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
                 if (panel) {
                   e.preventDefault();
@@ -4057,91 +4631,138 @@ export const DesktopWorkspace: React.FC = () => {
                 setDraggingPanelTab(null);
                 setHoveredDockZone(null);
               }}
-              className={`ps-panel border-r border-[var(--ps-panel-border)] flex flex-col shrink-0 transition-colors ${
+              className={`ps-panel border-r border-[var(--ps-panel-border)] flex flex-col shrink-0 transition-[width] duration-150 ${
                 hoveredDockZone === 'left-dock' ? 'ring-2 ring-inset ring-sky-500' : ''
               }`}
             >
-              <div className="ps-panel-tabbar flex items-center border-b px-1 pt-1 gap-0.5 shrink-0">
-                <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
-                  {leftDockTabs.map((tabId) => (
+              {leftAutoHidden ? (
+                <button
+                  type="button"
+                  onClick={() => updatePanelMeta(leftDockTab, { autoHide: false, pinned: true })}
+                  title={`${getPanelLabel(leftDockTab)} (Auto-Hidden — hover to peek or click to pin)`}
+                  className="flex-1 flex items-center justify-center text-[10px] font-semibold tracking-wider text-[var(--ps-panel-muted)] hover:text-white"
+                  style={{ writingMode: 'vertical-rl' }}
+                >
+                  {getPanelLabel(leftDockTab)}
+                </button>
+              ) : (
+                <>
+                  <div className="ps-panel-tabbar flex items-center border-b px-1 pt-1 gap-0.5 shrink-0">
+                    <div className="flex-1 flex items-center gap-0.5 overflow-x-auto">
+                      {leftDockTabs.map((tabId) => (
+                        <button
+                          key={tabId}
+                          type="button"
+                          draggable={!getPanelMeta(panelMetaMap, tabId).locked}
+                          onDragStart={(e) => {
+                            if (getPanelMeta(panelMetaMap, tabId).locked) return;
+                            e.dataTransfer.setData('application/x-pm-panel', tabId);
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDraggingPanelTab(tabId);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingPanelTab(null);
+                            setHoveredDockZone(null);
+                          }}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={(e) => {
+                            e.stopPropagation();
+                            const src = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
+                            if (src) {
+                              if (leftDockTabs.includes(src)) {
+                                reorderDockTabs('left-dock', src, tabId);
+                              } else {
+                                dockPanelToZone(src, 'left-dock');
+                              }
+                            }
+                            setDraggingPanelTab(null);
+                            setHoveredDockZone(null);
+                          }}
+                          onClick={() => setLeftDockTab(tabId)}
+                          className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
+                            leftDockTab === tabId
+                              ? 'border-sky-500 text-[var(--ps-panel-text)] bg-[var(--ps-panel-bg)]'
+                              : 'border-transparent text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
+                          }`}
+                        >
+                          {getPanelLabel(tabId)}
+                        </button>
+                      ))}
+                    </div>
                     <button
-                      key={tabId}
                       type="button"
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('application/x-pm-panel', tabId);
-                        e.dataTransfer.effectAllowed = 'move';
-                        setDraggingPanelTab(tabId);
-                      }}
-                      onDragEnd={() => {
-                        setDraggingPanelTab(null);
-                        setHoveredDockZone(null);
-                      }}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.stopPropagation();
-                        const src = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
-                        if (src) {
-                          if (leftDockTabs.includes(src)) {
-                            reorderDockTabs('left-dock', src, tabId);
-                          } else {
-                            dockPanelToZone(src, 'left-dock');
-                          }
-                        }
-                        setDraggingPanelTab(null);
-                        setHoveredDockZone(null);
-                      }}
-                      onClick={() => setLeftDockTab(tabId)}
-                      className={`px-2 py-1 text-[11px] font-medium rounded-t-xs border-b-2 transition-colors whitespace-nowrap ${
-                        leftDockTab === tabId
-                          ? 'border-sky-500 text-[var(--ps-panel-text)] bg-[var(--ps-panel-bg)]'
-                          : 'border-transparent text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
-                      }`}
+                      aria-label="Float Left Dock Panel"
+                      disabled={leftMeta.locked}
+                      onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'floating')}
+                      title="Float Active Left Panel"
+                      className="p-0.5 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 disabled:opacity-35 shrink-0"
                     >
-                      {getPanelLabel(tabId)}
+                      <ExternalLink className="w-3 h-3" />
                     </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Float Left Dock Panel"
-                  onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'floating')}
-                  title="Float Active Left Panel"
-                  className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Move Left Panel to Right Dock"
-                  onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'right-dock')}
-                  title="Dock Back to Right Studio"
-                  className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
-                >
-                  <PanelRightOpen className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="flex-1 min-h-0 overflow-hidden">
-                {renderStudioPanelBody(leftDockTab)}
-              </div>
+                    <button
+                      type="button"
+                      aria-label="Move Left Panel to Right Dock"
+                      disabled={leftMeta.locked}
+                      onClick={() => leftDockTab && dockPanelToZone(leftDockTab, 'right-dock')}
+                      title="Dock Back to Right Studio"
+                      className="p-0.5 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 disabled:opacity-35 shrink-0"
+                    >
+                      <PanelRightOpen className="w-3 h-3" />
+                    </button>
+                    <div className="mb-0.5">
+                      <PanelControls
+                        panelId={leftDockTab}
+                        zone="left-dock"
+                        meta={leftMeta}
+                        isSplitActive={Boolean(secondaryRightPanelTab)}
+                        onUpdateMeta={updatePanelMeta}
+                        onDock={dockPanelToZone}
+                        onToggleSplit={handleToggleSplitForPanel}
+                        onClose={() => setLeftDockTab(null)}
+                        onResetLayout={handleResetDefaultLayout}
+                        onResetSize={() => setLeftDockWidth(288)}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    {renderStudioPanelBody(leftDockTab)}
+                  </div>
+                </>
+              )}
             </aside>
             <div
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize Left Dock"
               onPointerDown={(e) => {
+                if (leftMeta.locked) return;
                 e.preventDefault();
                 setResizingEdge('left-dock');
               }}
-              onDoubleClick={() => setLeftDockWidth(288)}
-              title="Drag to Resize Left Dock (Double-click resets)"
-              className="w-1 cursor-col-resize bg-transparent hover:bg-sky-500/60 transition-colors shrink-0 z-20"
+              onDoubleClick={() => !leftMeta.locked && setLeftDockWidth(288)}
+              title={leftMeta.locked ? 'Left Dock Locked — unlock to resize' : 'Drag to Resize Left Dock (Double-click resets)'}
+              className={`w-1 transition-colors shrink-0 z-20 ${
+                leftMeta.locked ? 'cursor-not-allowed bg-amber-500/20' : 'cursor-col-resize bg-transparent hover:bg-sky-500/60'
+              }`}
             />
           </div>
-        )}
+          );
+        })()}
 
         {/* CENTER DOCUMENT TABS + CANVAS + OPTIONAL TEMPLATE DRAWER */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-zinc-200 dark:bg-[#1c1c1e]">
+        <main
+          className="flex-1 flex flex-col min-w-0 min-h-0 relative bg-zinc-200 dark:bg-[#1c1c1e]"
+          onMouseMove={(e) => {
+            if (!activeDoc) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+            setCursorCoords({
+              x: Math.round(relX * activeDoc.width),
+              y: Math.round(relY * activeDoc.height),
+            });
+          }}
+        >
           {smartObjectSession && (
             <div className="px-3 py-1.5 bg-sky-500/15 border-b border-sky-500/40 flex items-center justify-between gap-3 shrink-0 text-xs">
               <div className="flex items-center gap-2 text-sky-600 dark:text-sky-300 font-medium truncate">
@@ -4324,7 +4945,47 @@ export const DesktopWorkspace: React.FC = () => {
 
           <div className="relative flex-1 min-h-0 flex flex-col">
             <CanvasStage />
+            {showGrid && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 opacity-35"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(56,189,248,0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.45) 1px, transparent 1px)',
+                  backgroundSize: '32px 32px',
+                }}
+              />
+            )}
+            {(workspaceViewMode === 'layout-01' || workspaceViewMode === 'layout-02') && (
+              <div
+                aria-label="Print Layout Sheet Preview"
+                className="pointer-events-none absolute inset-4 z-10 flex items-center justify-center"
+              >
+                <div
+                  className={`border-2 border-dashed border-sky-400/80 rounded-sm shadow-2xl bg-white/5 flex items-start justify-end p-2 ${
+                    workspaceViewMode === 'layout-01' ? 'h-full aspect-[210/297] max-w-full' : 'w-full aspect-[297/210] max-h-full'
+                  }`}
+                >
+                  <span className="px-2 py-0.5 rounded-xs bg-sky-500/90 text-white text-[10px] font-semibold">
+                    {workspaceViewMode === 'layout-01' ? 'Layout 01 · A4 Portrait' : 'Layout 02 · A4 Landscape'}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
+
+          {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
+            <ModelLayoutTabs
+              mode={workspaceViewMode}
+              onChangeMode={(m) => {
+                setWorkspaceViewMode(m);
+                if (m === 'presentation') {
+                  setScreenMode('fullscreen');
+                }
+              }}
+              onOpenPrintStudio={() => openPrintModal()}
+            />
+          )}
 
           {/* Optional Templates Overlay Drawer */}
           {showTemplatesDrawer && (
@@ -4383,26 +5044,45 @@ export const DesktopWorkspace: React.FC = () => {
         </main>
 
         {/* RIGHT DOCKABLE PHOTOSHOP STUDIO PANELS + VERTICAL PANEL ICON RAIL */}
-        {screenMode !== 'fullscreen' && (
-          <div className="flex shrink-0 relative">
-            {!rightPanelCollapsed && (
+        {screenMode !== 'fullscreen' && (() => {
+          const rightMeta = getPanelMeta(panelMetaMap, rightPanelTab);
+          const rightAutoHidden = rightMeta.autoHide && hoveredAutoHidePanel !== rightPanelTab;
+          const splitMeta = secondaryRightPanelTab ? getPanelMeta(panelMetaMap, secondaryRightPanelTab) : null;
+          const splitAutoHidden = Boolean(
+            secondaryRightPanelTab && splitMeta?.autoHide && hoveredAutoHidePanel !== secondaryRightPanelTab
+          );
+          return (
+          <div
+            className="flex shrink-0 relative"
+            onMouseEnter={() => rightMeta.autoHide && setHoveredAutoHidePanel(rightPanelTab)}
+            onMouseLeave={() => {
+              if (hoveredAutoHidePanel === rightPanelTab || hoveredAutoHidePanel === secondaryRightPanelTab) {
+                setHoveredAutoHidePanel(null);
+              }
+            }}
+          >
+            {!rightPanelCollapsed && !rightAutoHidden && (
               <>
                 <div
                   role="separator"
                   aria-orientation="vertical"
                   aria-label="Resize Right Dock"
                   onPointerDown={(e) => {
+                    if (rightMeta.locked) return;
                     e.preventDefault();
                     setResizingEdge('right-dock');
                   }}
-                  onDoubleClick={() => setRightDockWidth(320)}
-                  title="Drag to Resize Right Studio Dock (Double-click snaps to 320px)"
-                  className="w-1 cursor-col-resize bg-transparent hover:bg-sky-500/60 transition-colors shrink-0 z-20"
+                  onDoubleClick={() => !rightMeta.locked && setRightDockWidth(320)}
+                  title={rightMeta.locked ? 'Right Dock Locked — unlock to resize' : 'Drag to Resize Right Studio Dock (Double-click snaps to 320px)'}
+                  className={`w-1 transition-colors shrink-0 z-20 ${
+                    rightMeta.locked ? 'cursor-not-allowed bg-amber-500/20' : 'cursor-col-resize bg-transparent hover:bg-sky-500/60'
+                  }`}
                 />
                 <aside
                   aria-label="Right Studio Dock"
                   style={{ width: `${rightDockWidth}px` }}
                   onDragOver={(e) => {
+                    if (rightMeta.locked) return;
                     if (e.dataTransfer.types.includes('application/x-pm-panel')) {
                       e.preventDefault();
                       setHoveredDockZone('right-dock');
@@ -4410,6 +5090,7 @@ export const DesktopWorkspace: React.FC = () => {
                   }}
                   onDragLeave={() => setHoveredDockZone((z) => (z === 'right-dock' ? null : z))}
                   onDrop={(e) => {
+                    if (rightMeta.locked) return;
                     const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
                     if (panel) {
                       e.preventDefault();
@@ -4429,8 +5110,9 @@ export const DesktopWorkspace: React.FC = () => {
                         <button
                           key={tabId}
                           type="button"
-                          draggable
+                          draggable={!getPanelMeta(panelMetaMap, tabId).locked}
                           onDragStart={(e) => {
+                            if (getPanelMeta(panelMetaMap, tabId).locked) return;
                             e.dataTransfer.setData('application/x-pm-panel', tabId);
                             e.dataTransfer.effectAllowed = 'move';
                             setDraggingPanelTab(tabId);
@@ -4467,41 +5149,50 @@ export const DesktopWorkspace: React.FC = () => {
                     <button
                       type="button"
                       aria-label="Dock Active Panel to Left Dock"
+                      disabled={rightMeta.locked}
                       onClick={() => dockPanelToZone(rightPanelTab, 'left-dock')}
                       title="Dock Active Panel to Left Studio"
-                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
+                      className="p-0.5 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 disabled:opacity-35 shrink-0"
                     >
                       <PanelLeftOpen className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       aria-label="Float Active Panel"
+                      disabled={rightMeta.locked}
                       onClick={() => dockPanelToZone(rightPanelTab, 'floating')}
                       title="Pop Out Active Panel as Floating Window"
-                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 shrink-0"
+                      className="p-0.5 rounded-xs mb-0.5 text-zinc-400 hover:text-sky-500 disabled:opacity-35 shrink-0"
                     >
                       <ExternalLink className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
+                      disabled={rightMeta.locked}
                       onClick={() => setSecondaryRightPanelTab(secondaryRightPanelTab ? null : 'channels')}
                       title={secondaryRightPanelTab ? 'Close Split Pane' : 'Split Vertical Dock Pane'}
-                      className={`p-1 rounded-xs mb-0.5 shrink-0 ${
+                      className={`p-0.5 rounded-xs mb-0.5 disabled:opacity-35 shrink-0 ${
                         secondaryRightPanelTab
                           ? 'text-sky-500 bg-sky-500/10'
                           : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
                       }`}
                     >
-                      <Columns2 className="w-3.5 h-3.5" />
+                      <Columns2 className="w-3 h-3" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setRightPanelCollapsed(true)}
-                      title="Collapse Studio Dock to Icon Rail"
-                      className="p-1 rounded-xs mb-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 shrink-0"
-                    >
-                      <PanelRightClose className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="mb-0.5">
+                      <PanelControls
+                        panelId={rightPanelTab}
+                        zone="right-dock"
+                        meta={rightMeta}
+                        isSplitActive={Boolean(secondaryRightPanelTab)}
+                        onUpdateMeta={updatePanelMeta}
+                        onDock={dockPanelToZone}
+                        onToggleSplit={handleToggleSplitForPanel}
+                        onClose={() => setRightPanelCollapsed(true)}
+                        onResetLayout={handleResetDefaultLayout}
+                        onResetSize={() => setRightDockWidth(320)}
+                      />
+                    </div>
                   </div>
 
                   {/* Real-time RGB Histogram */}
@@ -4509,28 +5200,38 @@ export const DesktopWorkspace: React.FC = () => {
 
                   <div ref={rightDockBodyRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
                     <div
-                      style={secondaryRightPanelTab ? { height: `${Math.round(rightSplitRatio * 100)}%` } : undefined}
+                      style={
+                        secondaryRightPanelTab
+                          ? { height: splitAutoHidden ? 'calc(100% - 30px)' : `${Math.round(rightSplitRatio * 100)}%` }
+                          : undefined
+                      }
                       className={`${secondaryRightPanelTab ? 'shrink-0' : 'flex-1'} min-h-0 overflow-hidden`}
                     >
                       {renderStudioPanelBody(rightPanelTab)}
                     </div>
 
-                    {secondaryRightPanelTab && (
+                    {secondaryRightPanelTab && splitMeta && (
                       <>
                         <div
                           role="separator"
                           aria-orientation="horizontal"
                           aria-label="Resize Split Dock"
                           onPointerDown={(e) => {
+                            if (splitMeta.locked) return;
                             e.preventDefault();
                             setResizingEdge('right-split');
                           }}
-                          onDoubleClick={() => setRightSplitRatio(0.5)}
-                          title="Drag to Adjust Split Ratio (Double-click snaps 50/50)"
-                          className="h-1 cursor-row-resize bg-zinc-200 dark:bg-[#383838] hover:bg-sky-500 transition-colors shrink-0"
+                          onDoubleClick={() => !splitMeta.locked && setRightSplitRatio(0.5)}
+                          title={splitMeta.locked ? 'Split Panel Locked — unlock to resize' : 'Drag to Adjust Split Ratio (Double-click snaps 50/50)'}
+                          className={`h-1 transition-colors shrink-0 ${
+                            splitMeta.locked ? 'cursor-not-allowed bg-amber-500/25' : 'cursor-row-resize bg-zinc-200 dark:bg-[#383838] hover:bg-sky-500'
+                          }`}
                         />
                         <div
+                          onMouseEnter={() => splitMeta.autoHide && setHoveredAutoHidePanel(secondaryRightPanelTab)}
+                          onMouseLeave={() => hoveredAutoHidePanel === secondaryRightPanelTab && setHoveredAutoHidePanel(null)}
                           onDragOver={(e) => {
+                            if (splitMeta.locked) return;
                             if (e.dataTransfer.types.includes('application/x-pm-panel')) {
                               e.preventDefault();
                               e.stopPropagation();
@@ -4538,6 +5239,7 @@ export const DesktopWorkspace: React.FC = () => {
                             }
                           }}
                           onDrop={(e) => {
+                            if (splitMeta.locked) return;
                             const panel = e.dataTransfer.getData('application/x-pm-panel') as RightPanelTab;
                             if (panel) {
                               e.preventDefault();
@@ -4551,7 +5253,7 @@ export const DesktopWorkspace: React.FC = () => {
                             hoveredDockZone === 'right-secondary' ? 'ring-2 ring-inset ring-sky-500' : ''
                           }`}
                         >
-                          <div className="ps-panel-tabbar px-2 py-1 border-b flex items-center justify-between text-[10px] shrink-0">
+                          <div className="ps-panel-tabbar px-2 py-1 border-b flex items-center justify-between gap-1 text-[10px] shrink-0">
                             <select
                               aria-label="Split Dock Panel"
                               value={secondaryRightPanelTab}
@@ -4564,27 +5266,35 @@ export const DesktopWorkspace: React.FC = () => {
                                 </option>
                               ))}
                             </select>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-0.5">
                               <button
                                 type="button"
+                                disabled={splitMeta.locked}
                                 onClick={() => dockPanelToZone(secondaryRightPanelTab, 'floating')}
                                 title="Float Split Panel"
-                                className="text-zinc-400 hover:text-sky-500"
+                                className="p-0.5 text-zinc-400 hover:text-sky-500 disabled:opacity-35"
                               >
                                 <ExternalLink className="w-3 h-3" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setSecondaryRightPanelTab(null)}
-                                className="text-zinc-400 hover:text-rose-500"
-                              >
-                                Close Split
-                              </button>
+                              <PanelControls
+                                panelId={secondaryRightPanelTab}
+                                zone="right-secondary"
+                                meta={splitMeta}
+                                isSplitActive
+                                onUpdateMeta={updatePanelMeta}
+                                onDock={dockPanelToZone}
+                                onToggleSplit={() => setSecondaryRightPanelTab(null)}
+                                onClose={() => setSecondaryRightPanelTab(null)}
+                                onResetLayout={handleResetDefaultLayout}
+                                onResetSize={() => setRightSplitRatio(0.5)}
+                              />
                             </div>
                           </div>
-                          <div className="flex-1 min-h-0 overflow-hidden">
-                            {renderStudioPanelBody(secondaryRightPanelTab)}
-                          </div>
+                          {!splitAutoHidden && (
+                            <div className="flex-1 min-h-0 overflow-hidden">
+                              {renderStudioPanelBody(secondaryRightPanelTab)}
+                            </div>
+                          )}
                         </div>
                       </>
                     )}
@@ -4623,11 +5333,24 @@ export const DesktopWorkspace: React.FC = () => {
             <aside className="ps-panel-tabbar w-9 border-l border-[var(--ps-panel-border)] py-1.5 flex flex-col items-center gap-1 shrink-0 select-none">
               <button
                 type="button"
-                onClick={() => setRightPanelCollapsed(!rightPanelCollapsed)}
-                title={rightPanelCollapsed ? 'Expand Panels' : 'Collapse Panels'}
+                onClick={() => {
+                  if (rightAutoHidden) {
+                    updatePanelMeta(rightPanelTab, { autoHide: false, pinned: true });
+                    setRightPanelCollapsed(false);
+                  } else {
+                    setRightPanelCollapsed(!rightPanelCollapsed);
+                  }
+                }}
+                title={
+                  rightAutoHidden
+                    ? 'Pin & Expand Auto-Hidden Panel'
+                    : rightPanelCollapsed
+                      ? 'Expand Panels'
+                      : 'Collapse Panels'
+                }
                 className="w-7 h-6 rounded-xs hover:bg-black/10 dark:hover:bg-white/10 text-[var(--ps-panel-muted)] flex items-center justify-center mb-1"
               >
-                {rightPanelCollapsed ? (
+                {rightPanelCollapsed || rightAutoHidden ? (
                   <PanelRightOpen className="w-3.5 h-3.5" />
                 ) : (
                   <PanelRightClose className="w-3.5 h-3.5" />
@@ -4675,7 +5398,8 @@ export const DesktopWorkspace: React.FC = () => {
               })}
             </aside>
           </div>
-        )}
+          );
+        })()}
 
         {/* DOCK DROP TARGET OVERLAYS DURING PANEL DRAG */}
         {(draggingPanelTab || activeFloatingOp?.kind === 'drag') && screenMode !== 'fullscreen' && (
@@ -4727,20 +5451,27 @@ export const DesktopWorkspace: React.FC = () => {
 
         {/* FLOATING DRAGGABLE & MAGNETICALLY SNAPPING PANEL WINDOWS */}
         {screenMode !== 'fullscreen' &&
-          floatingPanels.map((fp) => (
+          floatingPanels.map((fp) => {
+            const fpMeta = getPanelMeta(panelMetaMap, fp.id);
+            const fpAutoHidden = fpMeta.autoHide && hoveredAutoHidePanel !== fp.id;
+            const fpCollapsed = fp.minimized || fpAutoHidden;
+            return (
             <section
               key={fp.id}
               aria-label={`Floating ${getPanelLabel(fp.id)} Panel`}
+              onMouseEnter={() => fpMeta.autoHide && setHoveredAutoHidePanel(fp.id)}
+              onMouseLeave={() => hoveredAutoHidePanel === fp.id && setHoveredAutoHidePanel(null)}
               style={{
                 left: `${fp.x}px`,
                 top: `${fp.y}px`,
                 width: `${fp.width}px`,
-                height: fp.minimized ? '34px' : `${fp.height}px`,
+                height: fpCollapsed ? '34px' : `${fp.height}px`,
               }}
               className="ps-panel fixed z-40 rounded-xs border border-[var(--ps-panel-border-strong)] shadow-2xl flex flex-col overflow-hidden"
             >
               <header
                 onPointerDown={(e) => {
+                  if (fpMeta.locked) return;
                   if ((e.target as HTMLElement).closest('button')) return;
                   e.preventDefault();
                   setActiveFloatingOp({
@@ -4750,7 +5481,9 @@ export const DesktopWorkspace: React.FC = () => {
                     offsetY: e.clientY - fp.y,
                   });
                 }}
-                className="ps-panel-tabbar h-8 px-2 border-b flex items-center justify-between gap-1.5 cursor-move select-none shrink-0"
+                className={`ps-panel-tabbar h-8 px-2 border-b flex items-center justify-between gap-1.5 select-none shrink-0 ${
+                  fpMeta.locked ? 'cursor-default' : 'cursor-move'
+                }`}
               >
                 <div className="flex items-center gap-1 min-w-0">
                   <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
@@ -4760,18 +5493,20 @@ export const DesktopWorkspace: React.FC = () => {
                   <button
                     type="button"
                     aria-label={`Dock ${getPanelLabel(fp.id)} Left`}
+                    disabled={fpMeta.locked}
                     onClick={() => dockPanelToZone(fp.id, 'left-dock')}
                     title="Dock to Left Studio"
-                    className="p-1 rounded-xs text-zinc-500 hover:text-sky-500"
+                    className="p-0.5 rounded-xs text-zinc-500 hover:text-sky-500 disabled:opacity-35"
                   >
                     <PanelLeftOpen className="w-3 h-3" />
                   </button>
                   <button
                     type="button"
                     aria-label={`Dock ${getPanelLabel(fp.id)} Right`}
+                    disabled={fpMeta.locked}
                     onClick={() => dockPanelToZone(fp.id, 'right-dock')}
                     title="Dock to Right Studio"
-                    className="p-1 rounded-xs text-zinc-500 hover:text-sky-500"
+                    className="p-0.5 rounded-xs text-zinc-500 hover:text-sky-500 disabled:opacity-35"
                   >
                     <PanelRightOpen className="w-3 h-3" />
                   </button>
@@ -4780,28 +5515,32 @@ export const DesktopWorkspace: React.FC = () => {
                     aria-label={`Minimize ${getPanelLabel(fp.id)}`}
                     onClick={() => toggleFloatingPanelMinimize(fp.id)}
                     title={fp.minimized ? 'Expand Panel' : 'Minimize Panel'}
-                    className="p-1 rounded-xs text-zinc-500 hover:text-zinc-200"
+                    className="p-0.5 rounded-xs text-zinc-500 hover:text-zinc-200"
                   >
                     <Minus className="w-3 h-3" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`Close ${getPanelLabel(fp.id)}`}
-                    onClick={() => closeFloatingPanel(fp.id)}
-                    title="Close Floating Panel"
-                    className="p-1 rounded-xs text-zinc-500 hover:text-rose-500"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+                  <PanelControls
+                    panelId={fp.id}
+                    zone="floating"
+                    meta={fpMeta}
+                    isSplitActive={secondaryRightPanelTab === fp.id}
+                    onUpdateMeta={updatePanelMeta}
+                    onDock={dockPanelToZone}
+                    onToggleSplit={handleToggleSplitForPanel}
+                    onClose={() => closeFloatingPanel(fp.id)}
+                    onResetLayout={handleResetDefaultLayout}
+                    onResetSize={() => resizeFloatingPanel(fp.id, 300, 380)}
+                  />
                 </div>
               </header>
-              {!fp.minimized && (
+              {!fpCollapsed && (
                 <div className="flex-1 min-h-0 overflow-hidden relative">
                   {renderStudioPanelBody(fp.id)}
                   <div
                     role="separator"
                     aria-label={`Resize ${getPanelLabel(fp.id)}`}
                     onPointerDown={(e) => {
+                      if (fpMeta.locked) return;
                       e.preventDefault();
                       e.stopPropagation();
                       setActiveFloatingOp({
@@ -4813,14 +5552,20 @@ export const DesktopWorkspace: React.FC = () => {
                         startH: fp.height,
                       });
                     }}
-                    className="absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize flex items-end justify-end p-0.5 text-zinc-400 hover:text-sky-500"
+                    title={fpMeta.locked ? 'Position Locked — unlock to resize' : 'Drag to resize panel'}
+                    className={`absolute bottom-0 right-0 w-3.5 h-3.5 flex items-end justify-end p-0.5 ${
+                      fpMeta.locked
+                        ? 'cursor-not-allowed text-amber-500/50'
+                        : 'cursor-nwse-resize text-zinc-400 hover:text-sky-500'
+                    }`}
                   >
                     <span className="w-1.5 h-1.5 border-r-2 border-b-2 border-current" />
                   </div>
                 </div>
               )}
             </section>
-          ))}
+            );
+          })}
 
         {/* MAGNETIC SNAP ALIGNMENT HAIRLINES */}
         {snapGuides.x !== null && (
@@ -4842,11 +5587,53 @@ export const DesktopWorkspace: React.FC = () => {
 
       {/* 4. BOTTOM PRESET FILMSTRIP & PHOTOSHOP CANVAS STATUS BAR */}
       <footer className="border-t border-zinc-300 dark:border-[#35353a] bg-zinc-50 dark:bg-[#1e1e21] shrink-0 select-none">
-        {showBottomFilmstrip && activeDoc && !showHomeScreen && (
-          <div className="px-3 py-1.5 flex items-center gap-2 overflow-x-auto border-b border-zinc-200 dark:border-[#35353a]">
+        {toolbars.filmstrip.visible && activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (() => {
+          const fsCfg = toolbars.filmstrip;
+          const fsMetrics = getToolbarIconMetrics(fsCfg.iconSize);
+          const fsIsVert = fsCfg.orientation === 'vertical';
+          const fsClass =
+            fsCfg.dock === 'floating'
+              ? `ps-panel-tabbar fixed z-[45] rounded-md border border-[var(--ps-panel-border-strong)] shadow-2xl p-1 flex ${
+                  fsIsVert ? 'flex-col w-40 max-h-[60vh] overflow-y-auto' : 'flex-row items-center max-w-[88vw] overflow-x-auto'
+                } gap-1.5`
+              : fsCfg.dock === 'left'
+                ? `ps-panel-tabbar fixed left-0 top-8 bottom-7 z-[37] border-r border-[var(--ps-panel-border)] shadow-xl p-1 flex ${
+                    fsIsVert ? 'flex-col w-36 overflow-y-auto' : 'flex-row items-center max-w-[45vw] h-12 bottom-auto overflow-x-auto'
+                  } gap-1.5`
+                : fsCfg.dock === 'right'
+                  ? `ps-panel-tabbar fixed right-9 top-8 bottom-7 z-[37] border-l border-[var(--ps-panel-border)] shadow-xl p-1 flex ${
+                      fsIsVert ? 'flex-col w-36 overflow-y-auto' : 'flex-row items-center max-w-[45vw] h-12 bottom-auto overflow-x-auto'
+                    } gap-1.5`
+                  : `px-2 py-1 flex ${
+                      fsIsVert ? 'flex-col max-h-40 overflow-y-auto' : 'flex-row items-center overflow-x-auto'
+                    } gap-2 border-b border-zinc-200 dark:border-[#35353a]`;
+          const fsStyle: React.CSSProperties | undefined =
+            fsCfg.dock === 'floating'
+              ? { left: `${fsCfg.floatingX}px`, top: `${fsCfg.floatingY}px` }
+              : undefined;
+          return (
+          <div
+            data-toolbar-id="filmstrip"
+            data-dock={fsCfg.dock}
+            data-orientation={fsCfg.orientation}
+            data-locked={String(fsCfg.locked)}
+            data-icon-size={fsCfg.iconSize}
+            aria-label="Preset Filmstrip"
+            style={fsStyle}
+            className={fsClass}
+          >
+            <ToolbarHandle
+              config={fsCfg}
+              onUpdate={updateToolbarConfig}
+              onReset={resetToolbar}
+              onOpenManager={() => setToolbarManagerOpen(true)}
+              onDragDockPreview={setToolbarDropZone}
+              compact
+            />
             <button
               onClick={() => applyPreset(null, 100)}
-              className={`px-2.5 py-1 rounded-xs text-[11px] font-medium shrink-0 border ${
+              title="Clear Preset Filter (0)"
+              className={`px-2.5 py-1 rounded-xs ${fsMetrics.textClass} font-medium shrink-0 border ${
                 !activePreset
                   ? 'border-sky-500 bg-sky-500/10 text-sky-500'
                   : 'border-zinc-200 dark:border-[#3d3d43] text-zinc-500'
@@ -4866,7 +5653,7 @@ export const DesktopWorkspace: React.FC = () => {
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
                   onClick={() => applyPreset(p.id, 100)}
-                  title="Click or drag onto canvas to apply preset"
+                  title={`${p.name} · Click or drag onto canvas to apply (F / Shift+F to cycle)`}
                   className={`flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xs border shrink-0 transition-colors ${
                     isSel
                       ? 'border-sky-500 bg-sky-500/10 text-zinc-900 dark:text-zinc-100'
@@ -4877,14 +5664,23 @@ export const DesktopWorkspace: React.FC = () => {
                     <img
                       src={presetThumbnails[p.id]}
                       alt={p.name}
-                      className="w-7 h-5 rounded-xs object-cover"
+                      className={`${fsMetrics.thumbClass} rounded-xs object-cover`}
                     />
                   )}
-                  <span className="text-[11px] whitespace-nowrap">{p.name}</span>
+                  <span className={`${fsMetrics.textClass} whitespace-nowrap`}>{p.name}</span>
                 </button>
               );
             })}
           </div>
+          );
+        })()}
+
+        {activeDoc && !showHomeScreen && screenMode !== 'fullscreen' && (
+          <CommandBar
+            onOpenFilterGallery={() => setFilterGalleryOpen(true)}
+            onOpenToolbarManager={() => setToolbarManagerOpen(true)}
+            onToggleGrid={() => setShowGrid(!showGrid)}
+          />
         )}
 
         <div className="min-h-7 py-0.5 px-2.5 flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 overflow-x-auto">
@@ -4916,13 +5712,54 @@ export const DesktopWorkspace: React.FC = () => {
             <span className="font-mono-nums whitespace-nowrap">
               {activeDoc ? `Doc: ${activeDoc.width} × ${activeDoc.height} px` : 'No Document'}
             </span>
+            {activeDoc && (
+              <>
+                <span className="hidden md:inline text-zinc-400">·</span>
+                <span className="hidden md:inline font-mono-nums whitespace-nowrap" title="Document Resolution">
+                  {activeDoc.dpi ?? 300} DPI
+                </span>
+                <span className="hidden md:inline text-zinc-400">·</span>
+                <span className="hidden md:inline font-mono-nums whitespace-nowrap" title="Color Mode & Bit Depth">
+                  RGB/{activeDoc.bitDepth ?? 8}
+                </span>
+                <span className="hidden lg:inline text-zinc-400">·</span>
+                <span className="hidden lg:inline font-mono-nums whitespace-nowrap" title="Estimated Uncompressed Document Size">
+                  {(() => {
+                    const bytes = activeDoc.width * activeDoc.height * 4 * Math.max(1, activeDoc.layers.length);
+                    return bytes >= 1024 * 1024
+                      ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+                      : `${Math.round(bytes / 1024)} KB`;
+                  })()}
+                </span>
+                <span className="hidden xl:inline text-zinc-400">·</span>
+                <span className="hidden xl:inline font-mono-nums whitespace-nowrap text-sky-400" title="Selected Tool">
+                  {activeTool.replace(/-/g, ' ')}
+                </span>
+                <span className="hidden lg:inline text-zinc-400">·</span>
+                <span className="hidden lg:inline font-mono-nums whitespace-nowrap" title="Cursor Coordinates (X, Y)">
+                  X:{cursorCoords.x} Y:{cursorCoords.y}
+                </span>
+                <span className="hidden 2xl:inline text-zinc-400">·</span>
+                <span className="hidden 2xl:inline font-mono-nums whitespace-nowrap" title="GPU Engine & Memory">
+                  MEM:{(() => {
+                    const totalPx = documents.reduce((s, d) => s + d.width * d.height * 4, 0);
+                    return `${Math.max(4, Math.round(totalPx / (1024 * 1024)))}MB`;
+                  })()} · GPU:Canvas2D
+                </span>
+                <span className="hidden 2xl:inline text-zinc-400">·</span>
+                <span
+                  className={`hidden 2xl:inline whitespace-nowrap ${
+                    isProcessingAi ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                  title="Background Processing Status"
+                >
+                  {isProcessingAi ? aiStatusMessage ?? 'Processing...' : 'Ready'}
+                </span>
+              </>
+            )}
             <span className="text-zinc-400">·</span>
             <span className="font-mono-nums whitespace-nowrap">
               {activeDoc ? `${activeDoc.layers.length} layer${activeDoc.layers.length === 1 ? '' : 's'}` : '0 layers'}
-            </span>
-            <span className="hidden xl:inline text-zinc-400">·</span>
-            <span className="hidden xl:inline truncate max-w-[180px]">
-              {activePreset ? `${activePreset.name} (${activePreset.category})` : 'Original Image'}
             </span>
           </div>
           <div className="flex items-center gap-1.5 font-mono-nums shrink-0">
@@ -5310,6 +6147,14 @@ export const DesktopWorkspace: React.FC = () => {
         open={layerEngineOpen}
         initialTab={layerEngineTab}
         onClose={() => setLayerEngineOpen(false)}
+      />
+      <ToolbarManagerModal
+        open={toolbarManagerOpen}
+        onClose={() => setToolbarManagerOpen(false)}
+        toolbars={toolbars}
+        onUpdate={updateToolbarConfig}
+        onToggleAllLock={toggleAllToolbarsLock}
+        onResetAll={resetAllToolbars}
       />
     </div>
   );

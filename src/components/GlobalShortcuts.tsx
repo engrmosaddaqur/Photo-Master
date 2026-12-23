@@ -3,6 +3,7 @@ import { useEditor } from '../state/EditorContext';
 import { DEFAULT_TRANSFORM } from '../preset-engine/engine';
 import { isSelectionTool, translateSelectionRect } from '../services/pixelTools';
 import { ToolId } from '../types/editor';
+import { ToolbarId } from '../services/toolbarConfig';
 import { openUniversalOpenDialog } from './UniversalFileDialog';
 
 export interface ShortcutDefinition {
@@ -15,7 +16,8 @@ export interface ShortcutDefinition {
     | 'Transform & Filters'
     | 'Canvas & Brush'
     | 'Selection & Crop'
-    | 'Paint, Retouch & Vector';
+    | 'Paint, Retouch & Vector'
+    | 'Toolbars & Layout';
 }
 
 export const QUICK_FILTER_PRESET_IDS = [
@@ -118,6 +120,19 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'tool-text', keys: ['T'], action: 'Text Tool', description: 'Click anywhere on canvas to add editable typography', category: 'Paint, Retouch & Vector' },
   { id: 'tool-hand', keys: ['H'], action: 'Hand Pan', description: 'Drag to pan around zoomed canvas', category: 'Paint, Retouch & Vector' },
   { id: 'tool-zoom', keys: ['Z'], action: 'Zoom Tool', description: 'Click to zoom in, Alt+Click to zoom out', category: 'Paint, Retouch & Vector' },
+
+  { id: 'toolbar-tools', keys: ['Alt', 'Shift', '1'], action: 'Toggle Tools Bar', description: 'Show or hide the main Tools Bar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-quick', keys: ['Alt', 'Shift', '2'], action: 'Toggle Quick Actions Bar', description: 'Show or hide the Quick Actions Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-colors', keys: ['Alt', 'Shift', '3'], action: 'Toggle Colors & Mode Bar', description: 'Show or hide the Colors & Mode Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-options', keys: ['Alt', 'Shift', '4'], action: 'Toggle Tool Options Bar', description: 'Show or hide the Tool Options Bar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-filmstrip', keys: ['Alt', 'Shift', '5'], action: 'Toggle Preset Filmstrip', description: 'Show or hide the Preset Filmstrip Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-modify', keys: ['Alt', 'Shift', '6'], action: 'Toggle Modify Toolbar', description: 'Show or hide the Modify Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-annotation', keys: ['Alt', 'Shift', '7'], action: 'Toggle Annotation Toolbar', description: 'Show or hide the Annotation Markup Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-standard', keys: ['Alt', 'Shift', '8'], action: 'Toggle Standard Toolbar', description: 'Show or hide the Standard Horizontal Toolbar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-ribbon', keys: ['Alt', 'Shift', '9'], action: 'Toggle Ribbon Toolbar', description: 'Show or hide the 11-tab Ribbon Toolbar', category: 'Toolbars & Layout' },
+  { id: 'command-bar-focus', keys: ['Ctrl / Cmd', 'K'], action: 'Focus Command / Search Bar', description: 'Jump to universal command and tool search bar', category: 'Toolbars & Layout' },
+  { id: 'toolbar-lock-all', keys: ['Alt', 'Shift', 'L'], action: 'Lock / Unlock All Toolbars', description: 'Toggle lock state for all toolbars to prevent accidental movement', category: 'Toolbars & Layout' },
+  { id: 'toolbar-reset-all', keys: ['Alt', 'Shift', '0'], action: 'Reset All Toolbars', description: 'Restore all toolbars to their default dock, orientation, and icon size', category: 'Toolbars & Layout' },
 ];
 
 export const TOOL_SHORTCUT_MAP: Record<string, ToolId> = {
@@ -210,20 +225,25 @@ export interface ShortcutMatchResult {
     | 'reset-all'
     | 'apply-crop'
     | 'nudge-layer'
+    | 'toggle-toolbar'
+    | 'toggle-all-toolbars-lock'
+    | 'reset-all-toolbars'
     | 'tool';
   tool?: ToolId;
+  toolbarId?: ToolbarId;
   quickPresetIndex?: number;
   nudgeDelta?: { dx: number; dy: number };
 }
 
 export function resolveKeyboardShortcut(params: {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
 }): ShortcutMatchResult {
-  const { key, ctrlKey, metaKey, shiftKey, altKey } = params;
+  const { key, code, ctrlKey, metaKey, shiftKey, altKey } = params;
   const mod = ctrlKey || metaKey;
   const lower = key.toLowerCase();
 
@@ -350,6 +370,41 @@ export function resolveKeyboardShortcut(params: {
   }
   if (!mod && altKey && shiftKey && lower === 'f') {
     return { handled: true, action: 'open-filter-gallery' };
+  }
+  if (!mod && altKey && shiftKey) {
+    if (code === 'Digit1' || key === '1' || key === '!') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'tools' };
+    }
+    if (code === 'Digit2' || key === '2' || key === '@') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'quick-actions' };
+    }
+    if (code === 'Digit3' || key === '3' || key === '#') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'colors-mode' };
+    }
+    if (code === 'Digit4' || key === '4' || key === '$') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'options' };
+    }
+    if (code === 'Digit5' || key === '5' || key === '%') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'filmstrip' };
+    }
+    if (code === 'Digit6' || key === '6' || key === '^') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'modify' };
+    }
+    if (code === 'Digit7' || key === '7' || key === '&') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'annotation' };
+    }
+    if (code === 'Digit8' || key === '8' || key === '*') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'standard' };
+    }
+    if (code === 'Digit9' || key === '9' || key === '(') {
+      return { handled: true, action: 'toggle-toolbar', toolbarId: 'ribbon' };
+    }
+    if (code === 'Digit0' || key === '0' || key === ')') {
+      return { handled: true, action: 'reset-all-toolbars' };
+    }
+    if (code === 'KeyL' || lower === 'l') {
+      return { handled: true, action: 'toggle-all-toolbars-lock' };
+    }
   }
 
   if (!mod && !altKey) {
@@ -541,6 +596,9 @@ export const GlobalShortcuts: React.FC = () => {
     setActiveTool,
     selectedLayerIds,
     updateLayerProps,
+    toggleToolbarVisibility,
+    toggleAllToolbarsLock,
+    resetAllToolbars,
     showToast,
   } = useEditor();
 
@@ -557,6 +615,7 @@ export const GlobalShortcuts: React.FC = () => {
 
       const match = resolveKeyboardShortcut({
         key: e.key,
+        code: e.code,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         shiftKey: e.shiftKey,
@@ -866,6 +925,15 @@ export const GlobalShortcuts: React.FC = () => {
         case 'tool':
           if (match.tool) setActiveTool(match.tool);
           break;
+        case 'toggle-toolbar':
+          if (match.toolbarId) toggleToolbarVisibility(match.toolbarId);
+          break;
+        case 'toggle-all-toolbars-lock':
+          toggleAllToolbarsLock();
+          break;
+        case 'reset-all-toolbars':
+          resetAllToolbars();
+          break;
         case 'apply-crop':
           if (activeTool === 'crop' || activeTool === 'perspective-crop') {
             window.dispatchEvent(new CustomEvent('photomaster-apply-crop'));
@@ -987,6 +1055,9 @@ export const GlobalShortcuts: React.FC = () => {
     showRulers,
     showToast,
     swapFgBgColors,
+    toggleAllToolbarsLock,
+    toggleToolbarVisibility,
+    resetAllToolbars,
     undo,
     updateLayerProps,
     updateTransform,

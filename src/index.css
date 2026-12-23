@@ -39,6 +39,22 @@ html.dark {
   --ps-panel-well: #3d3d3d;
 }
 
+/* Midnight Blue Professional Theme (PDF Section 16) */
+html.midnight {
+  --ps-panel-bg: #131b2b;
+  --ps-panel-surface: #182236;
+  --ps-panel-tabbar: #0e1524;
+  --ps-panel-tab-active: #1a2842;
+  --ps-panel-border: #253452;
+  --ps-panel-border-strong: #0a101c;
+  --ps-panel-row-active: #1f3a60;
+  --ps-panel-row-hover: #1b2d4a;
+  --ps-panel-input: #0b1220;
+  --ps-panel-text: #eaf1ff;
+  --ps-panel-muted: #93a7c7;
+  --ps-panel-well: #0f1728;
+}
+
 .ps-panel {
   background-color: var(--ps-panel-bg);
   color: var(--ps-panel-text);

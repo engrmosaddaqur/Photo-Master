@@ -1,4 +1,5 @@
 import { RightPanelTab } from '../types/editor';
+import { ToolbarConfigMap, normalizeToolbarConfigs } from './toolbarConfig';
 
 export type PanelDockZone = 'left-dock' | 'right-dock' | 'right-secondary' | 'floating';
 
@@ -28,6 +29,7 @@ export interface WorkspaceLayoutPreset {
   twoColumnToolbar: boolean;
   floatingPanels: FloatingPanelState[];
   magneticSnapEnabled: boolean;
+  toolbars?: ToolbarConfigMap;
 }
 
 export const ALL_STUDIO_PANELS: Array<{ id: RightPanelTab; label: string }> = [
@@ -165,6 +167,96 @@ export const BUILTIN_WORKSPACE_LAYOUTS: WorkspaceLayoutPreset[] = [
     floatingPanels: [],
     magneticSnapEnabled: true,
   },
+  {
+    name: 'Graphic Design',
+    isBuiltin: true,
+    rightPanelTab: 'layers',
+    secondaryRightPanelTab: 'color',
+    leftDockTab: null,
+    rightDockTabs: ['layers', 'properties', 'color', 'paths', 'adjustments', 'presets', 'history', 'channels', 'actions', 'timeline', 'info', 'notes', 'brush-settings', 'clone-source', 'navigator', 'ai-assistant'],
+    leftDockTabs: [],
+    rightDockWidth: 320,
+    leftDockWidth: 288,
+    rightSplitRatio: 0.56,
+    rightPanelCollapsed: false,
+    showBottomFilmstrip: false,
+    showLeftToolbar: true,
+    twoColumnToolbar: true,
+    floatingPanels: [],
+    magneticSnapEnabled: true,
+  },
+  {
+    name: 'Photo Retouching',
+    isBuiltin: true,
+    rightPanelTab: 'layers',
+    secondaryRightPanelTab: 'brush-settings',
+    leftDockTab: null,
+    rightDockTabs: ['layers', 'brush-settings', 'history', 'adjustments', 'properties', 'clone-source', 'actions', 'presets', 'color', 'navigator', 'channels', 'paths', 'info', 'notes', 'timeline', 'ai-assistant'],
+    leftDockTabs: [],
+    rightDockWidth: 320,
+    leftDockWidth: 288,
+    rightSplitRatio: 0.54,
+    rightPanelCollapsed: false,
+    showBottomFilmstrip: false,
+    showLeftToolbar: true,
+    twoColumnToolbar: false,
+    floatingPanels: [],
+    magneticSnapEnabled: true,
+  },
+  {
+    name: 'Document Editing',
+    isBuiltin: true,
+    rightPanelTab: 'properties',
+    secondaryRightPanelTab: 'layers',
+    leftDockTab: null,
+    rightDockTabs: ['properties', 'layers', 'info', 'notes', 'adjustments', 'color', 'history', 'navigator', 'presets', 'channels', 'paths', 'actions', 'brush-settings', 'clone-source', 'timeline', 'ai-assistant'],
+    leftDockTabs: [],
+    rightDockWidth: 320,
+    leftDockWidth: 288,
+    rightSplitRatio: 0.5,
+    rightPanelCollapsed: false,
+    showBottomFilmstrip: false,
+    showLeftToolbar: true,
+    twoColumnToolbar: false,
+    floatingPanels: [],
+    magneticSnapEnabled: true,
+  },
+  {
+    name: 'Annotation',
+    isBuiltin: true,
+    rightPanelTab: 'notes',
+    secondaryRightPanelTab: 'layers',
+    leftDockTab: null,
+    rightDockTabs: ['notes', 'layers', 'info', 'properties', 'history', 'color', 'paths', 'navigator', 'adjustments', 'presets', 'channels', 'actions', 'brush-settings', 'clone-source', 'timeline', 'ai-assistant'],
+    leftDockTabs: [],
+    rightDockWidth: 320,
+    leftDockWidth: 288,
+    rightSplitRatio: 0.5,
+    rightPanelCollapsed: false,
+    showBottomFilmstrip: false,
+    showLeftToolbar: true,
+    twoColumnToolbar: false,
+    floatingPanels: [],
+    magneticSnapEnabled: true,
+  },
+  {
+    name: 'Minimal',
+    isBuiltin: true,
+    rightPanelTab: 'layers',
+    secondaryRightPanelTab: null,
+    leftDockTab: null,
+    rightDockTabs: [...DEFAULT_RIGHT_DOCK_TABS],
+    leftDockTabs: [],
+    rightDockWidth: 288,
+    leftDockWidth: 260,
+    rightSplitRatio: 0.5,
+    rightPanelCollapsed: true,
+    showBottomFilmstrip: false,
+    showLeftToolbar: true,
+    twoColumnToolbar: false,
+    floatingPanels: [],
+    magneticSnapEnabled: true,
+  },
 ];
 
 export function getPanelLabel(panelId: RightPanelTab): string {
@@ -230,6 +322,14 @@ export function normalizeWorkspaceLayout(
     twoColumnToolbar: Boolean(raw.twoColumnToolbar),
     floatingPanels,
     magneticSnapEnabled: raw.magneticSnapEnabled ?? true,
+    ...(raw.toolbars
+      ? {
+          toolbars: normalizeToolbarConfigs(raw.toolbars, {
+            showLeftToolbar: raw.showLeftToolbar,
+            showBottomFilmstrip: raw.showBottomFilmstrip,
+          }),
+        }
+      : {}),
   };
 }
 
