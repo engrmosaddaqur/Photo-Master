@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Columns2,
   ExternalLink,
   Eye,
   EyeOff,
   Lock,
+  PanelBottom,
   PanelLeft,
   PanelRight,
   PanelTop,
@@ -22,6 +27,7 @@ import {
   WPanelState,
   WPanelZone,
   WToolbarDock,
+  WToolbarDockedZone,
   WToolbarIconSize,
   WToolbarId,
   WToolbarState,
@@ -29,6 +35,8 @@ import {
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
   WorkspaceEngineState,
+  getToolbarTrackNeighbors,
+  isHorizontalDock,
 } from './workspaceEngine';
 
 interface WorkspaceManagerProps {
@@ -36,6 +44,8 @@ interface WorkspaceManagerProps {
   onClose: () => void;
   state: WorkspaceEngineState;
   onUpdateToolbar: (id: WToolbarId, patch: Partial<WToolbarState>) => void;
+  onMoveToolbarToTrack: (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack?: boolean) => void;
+  onMoveToolbarWithinTrack: (id: WToolbarId, delta: -1 | 1) => void;
   onLockAllToolbars: (locked: boolean) => void;
   onUpdatePanel: (id: RightPanelTab, patch: Partial<WPanelState>) => void;
   onTogglePanelOpen: (id: RightPanelTab) => void;
@@ -48,6 +58,8 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
   onClose,
   state,
   onUpdateToolbar,
+  onMoveToolbarToTrack,
+  onMoveToolbarWithinTrack,
   onLockAllToolbars,
   onUpdatePanel,
   onTogglePanelOpen,
@@ -142,10 +154,16 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {tab === 'toolbars' ? (
-            W_TOOLBAR_ORDER.map((id) => {
-              const tb = state.toolbars[id];
-              const meta = W_TOOLBAR_META[id];
-              return (
+            <>
+              <div className="px-2.5 py-1.5 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-header)]/40 text-[11px] text-[var(--ws-muted)]">
+                Tip: Drag any toolbar&apos;s <strong>···</strong> button to dock it before/after another toolbar, create a new row or column, or float freely.
+              </div>
+              {W_TOOLBAR_ORDER.map((id) => {
+                const tb = state.toolbars[id];
+                const meta = W_TOOLBAR_META[id];
+                const neighbors = getToolbarTrackNeighbors(state.toolbars, id);
+                const isHorizDock = isHorizontalDock(tb.dock);
+                return (
                 <div
                   key={id}
                   className="p-3 rounded-md border border-[var(--ws-border)] bg-[var(--ws-header)]/60 flex flex-col gap-2.5"
@@ -197,6 +215,7 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                           { dock: 'left', label: 'Left', icon: PanelLeft },
                           { dock: 'right', label: 'Right', icon: PanelRight },
                           { dock: 'top', label: 'Top', icon: PanelTop },
+                          { dock: 'bottom', label: 'Bottom', icon: PanelBottom },
                           { dock: 'floating', label: 'Float', icon: ExternalLink },
                         ] as Array<{ dock: WToolbarDock; label: string; icon: React.FC<{ className?: string }> }>
                       ).map(({ dock, label, icon: Icon }) => (
@@ -204,12 +223,13 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                           key={dock}
                           type="button"
                           disabled={tb.locked}
-                          onClick={() =>
-                            onUpdateToolbar(id, {
-                              dock,
-                              orientation: dock === 'top' ? 'horizontal' : dock === 'left' || dock === 'right' ? 'vertical' : tb.orientation,
-                            })
-                          }
+                          onClick={() => {
+                            if (dock === 'floating') {
+                              onUpdateToolbar(id, { dock: 'floating' });
+                            } else {
+                              onMoveToolbarToTrack(id, dock, 0, false);
+                            }
+                          }}
                           className={`px-2 py-0.5 rounded-xs border flex items-center gap-1 disabled:opacity-35 ${
                             tb.dock === dock
                               ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
@@ -273,16 +293,16 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                     {tb.dock !== 'floating' && (
                       <div className="flex items-center gap-1">
                         <span className="text-[var(--ws-muted)] mr-1">
-                          {tb.dock === 'top' ? 'Row:' : 'Col:'}
+                          {isHorizDock ? 'Row:' : 'Col:'}
                         </span>
-                        {[0, 1, 2].map((idx) => (
+                        {Array.from({ length: Math.max(1, neighbors.trackCount) }, (_, idx) => (
                           <button
                             key={idx}
                             type="button"
                             disabled={tb.locked}
-                            onClick={() => onUpdateToolbar(id, { track: idx })}
+                            onClick={() => onMoveToolbarToTrack(id, tb.dock as WToolbarDockedZone, idx, false)}
                             className={`px-2 py-0.5 rounded-xs border disabled:opacity-35 ${
-                              tb.track === idx
+                              neighbors.trackIndex === idx
                                 ? 'bg-sky-500/20 border-sky-500/50 text-sky-400 font-medium'
                                 : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
                             }`}
@@ -290,12 +310,50 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                             {idx + 1}
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          disabled={tb.locked}
+                          onClick={() =>
+                            onMoveToolbarToTrack(
+                              id,
+                              tb.dock as WToolbarDockedZone,
+                              neighbors.trackCount,
+                              true
+                            )
+                          }
+                          className="px-2 py-0.5 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] disabled:opacity-35"
+                        >
+                          + New
+                        </button>
+                        {neighbors.count > 1 && (
+                          <div className="flex items-center gap-0.5 ml-1">
+                            <button
+                              type="button"
+                              title={isHorizDock ? 'Move Left in row' : 'Move Up in column'}
+                              disabled={tb.locked || neighbors.index <= 0}
+                              onClick={() => onMoveToolbarWithinTrack(id, -1)}
+                              className="p-0.5 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] disabled:opacity-35"
+                            >
+                              {isHorizDock ? <ArrowLeft className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              title={isHorizDock ? 'Move Right in row' : 'Move Down in column'}
+                              disabled={tb.locked || neighbors.index >= neighbors.count - 1}
+                              onClick={() => onMoveToolbarWithinTrack(id, 1)}
+                              className="p-0.5 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] disabled:opacity-35"
+                            >
+                              {isHorizDock ? <ArrowRight className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
-              );
-            })
+                );
+              })}
+            </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {W_PANEL_CATALOG.map((entry) => {

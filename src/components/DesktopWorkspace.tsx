@@ -37,28 +37,34 @@ import { CanvasStage } from './CanvasStage';
 import { openUniversalOpenDialog } from './UniversalFileDialog';
 import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
 import {
+  ToolbarDropTarget,
   WDockConfig,
   WPanelGroupSlot,
   WPanelState,
   WPanelZone,
-  WToolbarDock,
+  WToolbarDockedZone,
   WToolbarId,
   WToolbarState,
   W_PANEL_CATALOG,
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
   WorkspaceEngineState,
+  applyToolbarDropTarget,
+  clampToolbarFloatPos,
   closePanelInState,
+  compactToolbarDockTracks,
   createDefaultWorkspaceState,
   groupToolbarsIntoTracks,
   loadWorkspaceState,
   movePanelToZone,
+  moveToolbarToDockTrack,
+  moveToolbarWithinTrack,
   openPanelInState,
   reorderPanelTabOrder,
   saveWorkspaceState,
   toggleSplitForDock,
 } from '../workspace/workspaceEngine';
-import { StudioToolbarRenderer } from '../workspace/ToolbarSystem';
+import { ActiveToolbarDrag, StudioToolbarRenderer } from '../workspace/ToolbarSystem';
 import { DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
 import { WorkspaceManager } from '../workspace/WorkspaceManager';
 
@@ -88,7 +94,7 @@ export const DesktopWorkspace: React.FC = () => {
   const [ws, setWs] = useState<WorkspaceEngineState>(() => loadWorkspaceState());
   const [openMenu, setOpenMenu] = useState<TopMenuKey>(null);
   const [managerOpen, setManagerOpen] = useState(false);
-  const [toolbarDropZone, setToolbarDropZone] = useState<WToolbarDock | null>(null);
+  const [activeToolbarDrag, setActiveToolbarDrag] = useState<ActiveToolbarDrag | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Persist every workspace layout change cleanly
@@ -116,13 +122,21 @@ export const DesktopWorkspace: React.FC = () => {
 
   // Toolbar actions
   const updateToolbar = useCallback((id: WToolbarId, patch: Partial<WToolbarState>) => {
-    setWs((prev) => ({
-      ...prev,
-      toolbars: {
+    setWs((prev) => {
+      const current = prev.toolbars[id];
+      const nextDock = patch.dock ?? current.dock;
+      let nextToolbars: Record<WToolbarId, WToolbarState> = {
         ...prev.toolbars,
-        [id]: { ...prev.toolbars[id], ...patch, id },
-      },
-    }));
+        [id]: { ...current, ...patch, id },
+      };
+      if (current.dock !== 'floating' && nextDock !== current.dock) {
+        nextToolbars = compactToolbarDockTracks(nextToolbars, current.dock);
+      }
+      if (nextDock !== 'floating' && patch.visible !== undefined && !patch.visible) {
+        nextToolbars = compactToolbarDockTracks(nextToolbars, nextDock);
+      }
+      return { ...prev, toolbars: nextToolbars };
+    });
   }, []);
 
   const resetToolbar = useCallback((id: WToolbarId) => {
@@ -137,35 +151,46 @@ export const DesktopWorkspace: React.FC = () => {
     ed.showToast(`${W_TOOLBAR_META[id].label} reset`);
   }, [ed]);
 
-  const snapToolbarToToolbar = useCallback(
-    (sourceId: WToolbarId, targetId: WToolbarId) => {
-      if (sourceId === targetId) return;
-      setWs((prev) => {
-        const source = prev.toolbars[sourceId];
-        const target = prev.toolbars[targetId];
-        if (!source || !target || source.locked) return prev;
-        if (target.dock !== 'top' && target.dock !== 'left' && target.dock !== 'right') return prev;
-        const siblings = W_TOOLBAR_ORDER.map((id) => prev.toolbars[id]).filter(
-          (tb) => tb.id !== sourceId && tb.dock === target.dock && tb.track === target.track
-        );
-        const maxOrder = siblings.reduce((m, s) => Math.max(m, s.order ?? 0), -1);
-        return {
-          ...prev,
-          toolbars: {
+  const handleMoveToolbarToTrack = useCallback(
+    (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack = false) => {
+      setWs((prev) => moveToolbarToDockTrack(prev, id, dock, track, createNewTrack));
+    },
+    []
+  );
+
+  const handleMoveToolbarWithinTrack = useCallback((id: WToolbarId, delta: -1 | 1) => {
+    setWs((prev) => moveToolbarWithinTrack(prev, id, delta));
+  }, []);
+
+  const handleCommitToolbarDrag = useCallback(
+    (
+      sourceId: WToolbarId,
+      target: ToolbarDropTarget | null,
+      cursor: { x: number; y: number }
+    ) => {
+      if (target) {
+        setWs((prev) => applyToolbarDropTarget(prev, sourceId, target));
+        ed.showToast(`${W_TOOLBAR_META[sourceId].shortLabel} → ${target.label}`);
+      } else {
+        const pos = clampToolbarFloatPos(cursor.x - 24, cursor.y - 14);
+        setWs((prev) => {
+          const source = prev.toolbars[sourceId];
+          if (!source || source.locked) return prev;
+          let nextToolbars: Record<WToolbarId, WToolbarState> = {
             ...prev.toolbars,
             [sourceId]: {
               ...source,
-              dock: target.dock,
-              orientation: target.dock === 'top' ? 'horizontal' : 'vertical',
-              track: target.track,
-              order: maxOrder + 1,
+              dock: 'floating',
+              floatingX: pos.x,
+              floatingY: pos.y,
             },
-          },
-        };
-      });
-      ed.showToast(
-        `${W_TOOLBAR_META[sourceId].shortLabel} grouped with ${W_TOOLBAR_META[targetId].shortLabel}`
-      );
+          };
+          if (source.dock !== 'floating') {
+            nextToolbars = compactToolbarDockTracks(nextToolbars, source.dock);
+          }
+          return { ...prev, toolbars: nextToolbars };
+        });
+      }
     },
     [ed]
   );
@@ -318,9 +343,13 @@ export const DesktopWorkspace: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [ed, resetDefaultLayout]);
 
-  // Grouped toolbar views (shared rows for Top, shared columns for Left / Right)
+  // Grouped toolbar views (shared rows for Top / Bottom, shared columns for Left / Right)
   const topTracks = useMemo(
     () => groupToolbarsIntoTracks(W_TOOLBAR_ORDER.map((id) => ws.toolbars[id]).filter((tb) => tb.visible && tb.dock === 'top')),
+    [ws.toolbars]
+  );
+  const bottomTracks = useMemo(
+    () => groupToolbarsIntoTracks(W_TOOLBAR_ORDER.map((id) => ws.toolbars[id]).filter((tb) => tb.visible && tb.dock === 'bottom')),
     [ws.toolbars]
   );
   const leftTracks = useMemo(
@@ -577,20 +606,33 @@ export const DesktopWorkspace: React.FC = () => {
         </div>
       </header>
 
-      {/* 2. TOP DOCKED TOOLBARS (share same row side-by-side) */}
+      {/* 2. TOP DOCKED TOOLBARS (share any row side-by-side) */}
       {topTracks.length > 0 && (
-        <div className="px-1 py-1 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0">
+        <div
+          data-toolbar-dock-zone="top"
+          className="px-1 py-1 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
+        >
           {topTracks.map((row, rowIdx) => (
-            <div key={rowIdx} className="flex flex-row flex-wrap items-center gap-1">
-              {row.map((tb) => (
+            <div
+              key={rowIdx}
+              data-toolbar-track={rowIdx}
+              className="flex flex-row flex-wrap items-center gap-1 min-h-7"
+            >
+              {row.map((tb, orderIdx) => (
                 <StudioToolbarRenderer
                   key={tb.id}
                   state={tb}
+                  trackIndex={rowIdx}
                   trackCount={topTracks.length}
+                  orderIndex={orderIdx}
+                  orderCount={row.length}
+                  isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
                   onUpdate={updateToolbar}
-                  onDragZoneChange={setToolbarDropZone}
                   onResetToolbar={resetToolbar}
-                  onSnapToToolbar={snapToolbarToToolbar}
+                  onMoveToTrack={handleMoveToolbarToTrack}
+                  onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                  onDragStateChange={setActiveToolbarDrag}
+                  onCommitToolbarDrag={handleCommitToolbarDrag}
                 />
               ))}
             </div>
@@ -641,20 +683,33 @@ export const DesktopWorkspace: React.FC = () => {
 
       {/* 4. MAIN WORKSPACE AREA */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* LEFT DOCKED TOOLBARS (share same column top-to-bottom) */}
+        {/* LEFT DOCKED TOOLBARS (share any column top-to-bottom) */}
         {leftTracks.length > 0 && (
-          <div className="p-0.5 gap-0.5 border-r border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            data-toolbar-dock-zone="left"
+            className="p-0.5 gap-0.5 border-r border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {leftTracks.map((col, colIdx) => (
-              <div key={colIdx} className="flex flex-col items-center gap-0.5 shrink-0">
-                {col.map((tb) => (
+              <div
+                key={colIdx}
+                data-toolbar-track={colIdx}
+                className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
+              >
+                {col.map((tb, orderIdx) => (
                   <StudioToolbarRenderer
                     key={tb.id}
                     state={tb}
+                    trackIndex={colIdx}
                     trackCount={leftTracks.length}
+                    orderIndex={orderIdx}
+                    orderCount={col.length}
+                    isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
                     onUpdate={updateToolbar}
-                    onDragZoneChange={setToolbarDropZone}
                     onResetToolbar={resetToolbar}
-                    onSnapToToolbar={snapToolbarToToolbar}
+                    onMoveToTrack={handleMoveToolbarToTrack}
+                    onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                    onDragStateChange={setActiveToolbarDrag}
+                    onCommitToolbarDrag={handleCommitToolbarDrag}
                   />
                 ))}
               </div>
@@ -678,7 +733,10 @@ export const DesktopWorkspace: React.FC = () => {
         />
 
         {/* CENTER CANVAS VIEWPORT */}
-        <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden bg-[var(--ws-canvas)] flex flex-col">
+        <main
+          data-ws-canvas-stage="true"
+          className="flex-1 min-w-0 min-h-0 relative overflow-hidden bg-[var(--ws-canvas)] flex flex-col"
+        >
           {activeDoc ? (
             <CanvasStage />
           ) : (
@@ -750,30 +808,38 @@ export const DesktopWorkspace: React.FC = () => {
             </div>
           )}
 
-          {/* LIVE TOOLBAR DOCK DROP INDICATORS */}
-          {toolbarDropZone && (
+          {/* SUBTLE 4-EDGE DOCK GUIDES WHILE DRAGGING A TOOLBAR */}
+          {activeToolbarDrag && (
             <>
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-2 left-2 bottom-2 w-12 rounded-md border-2 border-dashed transition-colors ${
-                  toolbarDropZone === 'left'
-                    ? 'border-sky-400 bg-sky-500/20'
+                className={`pointer-events-none absolute top-2 left-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
+                  activeToolbarDrag.target?.dock === 'left'
+                    ? 'border-sky-400/80 bg-sky-500/15'
                     : 'border-sky-500/30 bg-sky-500/5'
                 }`}
               />
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-2 right-2 bottom-2 w-12 rounded-md border-2 border-dashed transition-colors ${
-                  toolbarDropZone === 'right'
-                    ? 'border-sky-400 bg-sky-500/20'
+                className={`pointer-events-none absolute top-2 right-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
+                  activeToolbarDrag.target?.dock === 'right'
+                    ? 'border-sky-400/80 bg-sky-500/15'
                     : 'border-sky-500/30 bg-sky-500/5'
                 }`}
               />
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-2 left-16 right-16 h-10 rounded-md border-2 border-dashed transition-colors ${
-                  toolbarDropZone === 'top'
-                    ? 'border-sky-400 bg-sky-500/20'
+                className={`pointer-events-none absolute top-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
+                  activeToolbarDrag.target?.dock === 'top'
+                    ? 'border-sky-400/80 bg-sky-500/15'
+                    : 'border-sky-500/30 bg-sky-500/5'
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute bottom-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
+                  activeToolbarDrag.target?.dock === 'bottom'
+                    ? 'border-sky-400/80 bg-sky-500/15'
                     : 'border-sky-500/30 bg-sky-500/5'
                 }`}
               />
@@ -796,20 +862,33 @@ export const DesktopWorkspace: React.FC = () => {
           onResetLayout={resetDefaultLayout}
         />
 
-        {/* RIGHT DOCKED TOOLBARS (share same column top-to-bottom) */}
+        {/* RIGHT DOCKED TOOLBARS (share any column top-to-bottom) */}
         {rightTracks.length > 0 && (
-          <div className="p-0.5 gap-0.5 border-l border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            data-toolbar-dock-zone="right"
+            className="p-0.5 gap-0.5 border-l border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {rightTracks.map((col, colIdx) => (
-              <div key={colIdx} className="flex flex-col items-center gap-0.5 shrink-0">
-                {col.map((tb) => (
+              <div
+                key={colIdx}
+                data-toolbar-track={colIdx}
+                className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
+              >
+                {col.map((tb, orderIdx) => (
                   <StudioToolbarRenderer
                     key={tb.id}
                     state={tb}
+                    trackIndex={colIdx}
                     trackCount={rightTracks.length}
+                    orderIndex={orderIdx}
+                    orderCount={col.length}
+                    isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
                     onUpdate={updateToolbar}
-                    onDragZoneChange={setToolbarDropZone}
                     onResetToolbar={resetToolbar}
-                    onSnapToToolbar={snapToolbarToToolbar}
+                    onMoveToTrack={handleMoveToolbarToTrack}
+                    onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                    onDragStateChange={setActiveToolbarDrag}
+                    onCommitToolbarDrag={handleCommitToolbarDrag}
                   />
                 ))}
               </div>
@@ -845,16 +924,90 @@ export const DesktopWorkspace: React.FC = () => {
         </aside>
       </div>
 
-      {/* 5. FLOATING TOOLBARS */}
+      {/* 4B. BOTTOM DOCKED TOOLBARS (share any row side-by-side) */}
+      {bottomTracks.length > 0 && (
+        <div
+          data-toolbar-dock-zone="bottom"
+          className="px-1 py-1 border-t border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
+        >
+          {bottomTracks.map((row, rowIdx) => (
+            <div
+              key={rowIdx}
+              data-toolbar-track={rowIdx}
+              className="flex flex-row flex-wrap items-center gap-1 min-h-7"
+            >
+              {row.map((tb, orderIdx) => (
+                <StudioToolbarRenderer
+                  key={tb.id}
+                  state={tb}
+                  trackIndex={rowIdx}
+                  trackCount={bottomTracks.length}
+                  orderIndex={orderIdx}
+                  orderCount={row.length}
+                  isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
+                  onUpdate={updateToolbar}
+                  onResetToolbar={resetToolbar}
+                  onMoveToTrack={handleMoveToolbarToTrack}
+                  onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                  onDragStateChange={setActiveToolbarDrag}
+                  onCommitToolbarDrag={handleCommitToolbarDrag}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 5. FLOATING TOOLBARS (full drag-to-dock-into-any-row/col support!) */}
       {floatingToolbars.map((tb) => (
         <StudioToolbarRenderer
           key={tb.id}
           state={tb}
+          isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
           onUpdate={updateToolbar}
-          onDragZoneChange={setToolbarDropZone}
           onResetToolbar={resetToolbar}
+          onMoveToTrack={handleMoveToolbarToTrack}
+          onMoveWithinTrack={handleMoveToolbarWithinTrack}
+          onDragStateChange={setActiveToolbarDrag}
+          onCommitToolbarDrag={handleCommitToolbarDrag}
         />
       ))}
+
+      {/* 5B. LIVE TOOLBAR INSERTION LINE & CURSOR PREVIEW */}
+      {activeToolbarDrag && (
+        <>
+          {activeToolbarDrag.target && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed z-[200] rounded-sm bg-sky-400/90 shadow-[0_0_12px_rgba(56,189,248,0.8)] border border-sky-200/80 transition-all duration-75"
+              style={{
+                left: `${activeToolbarDrag.target.rect.x}px`,
+                top: `${activeToolbarDrag.target.rect.y}px`,
+                width: `${activeToolbarDrag.target.rect.width}px`,
+                height: `${activeToolbarDrag.target.rect.height}px`,
+              }}
+            />
+          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[210] px-2.5 py-1 rounded-md border border-sky-400/80 bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+            style={{
+              left: `${Math.min(activeToolbarDrag.x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1440) - 240)}px`,
+              top: `${Math.max(8, activeToolbarDrag.y + 14)}px`,
+            }}
+          >
+            <span className="font-semibold text-sky-400">
+              {W_TOOLBAR_META[activeToolbarDrag.sourceId].shortLabel}
+            </span>
+            <span className="text-[var(--ws-muted)]">→</span>
+            <span>
+              {activeToolbarDrag.target
+                ? `${activeToolbarDrag.target.label}`
+                : 'Float here'}
+            </span>
+          </div>
+        </>
+      )}
 
       {/* 6. FLOATING PANELS */}
       {floatingPanels.map((panel) => (
@@ -875,6 +1028,8 @@ export const DesktopWorkspace: React.FC = () => {
         onClose={() => setManagerOpen(false)}
         state={ws}
         onUpdateToolbar={updateToolbar}
+        onMoveToolbarToTrack={handleMoveToolbarToTrack}
+        onMoveToolbarWithinTrack={handleMoveToolbarWithinTrack}
         onLockAllToolbars={lockAllToolbars}
         onUpdatePanel={updatePanel}
         onTogglePanelOpen={togglePanelOpenFromManager}

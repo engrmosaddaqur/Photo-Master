@@ -3,6 +3,10 @@ import {
   AlignCenterHorizontal,
   AlignLeft,
   AlignRight,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   Ban,
   Brush,
@@ -31,6 +35,7 @@ import {
   MousePointer2,
   Move,
   PaintBucket,
+  PanelBottom,
   PanelLeft,
   PanelRight,
   PanelTop,
@@ -63,14 +68,17 @@ import { useEditor } from '../state/EditorContext';
 import { ToolId } from '../types/editor';
 import { openUniversalOpenDialog } from '../components/UniversalFileDialog';
 import {
+  ToolbarDropTarget,
   W_TOOLBAR_META,
   WToolbarDock,
+  WToolbarDockedZone,
   WToolbarIconSize,
   WToolbarId,
   WToolbarOrientation,
   WToolbarState,
   clampToolbarFloatPos,
   getWToolbarIconMetrics,
+  isHorizontalDock,
 } from './workspaceEngine';
 
 export interface ToolbarActionItem {
@@ -84,47 +92,343 @@ export interface ToolbarActionItem {
   onClick: () => void;
 }
 
+export interface ActiveToolbarDrag {
+  sourceId: WToolbarId;
+  x: number;
+  y: number;
+  target: ToolbarDropTarget | null;
+}
+
 interface ToolbarFrameProps {
   state: WToolbarState;
   onUpdate: (id: WToolbarId, patch: Partial<WToolbarState>) => void;
-  onDragZoneChange?: (zone: WToolbarDock | null) => void;
   onResetToolbar: (id: WToolbarId) => void;
-  onSnapToToolbar?: (sourceId: WToolbarId, targetId: WToolbarId) => void;
+  onMoveToTrack?: (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack?: boolean) => void;
+  onMoveWithinTrack?: (id: WToolbarId, delta: -1 | 1) => void;
+  onDragStateChange?: (drag: ActiveToolbarDrag | null) => void;
+  onCommitToolbarDrag?: (
+    sourceId: WToolbarId,
+    target: ToolbarDropTarget | null,
+    cursor: { x: number; y: number }
+  ) => void;
+  trackIndex?: number;
   trackCount?: number;
+  orderIndex?: number;
+  orderCount?: number;
+  isDraggingThis?: boolean;
   items: ToolbarActionItem[];
   customFooter?: React.ReactNode;
 }
 
-function detectDockZone(clientX: number, clientY: number): WToolbarDock | null {
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
-  if (clientY < 105 && clientX > 120 && clientX < vw - 120) return 'top';
-  if (clientX < 84) return 'left';
-  if (clientX > vw - 84) return 'right';
-  return null;
+function formatDockLabel(dock: WToolbarDockedZone): string {
+  if (dock === 'top') return 'Top';
+  if (dock === 'bottom') return 'Bottom';
+  if (dock === 'left') return 'Left';
+  return 'Right';
 }
 
-function findToolbarTargetAt(clientX: number, clientY: number, excludeId: WToolbarId): WToolbarId | null {
-  if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') return null;
-  const els = document.elementsFromPoint(clientX, clientY);
-  for (const el of els) {
-    const host = (el as HTMLElement).closest?.('[data-toolbar-id]') as HTMLElement | null;
-    if (!host) continue;
-    const tid = host.dataset.toolbarId as WToolbarId | undefined;
-    const dock = host.dataset.toolbarDock;
-    if (tid && tid !== excludeId && (dock === 'top' || dock === 'left' || dock === 'right')) {
-      return tid;
+function getTrackCountForDock(dock: WToolbarDockedZone): number {
+  if (typeof document === 'undefined') return 0;
+  return document.querySelectorAll(`[data-toolbar-dock-zone="${dock}"] [data-toolbar-track]`).length;
+}
+
+function resolveToolbarDropTarget(
+  clientX: number,
+  clientY: number,
+  sourceId: WToolbarId
+): ToolbarDropTarget | null {
+  if (typeof document === 'undefined') return null;
+
+  // 1. Check direct dock edge rails (explicit "+ New Row" / "+ New Col" strips when hovering outer/inner seams)
+  const dockZoneEls = Array.from(
+    document.querySelectorAll('[data-toolbar-dock-zone]')
+  ) as HTMLElement[];
+
+  // 2. Check docked toolbars for exact inline insert-before / insert-after inside the SAME row or column
+  const toolbarEls = Array.from(document.querySelectorAll('[data-toolbar-id]')) as HTMLElement[];
+  for (const el of toolbarEls) {
+    const tid = el.dataset.toolbarId as WToolbarId | undefined;
+    const dock = el.dataset.toolbarDock as WToolbarDock | undefined;
+    if (!tid || !dock || dock === 'floating') continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+
+    // Give a small generous hit box around each docked toolbar
+    const pad = 4;
+    if (
+      clientX < rect.left - pad ||
+      clientX > rect.right + pad ||
+      clientY < rect.top - pad ||
+      clientY > rect.bottom + pad
+    ) {
+      continue;
+    }
+
+    const track = Number(el.dataset.toolbarTrackIndex ?? '0');
+    const order = Number(el.dataset.toolbarOrderIndex ?? '0');
+
+    // Don't create a useless no-op indicator directly on top of the source toolbar itself
+    if (tid === sourceId) return null;
+
+    // Adjust insert index if source is already ahead of target in the same dock & track
+    const sourceEl = document.querySelector(
+      `[data-toolbar-id="${sourceId}"]`
+    ) as HTMLElement | null;
+    const sameTrack =
+      sourceEl &&
+      sourceEl.dataset.toolbarDock === dock &&
+      Number(sourceEl.dataset.toolbarTrackIndex ?? '-1') === track;
+    const sourceOrder = sameTrack ? Number(sourceEl.dataset.toolbarOrderIndex ?? '-1') : -1;
+
+    if (isHorizontalDock(dock)) {
+      const isBefore = clientX < rect.left + rect.width / 2;
+      let insertIndex = isBefore ? order : order + 1;
+      if (sameTrack && sourceOrder >= 0 && sourceOrder < insertIndex) {
+        insertIndex -= 1;
+      }
+      return {
+        dock,
+        track,
+        insertIndex: Math.max(0, insertIndex),
+        createNewTrack: false,
+        rect: {
+          x: isBefore ? rect.left - 3 : rect.right - 1,
+          y: rect.top - 1,
+          width: 4,
+          height: rect.height + 2,
+        },
+        label: `${formatDockLabel(dock)} · Row ${track + 1} (${isBefore ? 'Before' : 'After'} ${W_TOOLBAR_META[tid].shortLabel})`,
+      };
+    } else {
+      const isBefore = clientY < rect.top + rect.height / 2;
+      let insertIndex = isBefore ? order : order + 1;
+      if (sameTrack && sourceOrder >= 0 && sourceOrder < insertIndex) {
+        insertIndex -= 1;
+      }
+      return {
+        dock,
+        track,
+        insertIndex: Math.max(0, insertIndex),
+        createNewTrack: false,
+        rect: {
+          x: rect.left - 1,
+          y: isBefore ? rect.top - 3 : rect.bottom - 1,
+          width: rect.width + 2,
+          height: 4,
+        },
+        label: `${formatDockLabel(dock)} · Col ${track + 1} (${isBefore ? 'Above' : 'Below'} ${W_TOOLBAR_META[tid].shortLabel})`,
+      };
     }
   }
+
+  // 3. Check explicit existing dock containers (append to existing row/col OR create a new row/col on outer/inner seams)
+  for (const zoneEl of dockZoneEls) {
+    const dock = zoneEl.dataset.toolbarDockZone as WToolbarDockedZone | undefined;
+    if (!dock) continue;
+    const zRect = zoneEl.getBoundingClientRect();
+    const pad = 10;
+    if (
+      clientX < zRect.left - pad ||
+      clientX > zRect.right + pad ||
+      clientY < zRect.top - pad ||
+      clientY > zRect.bottom + pad
+    ) {
+      continue;
+    }
+
+    const trackEls = Array.from(
+      zoneEl.querySelectorAll('[data-toolbar-track]')
+    ) as HTMLElement[];
+    const totalTracks = trackEls.length;
+
+    if (isHorizontalDock(dock)) {
+      // Check outer/inner seam for NEW row
+      if (clientY <= zRect.top + 8) {
+        return {
+          dock,
+          track: 0,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: zRect.left + 2, y: zRect.top - 2, width: Math.max(120, zRect.width - 4), height: 4 },
+          label: `${formatDockLabel(dock)} · + New Row 1`,
+        };
+      }
+      if (clientY >= zRect.bottom - 8) {
+        return {
+          dock,
+          track: totalTracks,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: zRect.left + 2, y: zRect.bottom - 2, width: Math.max(120, zRect.width - 4), height: 4 },
+          label: `${formatDockLabel(dock)} · + New Row ${totalTracks + 1}`,
+        };
+      }
+      // Check gaps between existing rows to insert a new row between them
+      for (let i = 0; i < trackEls.length - 1; i++) {
+        const a = trackEls[i].getBoundingClientRect();
+        const b = trackEls[i + 1].getBoundingClientRect();
+        if (clientY >= a.bottom - 2 && clientY <= b.top + 2) {
+          const midY = (a.bottom + b.top) / 2;
+          return {
+            dock,
+            track: i + 1,
+            insertIndex: 0,
+            createNewTrack: true,
+            rect: { x: zRect.left + 2, y: midY - 2, width: Math.max(120, zRect.width - 4), height: 4 },
+            label: `${formatDockLabel(dock)} · + New Row ${i + 2}`,
+          };
+        }
+      }
+      // Otherwise append to the hovered row!
+      for (let i = 0; i < trackEls.length; i++) {
+        const tRect = trackEls[i].getBoundingClientRect();
+        if (clientY >= tRect.top && clientY <= tRect.bottom) {
+          const existingCount = trackEls[i].querySelectorAll('[data-toolbar-id]').length;
+          const lastChild = Array.from(trackEls[i].querySelectorAll('[data-toolbar-id]')).pop() as HTMLElement | undefined;
+          const lastRect = lastChild?.getBoundingClientRect();
+          const lineX = lastRect ? lastRect.right + 2 : tRect.left + 4;
+          return {
+            dock,
+            track: i,
+            insertIndex: existingCount,
+            createNewTrack: false,
+            rect: { x: lineX, y: tRect.top, width: 4, height: Math.max(24, tRect.height) },
+            label: `${formatDockLabel(dock)} · Row ${i + 1} (End)`,
+          };
+        }
+      }
+    } else {
+      // Vertical dock: Left or Right
+      if (clientX <= zRect.left + 8) {
+        return {
+          dock,
+          track: 0,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: zRect.left - 2, y: zRect.top + 2, width: 4, height: Math.max(120, zRect.height - 4) },
+          label: `${formatDockLabel(dock)} · + New Col 1`,
+        };
+      }
+      if (clientX >= zRect.right - 8) {
+        return {
+          dock,
+          track: totalTracks,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: zRect.right - 2, y: zRect.top + 2, width: 4, height: Math.max(120, zRect.height - 4) },
+          label: `${formatDockLabel(dock)} · + New Col ${totalTracks + 1}`,
+        };
+      }
+      // Check gaps between existing columns to insert a new column between them
+      for (let i = 0; i < trackEls.length - 1; i++) {
+        const a = trackEls[i].getBoundingClientRect();
+        const b = trackEls[i + 1].getBoundingClientRect();
+        if (clientX >= a.right - 2 && clientX <= b.left + 2) {
+          const midX = (a.right + b.left) / 2;
+          return {
+            dock,
+            track: i + 1,
+            insertIndex: 0,
+            createNewTrack: true,
+            rect: { x: midX - 2, y: zRect.top + 2, width: 4, height: Math.max(120, zRect.height - 4) },
+            label: `${formatDockLabel(dock)} · + New Col ${i + 2}`,
+          };
+        }
+      }
+      // Otherwise append to the hovered column!
+      for (let i = 0; i < trackEls.length; i++) {
+        const tRect = trackEls[i].getBoundingClientRect();
+        if (clientX >= tRect.left && clientX <= tRect.right) {
+          const existingCount = trackEls[i].querySelectorAll('[data-toolbar-id]').length;
+          const lastChild = Array.from(trackEls[i].querySelectorAll('[data-toolbar-id]')).pop() as HTMLElement | undefined;
+          const lastRect = lastChild?.getBoundingClientRect();
+          const lineY = lastRect ? lastRect.bottom + 2 : tRect.top + 4;
+          return {
+            dock,
+            track: i,
+            insertIndex: existingCount,
+            createNewTrack: false,
+            rect: { x: tRect.left, y: lineY, width: Math.max(24, tRect.width), height: 4 },
+            label: `${formatDockLabel(dock)} · Col ${i + 1} (End)`,
+          };
+        }
+      }
+    }
+  }
+
+  // 4. Check main canvas stage edge drop strips (works even when a dock like Bottom or Right is currently EMPTY!)
+  const stageEl = document.querySelector('[data-ws-canvas-stage]') as HTMLElement | null;
+  if (stageEl) {
+    const cRect = stageEl.getBoundingClientRect();
+    const insideCanvas =
+      clientX >= cRect.left && clientX <= cRect.right && clientY >= cRect.top && clientY <= cRect.bottom;
+    if (insideCanvas) {
+      const edgeX = 56;
+      const edgeY = 48;
+      if (clientY <= cRect.top + edgeY) {
+        const count = getTrackCountForDock('top');
+        return {
+          dock: 'top',
+          track: count,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: cRect.left + 8, y: cRect.top + 4, width: Math.max(120, cRect.width - 16), height: 28 },
+          label: count === 0 ? 'Dock Top · Row 1' : `Dock Top · + New Row ${count + 1}`,
+        };
+      }
+      if (clientY >= cRect.bottom - edgeY) {
+        const count = getTrackCountForDock('bottom');
+        return {
+          dock: 'bottom',
+          track: 0,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: cRect.left + 8, y: cRect.bottom - 32, width: Math.max(120, cRect.width - 16), height: 28 },
+          label: count === 0 ? 'Dock Bottom · Row 1' : 'Dock Bottom · + New Row',
+        };
+      }
+      if (clientX <= cRect.left + edgeX) {
+        const count = getTrackCountForDock('left');
+        return {
+          dock: 'left',
+          track: count,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: cRect.left + 4, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
+          label: count === 0 ? 'Dock Left · Col 1' : `Dock Left · + New Col ${count + 1}`,
+        };
+      }
+      if (clientX >= cRect.right - edgeX) {
+        const count = getTrackCountForDock('right');
+        return {
+          dock: 'right',
+          track: 0,
+          insertIndex: 0,
+          createNewTrack: true,
+          rect: { x: cRect.right - 36, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
+          label: count === 0 ? 'Dock Right · Col 1' : 'Dock Right · + New Col',
+        };
+      }
+    }
+  }
+
+  // 5. Not over any dock/toolbar/edge -> release floats toolbar at cursor
   return null;
 }
 
 export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
   state,
   onUpdate,
-  onDragZoneChange,
   onResetToolbar,
-  onSnapToToolbar,
+  onMoveToTrack,
+  onMoveWithinTrack,
+  onDragStateChange,
+  onCommitToolbarDrag,
+  trackIndex = 0,
   trackCount = 1,
+  orderIndex = 0,
+  orderCount = 1,
+  isDraggingThis = false,
   items,
   customFooter,
 }) => {
@@ -137,6 +441,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
   const [menuPos, setMenuPos] = useState({ x: 80, y: 80 });
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -156,68 +461,117 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
     };
   }, [menuOpen]);
 
-  const toggleMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (menuOpen) {
-      setMenuOpen(false);
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
+  const openMenuAtAnchor = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
     setMenuPos({
-      x: Math.max(8, Math.min(rect.left, vw - 248)),
-      y: Math.max(8, Math.min(rect.bottom + 6, vh - 360)),
+      x: Math.max(8, Math.min(rect.left, vw - 252)),
+      y: Math.max(8, Math.min(rect.bottom + 6, vh - 420)),
     });
     setMenuOpen(true);
   };
 
-  const handleGripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || state.locked) return;
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
+  const toggleMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (menuOpen) {
+      setMenuOpen(false);
+      return;
+    }
+    openMenuAtAnchor(e.currentTarget);
+  };
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const clickedBtn = (e.target as HTMLElement).closest('button');
+    const isMenuButton = clickedBtn === menuBtnRef.current;
+
+    // Clicking/dragging directly on the '...' button BOTH opens menu on click AND drags on move!
+    if (clickedBtn && !isMenuButton) return;
+
+    e.stopPropagation();
     const startX = e.clientX;
     const startY = e.clientY;
-    const originX = isFloating ? state.floatingX : e.currentTarget.getBoundingClientRect().left;
-    const originY = isFloating ? state.floatingY : e.currentTarget.getBoundingClientRect().top;
-    let moved = isFloating;
+    let moved = false;
+    let latestTarget: ToolbarDropTarget | null = null;
+    let cancelled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      onDragStateChange?.(null);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        cancelled = true;
+        cleanup();
+      }
+    };
+
+    const onCancel = () => {
+      cancelled = true;
+      cleanup();
+    };
 
     const onMove = (ev: PointerEvent) => {
+      if (state.locked) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!moved && Math.hypot(dx, dy) < 10) return;
-      moved = true;
-      const pos = clampToolbarFloatPos(
-        isFloating ? originX + dx : ev.clientX - 20,
-        isFloating ? originY + dy : ev.clientY - 12
-      );
-      onUpdate(state.id, { dock: 'floating', floatingX: pos.x, floatingY: pos.y });
-      onDragZoneChange?.(detectDockZone(ev.clientX, ev.clientY));
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      if (!moved) {
+        moved = true;
+        setMenuOpen(false);
+      }
+      latestTarget = resolveToolbarDropTarget(ev.clientX, ev.clientY, state.id);
+      onDragStateChange?.({
+        sourceId: state.id,
+        x: ev.clientX,
+        y: ev.clientY,
+        target: latestTarget,
+      });
     };
 
     const onUp = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (moved) {
-        const targetToolbar = findToolbarTargetAt(ev.clientX, ev.clientY, state.id);
-        if (targetToolbar && onSnapToToolbar) {
-          onSnapToToolbar(state.id, targetToolbar);
-        } else {
-          const dropZone = detectDockZone(ev.clientX, ev.clientY);
-          if (dropZone === 'left' || dropZone === 'right') {
-            onUpdate(state.id, { dock: dropZone, orientation: 'vertical' });
-          } else if (dropZone === 'top') {
-            onUpdate(state.id, { dock: 'top', orientation: 'horizontal' });
-          }
+      cleanup();
+      if (cancelled) return;
+
+      if (isMenuButton) {
+        suppressNextClickRef.current = true;
+        if (!moved) {
+          if (menuOpen) setMenuOpen(false);
+          else if (menuBtnRef.current) openMenuAtAnchor(menuBtnRef.current);
+          return;
         }
       }
-      onDragZoneChange?.(null);
+
+      if (!moved || state.locked) return;
+
+      const finalTarget = resolveToolbarDropTarget(ev.clientX, ev.clientY, state.id) ?? latestTarget;
+      if (onCommitToolbarDrag) {
+        onCommitToolbarDrag(state.id, finalTarget, { x: ev.clientX, y: ev.clientY });
+      } else if (finalTarget) {
+        onUpdate(state.id, {
+          dock: finalTarget.dock,
+          orientation: isHorizontalDock(finalTarget.dock) ? 'horizontal' : 'vertical',
+          track: finalTarget.track,
+        });
+      } else {
+        const pos = clampToolbarFloatPos(ev.clientX - 24, ev.clientY - 14);
+        onUpdate(state.id, { dock: 'floating', floatingX: pos.x, floatingY: pos.y });
+      }
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
   };
 
   if (!state.visible) return null;
@@ -234,7 +588,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
     : undefined;
 
   const containerClasses = [
-    'pm-toolbar select-none border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[var(--ws-text)] w-fit',
+    'pm-toolbar select-none border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[var(--ws-text)] w-fit transition-opacity',
     isFloating ? 'rounded-md shadow-2xl' : 'rounded-xs shrink-0 max-w-full',
     isHoriz ? 'flex flex-row items-center' : 'flex flex-col items-center',
     isFloating
@@ -243,6 +597,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
         ? 'overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
         : 'overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
     state.locked ? 'ring-1 ring-inset ring-amber-500/35' : '',
+    isDraggingThis ? 'opacity-35 ring-1 ring-sky-400' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -254,36 +609,45 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
       aria-orientation={state.orientation}
       data-toolbar-id={state.id}
       data-toolbar-dock={state.dock}
+      data-toolbar-track-index={trackIndex}
+      data-toolbar-order-index={orderIndex}
       data-toolbar-locked={state.locked ? 'true' : 'false'}
       data-toolbar-icon-size={state.iconSize}
       style={floatingStyle}
       className={containerClasses}
     >
-      {/* Toolbar Handle + Inline Controls */}
+      {/* Single Clean Toolbar Handle: Click for Options, Drag to ANY Row, Column, or Float */}
       <div
-        onPointerDown={handleGripPointerDown}
+        onPointerDown={handlePointerDown}
         title={
           state.locked
             ? `${meta.label} (${meta.shortcut}) — Locked`
-            : `Drag to move or dock ${meta.label} (${meta.shortcut})`
+            : `Click for options or drag to dock ${meta.label} into any row/column`
         }
         className={[
-          'shrink-0 flex items-center justify-center gap-0.5 border-[var(--ws-border)] bg-[var(--ws-header)]',
+          'shrink-0 flex items-center justify-center border-[var(--ws-border)] bg-[var(--ws-header)]',
           isHoriz
             ? 'flex-row px-1 py-1 border-r h-full self-stretch'
             : 'flex-col py-1 px-0.5 border-b w-full',
           state.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing',
         ].join(' ')}
       >
-        {/* Toolbar Settings Menu */}
         <button
           ref={menuBtnRef}
           type="button"
           aria-label={`${meta.label} Options`}
           aria-expanded={menuOpen}
-          title={`${meta.label} Options (${meta.shortcut})`}
+          title={
+            state.locked
+              ? `${meta.label} Options (${meta.shortcut}) — Locked`
+              : `${meta.label} Options · Drag to move/dock (${meta.shortcut})`
+          }
           onClick={toggleMenu}
-          className="w-4 h-4 flex items-center justify-center rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] transition-colors"
+          className={`w-4 h-4 flex items-center justify-center rounded-xs transition-colors ${
+            state.locked
+              ? 'text-amber-400/90 hover:bg-amber-500/15'
+              : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+          } ${state.locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
         >
           <MoreHorizontal className="w-2.5 h-2.5" />
         </button>
@@ -350,12 +714,13 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
           {/* Position / Dock */}
           <div className="space-y-1">
             <div className="text-[11px] text-[var(--ws-muted)]">Dock Position</div>
-            <div className="grid grid-cols-2 gap-1">
+            <div className="grid grid-cols-3 gap-1">
               {(
                 [
                   { dock: 'left', label: 'Left', icon: PanelLeft },
                   { dock: 'right', label: 'Right', icon: PanelRight },
                   { dock: 'top', label: 'Top', icon: PanelTop },
+                  { dock: 'bottom', label: 'Bottom', icon: PanelBottom },
                   { dock: 'floating', label: 'Float', icon: ExternalLink },
                 ] as Array<{ dock: WToolbarDock; label: string; icon: React.FC<{ className?: string }> }>
               ).map(({ dock, label, icon: Icon }) => (
@@ -365,23 +730,26 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
                   role="menuitem"
                   disabled={state.locked}
                   onClick={() => {
-                    if (dock === 'left' || dock === 'right') {
-                      onUpdate(state.id, { dock, orientation: 'vertical' });
-                    } else if (dock === 'top') {
-                      onUpdate(state.id, { dock: 'top', orientation: 'horizontal' });
-                    } else {
+                    if (dock === 'floating') {
                       const pos = clampToolbarFloatPos(state.floatingX, state.floatingY);
                       onUpdate(state.id, { dock: 'floating', floatingX: pos.x, floatingY: pos.y });
+                    } else if (onMoveToTrack) {
+                      onMoveToTrack(state.id, dock, 0, false);
+                    } else {
+                      onUpdate(state.id, {
+                        dock,
+                        orientation: isHorizontalDock(dock) ? 'horizontal' : 'vertical',
+                      });
                     }
                     setMenuOpen(false);
                   }}
-                  className={`px-2 py-1 rounded-xs flex items-center gap-1.5 text-[11px] border transition-colors disabled:opacity-35 ${
+                  className={`px-1.5 py-1 rounded-xs flex items-center justify-center gap-1 text-[11px] border transition-colors disabled:opacity-35 ${
                     state.dock === dock
                       ? 'bg-sky-500/20 border-sky-500/60 text-sky-400 font-medium'
                       : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
                   }`}
                 >
-                  <Icon className="w-3 h-3" />
+                  <Icon className="w-3 h-3 shrink-0" />
                   <span>{label}</span>
                 </button>
               ))}
@@ -420,30 +788,36 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
             </div>
           </div>
 
-          {/* Row / Column Track Placement (share same row or column) */}
+          {/* Row / Column Track Placement (share any row or column) */}
           {!isFloating && (
             <div className="space-y-1">
               <div className="text-[11px] text-[var(--ws-muted)]">
-                {state.dock === 'top' ? 'Row (share horizontally)' : 'Column (stack vertically)'}
+                {isHorizontalDock(state.dock)
+                  ? 'Row (share horizontally)'
+                  : 'Column (stack vertically)'}
               </div>
               <div className="flex flex-wrap gap-1">
-                {Array.from({ length: Math.max(2, trackCount) }, (_, idx) => (
+                {Array.from({ length: Math.max(1, trackCount) }, (_, idx) => (
                   <button
                     key={idx}
                     type="button"
                     role="menuitem"
                     disabled={state.locked}
                     onClick={() => {
-                      onUpdate(state.id, { track: idx });
+                      if (onMoveToTrack) {
+                        onMoveToTrack(state.id, state.dock as WToolbarDockedZone, idx, false);
+                      } else {
+                        onUpdate(state.id, { track: idx });
+                      }
                       setMenuOpen(false);
                     }}
                     className={`px-2 py-0.5 rounded-xs text-[11px] border transition-colors disabled:opacity-35 ${
-                      state.track === idx
+                      trackIndex === idx
                         ? 'bg-sky-500/20 border-sky-500/60 text-sky-400 font-medium'
                         : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
                     }`}
                   >
-                    {state.dock === 'top' ? `Row ${idx + 1}` : `Col ${idx + 1}`}
+                    {isHorizontalDock(state.dock) ? `Row ${idx + 1}` : `Col ${idx + 1}`}
                   </button>
                 ))}
                 <button
@@ -451,14 +825,60 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
                   role="menuitem"
                   disabled={state.locked}
                   onClick={() => {
-                    onUpdate(state.id, { track: Math.max(trackCount, state.track + 1) });
+                    if (onMoveToTrack) {
+                      onMoveToTrack(state.id, state.dock as WToolbarDockedZone, trackCount, true);
+                    } else {
+                      onUpdate(state.id, { track: trackCount });
+                    }
                     setMenuOpen(false);
                   }}
                   className="px-2 py-0.5 rounded-xs text-[11px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] disabled:opacity-35"
                 >
-                  + New
+                  {isHorizontalDock(state.dock) ? '+ New Row' : '+ New Col'}
                 </button>
               </div>
+              {orderCount > 1 && onMoveWithinTrack && (
+                <div className="grid grid-cols-2 gap-1 pt-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={state.locked || orderIndex <= 0}
+                    onClick={() => onMoveWithinTrack(state.id, -1)}
+                    className="px-2 py-1 rounded-xs text-[11px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] flex items-center justify-center gap-1 disabled:opacity-35"
+                  >
+                    {isHorizontalDock(state.dock) ? (
+                      <>
+                        <ArrowLeft className="w-3 h-3" />
+                        <span>Move Left</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowUp className="w-3 h-3" />
+                        <span>Move Up</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={state.locked || orderIndex >= orderCount - 1}
+                    onClick={() => onMoveWithinTrack(state.id, 1)}
+                    className="px-2 py-1 rounded-xs text-[11px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] flex items-center justify-center gap-1 disabled:opacity-35"
+                  >
+                    {isHorizontalDock(state.dock) ? (
+                      <>
+                        <span>Move Right</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </>
+                    ) : (
+                      <>
+                        <span>Move Down</span>
+                        <ArrowDown className="w-3 h-3" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -541,25 +961,56 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
 interface StudioToolbarRendererProps {
   state: WToolbarState;
   onUpdate: (id: WToolbarId, patch: Partial<WToolbarState>) => void;
-  onDragZoneChange?: (zone: WToolbarDock | null) => void;
   onResetToolbar: (id: WToolbarId) => void;
-  onSnapToToolbar?: (sourceId: WToolbarId, targetId: WToolbarId) => void;
+  onMoveToTrack?: (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack?: boolean) => void;
+  onMoveWithinTrack?: (id: WToolbarId, delta: -1 | 1) => void;
+  onDragStateChange?: (drag: ActiveToolbarDrag | null) => void;
+  onCommitToolbarDrag?: (
+    sourceId: WToolbarId,
+    target: ToolbarDropTarget | null,
+    cursor: { x: number; y: number }
+  ) => void;
+  trackIndex?: number;
   trackCount?: number;
+  orderIndex?: number;
+  orderCount?: number;
+  isDraggingThis?: boolean;
 }
 
 export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
   state,
   onUpdate,
-  onDragZoneChange,
   onResetToolbar,
-  onSnapToToolbar,
+  onMoveToTrack,
+  onMoveWithinTrack,
+  onDragStateChange,
+  onCommitToolbarDrag,
+  trackIndex,
   trackCount,
+  orderIndex,
+  orderCount,
+  isDraggingThis,
 }) => {
   const ed = useEditor();
   const activeTool = ed.activeTool;
   const setTool = (tool: ToolId) => ed.setActiveTool(tool);
   const activeDoc = ed.activeDoc;
   const metrics = getWToolbarIconMetrics(state.iconSize);
+
+  const sharedFrameProps = {
+    state,
+    onUpdate,
+    onResetToolbar,
+    onMoveToTrack,
+    onMoveWithinTrack,
+    onDragStateChange,
+    onCommitToolbarDrag,
+    trackIndex,
+    trackCount,
+    orderIndex,
+    orderCount,
+    isDraggingThis,
+  };
 
   const ensureAnnotationLayer = () => {
     if (!activeDoc) return undefined;
@@ -592,17 +1043,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       },
       { id: 'export', label: 'Export', shortcut: 'Ctrl+E', icon: Download, disabled: !activeDoc, onClick: () => ed.setExportModalOpen(true) },
     ];
-    return (
-      <ToolbarFrame
-        state={state}
-        onUpdate={onUpdate}
-        onDragZoneChange={onDragZoneChange}
-        onResetToolbar={onResetToolbar}
-        onSnapToToolbar={onSnapToToolbar}
-        trackCount={trackCount}
-        items={items}
-      />
-    );
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
   if (state.id === 'tools') {
@@ -628,17 +1069,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       { id: 'hand', label: 'Hand Tool', shortcut: 'H', icon: Hand, active: activeTool === 'hand', onClick: () => setTool('hand') },
       { id: 'zoom', label: 'Zoom Tool', shortcut: 'Z', icon: ZoomIn, active: activeTool === 'zoom', onClick: () => setTool('zoom') },
     ];
-    return (
-      <ToolbarFrame
-        state={state}
-        onUpdate={onUpdate}
-        onDragZoneChange={onDragZoneChange}
-        onResetToolbar={onResetToolbar}
-        onSnapToToolbar={onSnapToToolbar}
-        trackCount={trackCount}
-        items={items}
-      />
-    );
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
   if (state.id === 'modify') {
@@ -680,17 +1111,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       { id: 'grp', label: 'Group Layer', shortcut: 'Ctrl+G', icon: FolderPlus, disabled: !activeDoc, onClick: () => ed.groupSelectedLayer() },
       { id: 'del', label: 'Delete Layer', icon: Trash2, danger: true, disabled: !selectedId || (activeDoc?.layers.length ?? 0) <= 1, onClick: () => selectedId && ed.deleteLayer(selectedId) },
     ];
-    return (
-      <ToolbarFrame
-        state={state}
-        onUpdate={onUpdate}
-        onDragZoneChange={onDragZoneChange}
-        onResetToolbar={onResetToolbar}
-        onSnapToToolbar={onSnapToToolbar}
-        trackCount={trackCount}
-        items={items}
-      />
-    );
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
   if (state.id === 'annotation') {
@@ -760,17 +1181,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
         onClick: () => setTool('ruler'),
       },
     ];
-    return (
-      <ToolbarFrame
-        state={state}
-        onUpdate={onUpdate}
-        onDragZoneChange={onDragZoneChange}
-        onResetToolbar={onResetToolbar}
-        onSnapToToolbar={onSnapToToolbar}
-        trackCount={trackCount}
-        items={items}
-      />
-    );
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
   // colors toolbar
@@ -815,16 +1226,5 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
     </div>
   );
 
-  return (
-    <ToolbarFrame
-      state={state}
-      onUpdate={onUpdate}
-      onDragZoneChange={onDragZoneChange}
-      onResetToolbar={onResetToolbar}
-      onSnapToToolbar={onSnapToToolbar}
-      trackCount={trackCount}
-      items={colorItems}
-      customFooter={swatchBox}
-    />
-  );
+  return <ToolbarFrame {...sharedFrameProps} items={colorItems} customFooter={swatchBox} />;
 };

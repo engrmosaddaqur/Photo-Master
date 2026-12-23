@@ -7,6 +7,7 @@ import {
   W_PANEL_CATALOG,
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
+  applyToolbarDropTarget,
   clampFloatingRect,
   clampToolbarFloatPos,
   closePanelInState,
@@ -14,6 +15,8 @@ import {
   groupToolbarsIntoTracks,
   loadWorkspaceState,
   movePanelToZone,
+  moveToolbarToDockTrack,
+  moveToolbarWithinTrack,
   openPanelInState,
   reorderPanelTabOrder,
   saveWorkspaceState,
@@ -254,5 +257,58 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
     expect(topTracks).toHaveLength(2);
     expect(topTracks[0].map((t) => t.id)).toEqual(['standard', 'colors']);
     expect(topTracks[1].map((t) => t.id)).toEqual(['modify']);
+  });
+
+  it('docks any toolbar into any row, column, before/after position, new track, or bottom dock', () => {
+    let state = createDefaultWorkspaceState();
+
+    // Move 'colors' from Left Col 2 into Top Row 1 right before 'standard'
+    state = applyToolbarDropTarget(state, 'colors', {
+      dock: 'top',
+      track: 0,
+      insertIndex: 0,
+      createNewTrack: false,
+    });
+    expect(state.toolbars.colors.dock).toBe('top');
+    expect(state.toolbars.colors.orientation).toBe('horizontal');
+    expect(state.toolbars.colors.track).toBe(0);
+    expect(state.toolbars.colors.order).toBe(0);
+    expect(state.toolbars.standard.order).toBe(1);
+
+    // Swap order within Top Row 1 using moveToolbarWithinTrack
+    state = moveToolbarWithinTrack(state, 'colors', 1);
+    expect(state.toolbars.standard.order).toBe(0);
+    expect(state.toolbars.colors.order).toBe(1);
+
+    // Insert 'modify' as a brand-new Bottom Row 1
+    state = moveToolbarToDockTrack(state, 'modify', 'bottom', 0, true);
+    expect(state.toolbars.modify.dock).toBe('bottom');
+    expect(state.toolbars.modify.orientation).toBe('horizontal');
+    expect(state.toolbars.modify.track).toBe(0);
+
+    // Persist bottom dock cleanly
+    saveWorkspaceState(state);
+    const reloaded = loadWorkspaceState();
+    expect(reloaded.toolbars.modify.dock).toBe('bottom');
+
+    // Insert 'tools' into a NEW row above Top Row 1 (shifts previous Top Row 0 -> Row 1)
+    state = applyToolbarDropTarget(state, 'tools', {
+      dock: 'top',
+      track: 0,
+      insertIndex: 0,
+      createNewTrack: true,
+    });
+    expect(state.toolbars.tools.dock).toBe('top');
+    expect(state.toolbars.tools.track).toBe(0);
+    expect(state.toolbars.standard.track).toBe(1);
+    expect(state.toolbars.colors.track).toBe(1);
+
+    // Lock guard prevents moving locked toolbar
+    state = {
+      ...state,
+      toolbars: { ...state.toolbars, tools: { ...state.toolbars.tools, locked: true } },
+    };
+    const lockedAttempt = moveToolbarToDockTrack(state, 'tools', 'right', 0, true);
+    expect(lockedAttempt.toolbars.tools.dock).toBe('top');
   });
 });

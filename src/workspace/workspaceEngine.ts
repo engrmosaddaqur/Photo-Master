@@ -1,7 +1,7 @@
 import { RightPanelTab } from '../types/editor';
 
 export type WToolbarId = 'standard' | 'tools' | 'modify' | 'annotation' | 'colors';
-export type WToolbarDock = 'left' | 'right' | 'top' | 'floating';
+export type WToolbarDock = 'left' | 'right' | 'top' | 'bottom' | 'floating';
 export type WToolbarOrientation = 'vertical' | 'horizontal';
 export type WToolbarIconSize = 'sm' | 'md' | 'lg';
 
@@ -14,8 +14,19 @@ export interface WToolbarState {
   iconSize: WToolbarIconSize;
   floatingX: number;
   floatingY: number;
-  track: number; // Row index (when dock === 'top') or Column index (when dock === 'left' | 'right')
+  track: number; // Row index (when dock === 'top' | 'bottom') or Column index (when dock === 'left' | 'right')
   order: number; // Position inside the same row or column
+}
+
+export type WToolbarDockedZone = Exclude<WToolbarDock, 'floating'>;
+
+export interface ToolbarDropTarget {
+  dock: WToolbarDockedZone;
+  track: number;
+  insertIndex: number;
+  createNewTrack?: boolean;
+  rect: { x: number; y: number; width: number; height: number };
+  label: string;
 }
 
 export interface WToolbarDescriptor {
@@ -350,7 +361,11 @@ export function loadWorkspaceState(): WorkspaceEngineState {
           ...saved,
           id,
           dock:
-            saved.dock === 'left' || saved.dock === 'right' || saved.dock === 'top' || saved.dock === 'floating'
+            saved.dock === 'left' ||
+            saved.dock === 'right' ||
+            saved.dock === 'top' ||
+            saved.dock === 'bottom' ||
+            saved.dock === 'floating'
               ? saved.dock
               : fallback.toolbars[id].dock,
           orientation: saved.orientation === 'horizontal' || saved.orientation === 'vertical'
@@ -661,6 +676,10 @@ export function reorderPanelTabOrder(
   };
 }
 
+export function isHorizontalDock(dock: WToolbarDock): boolean {
+  return dock === 'top' || dock === 'bottom';
+}
+
 export function groupToolbarsIntoTracks(toolbars: WToolbarState[]): WToolbarState[][] {
   const byTrack = new Map<number, WToolbarState[]>();
   for (const tb of toolbars) {
@@ -672,4 +691,191 @@ export function groupToolbarsIntoTracks(toolbars: WToolbarState[]): WToolbarStat
   return Array.from(byTrack.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([, list]) => [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)));
+}
+
+/**
+ * Normalizes visible/hidden docked toolbars in a dock so track indices are dense (0..N-1)
+ * and `order` indices within each track are dense (0..M-1).
+ */
+export function compactToolbarDockTracks(
+  toolbars: Record<WToolbarId, WToolbarState>,
+  dock: WToolbarDockedZone
+): Record<WToolbarId, WToolbarState> {
+  const next = { ...toolbars };
+  const inDock = W_TOOLBAR_ORDER.map((id) => next[id]).filter((tb) => tb.dock === dock);
+  // Group visible toolbars first so visible rows/cols always stay numbered cleanly 0..N-1
+  const visibleTrackNums = Array.from(
+    new Set(
+      inDock
+        .filter((tb) => tb.visible)
+        .map((tb) => Math.max(0, Math.floor(tb.track ?? 0)))
+    )
+  ).sort((a, b) => a - b);
+
+  const trackRemap = new Map<number, number>();
+  visibleTrackNums.forEach((oldIdx, newIdx) => trackRemap.set(oldIdx, newIdx));
+
+  // Any hidden toolbar keeps its mapped track if it matches, else gets appended safely
+  let extraTrack = visibleTrackNums.length;
+  for (const tb of inDock) {
+    const rawTrack = Math.max(0, Math.floor(tb.track ?? 0));
+    if (!trackRemap.has(rawTrack)) {
+      if (tb.visible) {
+        trackRemap.set(rawTrack, extraTrack++);
+      } else {
+        trackRemap.set(rawTrack, Math.min(rawTrack, Math.max(0, visibleTrackNums.length - 1)));
+      }
+    }
+  }
+
+  const byNewTrack = new Map<number, WToolbarState[]>();
+  for (const tb of inDock) {
+    const mapped = trackRemap.get(Math.max(0, Math.floor(tb.track ?? 0))) ?? 0;
+    const list = byNewTrack.get(mapped) ?? [];
+    list.push({ ...tb, track: mapped });
+    byNewTrack.set(mapped, list);
+  }
+
+  for (const [trackIdx, list] of byNewTrack.entries()) {
+    const sorted = [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    sorted.forEach((tb, orderIdx) => {
+      next[tb.id] = { ...tb, track: trackIdx, order: orderIdx };
+    });
+  }
+
+  return next;
+}
+
+export function applyToolbarDropTarget(
+  state: WorkspaceEngineState,
+  sourceId: WToolbarId,
+  target: Pick<ToolbarDropTarget, 'dock' | 'track' | 'insertIndex' | 'createNewTrack'>
+): WorkspaceEngineState {
+  const source = state.toolbars[sourceId];
+  if (!source || source.locked) return state;
+
+  const oldDock = source.dock;
+  let nextToolbars: Record<WToolbarId, WToolbarState> = { ...state.toolbars };
+
+  // Build ordered list of visible tracks in target dock WITHOUT the source toolbar
+  const targetVisibleTracks = groupToolbarsIntoTracks(
+    W_TOOLBAR_ORDER.map((id) => nextToolbars[id]).filter(
+      (tb) => tb.id !== sourceId && tb.visible && tb.dock === target.dock
+    )
+  ).map((list) => list.map((tb) => tb.id));
+
+  const updatedSource: WToolbarState = {
+    ...source,
+    visible: true,
+    dock: target.dock,
+    orientation: isHorizontalDock(target.dock) ? 'horizontal' : 'vertical',
+  };
+
+  if (target.createNewTrack) {
+    const clampedTrack = clampNumber(target.track, 0, targetVisibleTracks.length);
+    targetVisibleTracks.splice(clampedTrack, 0, [sourceId]);
+  } else if (targetVisibleTracks.length === 0) {
+    targetVisibleTracks.push([sourceId]);
+  } else {
+    const clampedTrack = clampNumber(target.track, 0, targetVisibleTracks.length - 1);
+    const trackList = targetVisibleTracks[clampedTrack];
+    const clampedIdx = clampNumber(target.insertIndex, 0, trackList.length);
+    trackList.splice(clampedIdx, 0, sourceId);
+  }
+
+  // Write back exact track and order indices for all visible toolbars in target dock
+  nextToolbars[sourceId] = updatedSource;
+  targetVisibleTracks.forEach((ids, trackIdx) => {
+    ids.forEach((id, orderIdx) => {
+      nextToolbars[id] = {
+        ...nextToolbars[id],
+        dock: target.dock,
+        track: trackIdx,
+        order: orderIdx,
+      };
+    });
+  });
+
+  // Compact the old dock if moved across docks
+  if (oldDock !== 'floating' && oldDock !== target.dock) {
+    nextToolbars = compactToolbarDockTracks(nextToolbars, oldDock);
+  }
+
+  return {
+    ...state,
+    toolbars: nextToolbars,
+  };
+}
+
+export function moveToolbarToDockTrack(
+  state: WorkspaceEngineState,
+  sourceId: WToolbarId,
+  dock: WToolbarDockedZone,
+  track: number,
+  createNewTrack = false
+): WorkspaceEngineState {
+  const source = state.toolbars[sourceId];
+  if (!source || source.locked) return state;
+
+  const existingTracks = groupToolbarsIntoTracks(
+    W_TOOLBAR_ORDER.map((id) => state.toolbars[id]).filter(
+      (tb) => tb.id !== sourceId && tb.visible && tb.dock === dock
+    )
+  );
+  const safeTrack = Math.max(0, Math.floor(track));
+  const shouldCreate = createNewTrack || safeTrack >= existingTracks.length;
+  const insertIndex = shouldCreate ? 0 : (existingTracks[safeTrack]?.length ?? 0);
+
+  return applyToolbarDropTarget(state, sourceId, {
+    dock,
+    track: shouldCreate ? existingTracks.length : safeTrack,
+    insertIndex,
+    createNewTrack: shouldCreate,
+  });
+}
+
+export function moveToolbarWithinTrack(
+  state: WorkspaceEngineState,
+  sourceId: WToolbarId,
+  delta: -1 | 1
+): WorkspaceEngineState {
+  const source = state.toolbars[sourceId];
+  if (!source || source.locked || source.dock === 'floating') return state;
+
+  const dock = source.dock;
+  const tracks = groupToolbarsIntoTracks(
+    W_TOOLBAR_ORDER.map((id) => state.toolbars[id]).filter((tb) => tb.visible && tb.dock === dock)
+  );
+  const trackIdx = tracks.findIndex((list) => list.some((tb) => tb.id === sourceId));
+  if (trackIdx === -1) return state;
+
+  const list = tracks[trackIdx].map((tb) => tb.id);
+  const currentIdx = list.indexOf(sourceId);
+  const targetIdx = currentIdx + delta;
+  if (targetIdx < 0 || targetIdx >= list.length) return state;
+
+  const [moved] = list.splice(currentIdx, 1);
+  list.splice(targetIdx, 0, moved);
+
+  const nextToolbars = { ...state.toolbars };
+  list.forEach((id, orderIdx) => {
+    nextToolbars[id] = { ...nextToolbars[id], track: trackIdx, order: orderIdx };
+  });
+
+  return { ...state, toolbars: nextToolbars };
+}
+
+export function getToolbarTrackNeighbors(
+  toolbars: Record<WToolbarId, WToolbarState>,
+  id: WToolbarId
+): { index: number; count: number; trackIndex: number; trackCount: number } {
+  const tb = toolbars[id];
+  if (!tb || tb.dock === 'floating') return { index: 0, count: 0, trackIndex: 0, trackCount: 0 };
+  const tracks = groupToolbarsIntoTracks(
+    W_TOOLBAR_ORDER.map((tid) => toolbars[tid]).filter((item) => item.visible && item.dock === tb.dock)
+  );
+  const trackIndex = tracks.findIndex((list) => list.some((item) => item.id === id));
+  if (trackIndex === -1) return { index: 0, count: 0, trackIndex: 0, trackCount: tracks.length };
+  const index = tracks[trackIndex].findIndex((item) => item.id === id);
+  return { index, count: tracks[trackIndex].length, trackIndex, trackCount: tracks.length };
 }
