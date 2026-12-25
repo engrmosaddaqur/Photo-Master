@@ -68,7 +68,7 @@ jobs:
 
       - name: Upload Playwright report & failure traces
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PHOTO-MASTER-Playwright-Report
           path: |
