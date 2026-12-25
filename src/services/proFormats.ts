@@ -1,7 +1,19 @@
 import { BlendMode, LayerItem, PhotoDocument, ProofProfile } from '../types/editor';
 import {
+  BlendMode as AgBlendMode,
+  initializeCanvas,
+  Layer as AgLayer,
+  PixelData as AgPixelData,
+  Psd as AgPsd,
+  readAbr,
+  readAse,
+  readPsd,
+  writePsd,
+} from 'ag-psd';
+import {
   applyLensfunOpticsToBuffer,
   CfaDemosaicKind,
+  decodeTiffOrDngWithUtif2,
   demosaicBayerRawPreview,
   demosaicXTrans6x6,
   LENSFUN_PROFILE_CATALOG,
@@ -58,7 +70,8 @@ export function getFileExtensionLower(name: string): string {
 }
 
 export function isPsdFilename(name: string): boolean {
-  return getFileExtensionLower(name) === 'psd';
+  const ext = getFileExtensionLower(name);
+  return ext === 'psd' || ext === 'psb';
 }
 
 export function isSvgFilename(name: string): boolean {
@@ -152,65 +165,105 @@ export function rgbaPixelsToDataUrl(rgba: Uint8ClampedArray, w: number, h: numbe
 
 // ---------- 1. ADOBE PHOTOSHOP (.PSD) LAYERED ENCODER & DECODER ----------
 
-const BLEND_TO_PSD_KEY: Record<BlendMode, string> = {
-  'source-over': 'norm',
-  dissolve: 'diss',
-  darken: 'dark',
-  multiply: 'mul ',
-  'color-burn': 'idiv',
-  'linear-burn': 'lbrn',
-  'darker-color': 'dkCl',
-  lighten: 'lite',
-  screen: 'scrn',
-  'color-dodge': 'div ',
-  'linear-dodge': 'lddg',
-  'lighter-color': 'lgCl',
-  overlay: 'over',
-  'soft-light': 'sLit',
-  'hard-light': 'hLit',
-  'vivid-light': 'vLit',
-  'linear-light': 'lLit',
-  'pin-light': 'pLit',
-  'hard-mix': 'hMix',
-  difference: 'diff',
-  exclusion: 'smud',
-  subtract: 'fsub',
-  divide: 'fdiv',
-  hue: 'hue ',
-  saturation: 'sat ',
-  color: 'colr',
-  luminosity: 'lum ',
+const PM_TO_AG_BLEND: Record<BlendMode, AgBlendMode> = {
+  'source-over': 'normal',
+  dissolve: 'dissolve',
+  darken: 'darken',
+  multiply: 'multiply',
+  'color-burn': 'color burn',
+  'linear-burn': 'linear burn',
+  'darker-color': 'darker color',
+  lighten: 'lighten',
+  screen: 'screen',
+  'color-dodge': 'color dodge',
+  'linear-dodge': 'linear dodge',
+  'lighter-color': 'lighter color',
+  overlay: 'overlay',
+  'soft-light': 'soft light',
+  'hard-light': 'hard light',
+  'vivid-light': 'vivid light',
+  'linear-light': 'linear light',
+  'pin-light': 'pin light',
+  'hard-mix': 'hard mix',
+  difference: 'difference',
+  exclusion: 'exclusion',
+  subtract: 'subtract',
+  divide: 'divide',
+  hue: 'hue',
+  saturation: 'saturation',
+  color: 'color',
+  luminosity: 'luminosity',
 };
 
-const PSD_KEY_TO_BLEND: Record<string, BlendMode> = {
-  norm: 'source-over',
-  diss: 'dissolve',
-  dark: 'darken',
-  'mul ': 'multiply',
-  idiv: 'color-burn',
-  lbrn: 'linear-burn',
-  dkCl: 'darker-color',
-  lite: 'lighten',
-  scrn: 'screen',
-  'div ': 'color-dodge',
-  lddg: 'linear-dodge',
-  lgCl: 'lighter-color',
-  over: 'overlay',
-  sLit: 'soft-light',
-  hLit: 'hard-light',
-  vLit: 'vivid-light',
-  lLit: 'linear-light',
-  pLit: 'pin-light',
-  hMix: 'hard-mix',
-  diff: 'difference',
-  smud: 'exclusion',
-  fsub: 'subtract',
-  fdiv: 'divide',
-  'hue ': 'hue',
-  'sat ': 'saturation',
-  colr: 'color',
-  'lum ': 'luminosity',
+const AG_TO_PM_BLEND: Partial<Record<AgBlendMode, BlendMode>> = {
+  'pass through': 'source-over',
+  normal: 'source-over',
+  dissolve: 'dissolve',
+  darken: 'darken',
+  multiply: 'multiply',
+  'color burn': 'color-burn',
+  'linear burn': 'linear-burn',
+  'darker color': 'darker-color',
+  lighten: 'lighten',
+  screen: 'screen',
+  'color dodge': 'color-dodge',
+  'linear dodge': 'linear-dodge',
+  'lighter color': 'lighter-color',
+  overlay: 'overlay',
+  'soft light': 'soft-light',
+  'hard light': 'hard-light',
+  'vivid light': 'vivid-light',
+  'linear light': 'linear-light',
+  'pin light': 'pin-light',
+  'hard mix': 'hard-mix',
+  difference: 'difference',
+  exclusion: 'exclusion',
+  subtract: 'subtract',
+  subtraction: 'subtract',
+  divide: 'divide',
+  hue: 'hue',
+  saturation: 'saturation',
+  color: 'color',
+  luminosity: 'luminosity',
 };
+
+function agPixelDataToRgba8(pixelData: AgPixelData | undefined): Uint8ClampedArray | null {
+  if (!pixelData || !pixelData.data || pixelData.width <= 0 || pixelData.height <= 0) return null;
+  const { data, width, height } = pixelData;
+  const expected = width * height * 4;
+  if (data instanceof Uint8ClampedArray && data.length === expected) return data;
+  const out = new Uint8ClampedArray(expected);
+  if (data instanceof Uint8Array || data instanceof Uint8ClampedArray) {
+    out.set(data.subarray(0, expected));
+  } else if (data instanceof Uint16Array) {
+    const len = Math.min(expected, data.length);
+    for (let i = 0; i < len; i++) out[i] = Math.min(255, Math.round(data[i] / 257));
+  } else if (data instanceof Float32Array) {
+    const len = Math.min(expected, data.length);
+    for (let i = 0; i < len; i++) out[i] = Math.max(0, Math.min(255, Math.round(data[i] * 255)));
+  }
+  return out;
+}
+
+function hexToRgbObj(hex?: string): { r: number; g: number; b: number } {
+  const clean = (hex || '#000000').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0');
+  return {
+    r: parseInt(full.slice(0, 2), 16) || 0,
+    g: parseInt(full.slice(2, 4), 16) || 0,
+    b: parseInt(full.slice(4, 6), 16) || 0,
+  };
+}
+
+function agColorToHex(color: unknown, fallback = '#ffffff'): string {
+  if (!color || typeof color !== 'object') return fallback;
+  const c = color as Record<string, number>;
+  if (typeof c.r === 'number' && typeof c.g === 'number' && typeof c.b === 'number') {
+    const toHex = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return `#${toHex(c.r)}${toHex(c.g)}${toHex(c.b)}`;
+  }
+  return fallback;
+}
 
 export interface PsdLayerInput {
   id?: string;
@@ -333,656 +386,583 @@ class ByteWriter {
   }
 }
 
+export interface PsdEncodeOptions {
+  psb?: boolean;
+  compress?: boolean;
+  dpi?: number;
+}
+
+interface PmPsdMetadataPayload {
+  id?: string;
+  parentId?: string;
+  layerType?: LayerItem['type'];
+  effects?: LayerItem['effects'];
+  textMeta?: PsdLayerInput['textMeta'];
+  shapeMeta?: PsdLayerInput['shapeMeta'];
+  adjustmentParams?: LayerItem['adjustmentParams'];
+  blendIf?: PsdLayerInput['blendIf'];
+}
+
+function buildAgLayer(lyr: PsdLayerInput, docW: number, docH: number): AgLayer {
+  const isGroup = lyr.layerType === 'group';
+  const lw = Math.max(1, Math.round(lyr.width || docW));
+  const lh = Math.max(1, Math.round(lyr.height || docH));
+
+  const agLayer: AgLayer = {
+    name: lyr.name || 'Layer',
+    opacity: Math.max(0, Math.min(1, lyr.opacity / 100)),
+    hidden: !lyr.visible,
+    blendMode: PM_TO_AG_BLEND[lyr.blendMode] ?? 'normal',
+  };
+
+  if (isGroup) {
+    agLayer.opened = lyr.groupState !== 'closed';
+    agLayer.children = [];
+  } else {
+    agLayer.left = 0;
+    agLayer.top = 0;
+    agLayer.right = lw;
+    agLayer.bottom = lh;
+    if (lyr.pixels && lyr.pixels.length >= lw * lh * 4) {
+      agLayer.imageData = {
+        width: lw,
+        height: lh,
+        data:
+          lyr.pixels.length === lw * lh * 4
+            ? lyr.pixels
+            : lyr.pixels.subarray(0, lw * lh * 4),
+      };
+    }
+  }
+
+  if (!isGroup && lyr.maskPixels && lyr.maskPixels.length >= lw * lh) {
+    const maskRgba = new Uint8ClampedArray(lw * lh * 4);
+    for (let i = 0; i < lw * lh; i++) {
+      const m = lyr.maskPixels[i] ?? 255;
+      const p4 = i * 4;
+      maskRgba[p4] = m;
+      maskRgba[p4 + 1] = m;
+      maskRgba[p4 + 2] = m;
+      maskRgba[p4 + 3] = 255;
+    }
+    agLayer.mask = {
+      top: 0,
+      left: 0,
+      bottom: lh,
+      right: lw,
+      defaultColor: 255,
+      disabled: false,
+      imageData: { width: lw, height: lh, data: maskRgba },
+    };
+  }
+
+  if (lyr.blendIf?.enabled) {
+    agLayer.blendingRanges = {
+      compositeGrayBlendSource: [
+        lyr.blendIf.grayMin & 0xff,
+        lyr.blendIf.grayMin & 0xff,
+        lyr.blendIf.grayMax & 0xff,
+        lyr.blendIf.grayMax & 0xff,
+      ],
+      compositeGraphBlendDestinationRange: [
+        lyr.blendIf.underMin & 0xff,
+        lyr.blendIf.underMin & 0xff,
+        lyr.blendIf.underMax & 0xff,
+        lyr.blendIf.underMax & 0xff,
+      ],
+      ranges: [],
+    };
+  }
+
+  if (lyr.effects?.dropShadow?.enabled) {
+    const ds = lyr.effects.dropShadow;
+    agLayer.effects = {
+      dropShadow: [
+        {
+          enabled: true,
+          present: true,
+          color: hexToRgbObj(ds.color),
+          opacity: Math.max(0, Math.min(1, (ds.opacity ?? 60) / 100)),
+          distance: { units: 'Pixels', value: Math.hypot(ds.offsetX ?? 0, ds.offsetY ?? 0) },
+          size: { units: 'Pixels', value: ds.blur ?? 8 },
+          angle: Math.round((Math.atan2(-(ds.offsetY ?? 0), ds.offsetX ?? 1) * 180) / Math.PI),
+        },
+      ],
+    };
+  }
+
+  if (lyr.textMeta) {
+    agLayer.text = {
+      text: lyr.textMeta.content,
+      transform: [1, 0, 0, 1, docW * 0.5, docH * 0.5],
+      style: {
+        font: { name: lyr.textMeta.fontFamily || 'Inter' },
+        fontSize: lyr.textMeta.fontSize || 48,
+        fillColor: hexToRgbObj(lyr.textMeta.color || '#ffffff'),
+        ligatures: lyr.textMeta.openTypeLigatures,
+      },
+    };
+  }
+
+  if (lyr.layerType === 'adjustment' && lyr.adjustmentParams) {
+    const adj = lyr.adjustmentParams;
+    if (typeof adj.exposure === 'number') {
+      agLayer.adjustment = { type: 'exposure', exposure: adj.exposure, offset: 0, gamma: 1 };
+    } else if (typeof adj.brightness === 'number' || typeof adj.contrast === 'number') {
+      agLayer.adjustment = {
+        type: 'brightness/contrast',
+        brightness: adj.brightness ?? 0,
+        contrast: adj.contrast ?? 0,
+      };
+    } else if (typeof adj.saturation === 'number' || typeof adj.vibrance === 'number') {
+      agLayer.adjustment = {
+        type: 'vibrance',
+        vibrance: adj.vibrance ?? 0,
+        saturation: adj.saturation ?? 0,
+      };
+    }
+  }
+
+  const meta: PmPsdMetadataPayload = {
+    id: lyr.id,
+    parentId: lyr.parentId,
+    layerType: lyr.layerType,
+    effects: lyr.effects,
+    textMeta: lyr.textMeta,
+    shapeMeta: lyr.shapeMeta,
+    adjustmentParams: lyr.adjustmentParams,
+    blendIf: lyr.blendIf,
+  };
+  const hasMeta = Object.values(meta).some((v) => v !== undefined);
+  if (hasMeta) {
+    agLayer.generatorSettings = {
+      assets: JSON.stringify(meta),
+    };
+  }
+
+  return agLayer;
+}
+
 /**
- * Encodes flattened canvas pixels + optional raster layer stack into a valid Adobe Photoshop (.psd) binary Blob.
+ * Encodes flattened canvas pixels + optional hierarchical layer stack into an industry-standard
+ * Adobe Photoshop (.psd / .psb) binary Blob via the MIT open-source `ag-psd` engine.
  */
 export function encodeDocumentToPsd(
   width: number,
   height: number,
   flattenedPixels: Uint8ClampedArray,
-  layers: PsdLayerInput[] = []
+  layers: PsdLayerInput[] = [],
+  options?: PsdEncodeOptions
 ): Blob {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  const writer = new ByteWriter();
 
-  // 1. File Header (26 bytes)
-  writer.pushAscii('8BPS', 4);
-  writer.pushUint16BE(1); // Version 1 (PSD)
-  writer.pushBytes(new Uint8Array(6)); // Reserved
-  writer.pushUint16BE(4); // RGBA channels
-  writer.pushUint32BE(h);
-  writer.pushUint32BE(w);
-  writer.pushUint16BE(8); // 8 bits per channel
-  writer.pushUint16BE(3); // RGB Color Mode
+  const validLayers: PsdLayerInput[] =
+    layers.length > 0
+      ? layers
+      : [
+          {
+            name: 'Background',
+            width: w,
+            height: h,
+            pixels: flattenedPixels,
+            opacity: 100,
+            visible: true,
+            blendMode: 'source-over',
+          },
+        ];
 
-  // 2. Color Mode Data Section (empty for RGB)
-  writer.pushUint32BE(0);
+  // Build parent->children map preserving group folders (ag-psd expects bottom-to-top ordering)
+  const groupNodes = new Map<string, AgLayer>();
+  const topNodes: AgLayer[] = [];
+  const entries: Array<{ input: PsdLayerInput; ag: AgLayer }> = [];
 
-  // 3. Image Resources Section (empty)
-  writer.pushUint32BE(0);
-
-  // 4. Layer & Mask Information Section
-  const validLayers = layers.length > 0
-    ? layers
-    : [
-        {
-          name: 'Background',
-          width: w,
-          height: h,
-          pixels: flattenedPixels,
-          opacity: 100,
-          visible: true,
-          blendMode: 'source-over' as BlendMode,
-        },
-      ];
-
-  const layerInfoWriter = new ByteWriter();
-  layerInfoWriter.pushInt16BE(validLayers.length);
-
-  // Layer records (PSD stores bottom-to-top)
-  const orderedForPsd = [...validLayers].reverse();
-  const channelOrder = [-1, 0, 1, 2]; // A, R, G, B
-
-  for (const lyr of orderedForPsd) {
-    const isGroup = lyr.layerType === 'group';
-    const lw = isGroup ? 0 : Math.max(1, Math.round(lyr.width));
-    const lh = isGroup ? 0 : Math.max(1, Math.round(lyr.height));
-    const hasUserMask = !isGroup && Boolean(lyr.maskPixels && lyr.maskPixels.length >= lw * lh);
-    const lyrChannelOrder = hasUserMask ? [...channelOrder, -2] : channelOrder;
-    const channelDataLen = isGroup ? 2 : 2 + lw * lh; // 2-byte compression=0 + raw plane
-
-    layerInfoWriter.pushInt32BE(0); // top
-    layerInfoWriter.pushInt32BE(0); // left
-    layerInfoWriter.pushInt32BE(lh); // bottom
-    layerInfoWriter.pushInt32BE(lw); // right
-    layerInfoWriter.pushUint16BE(lyrChannelOrder.length);
-
-    for (const chId of lyrChannelOrder) {
-      layerInfoWriter.pushInt16BE(chId);
-      layerInfoWriter.pushUint32BE(channelDataLen);
+  for (const lyr of validLayers) {
+    const ag = buildAgLayer(lyr, w, h);
+    if (lyr.layerType === 'group' && lyr.id) {
+      groupNodes.set(lyr.id, ag);
     }
+    entries.push({ input: lyr, ag });
+  }
 
-    layerInfoWriter.pushAscii('8BIM', 4);
-    layerInfoWriter.pushAscii(BLEND_TO_PSD_KEY[lyr.blendMode] ?? 'norm', 4);
-    layerInfoWriter.pushUint8(Math.max(0, Math.min(255, Math.round((lyr.opacity / 100) * 255))));
-    layerInfoWriter.pushUint8(0); // clipping base
-    layerInfoWriter.pushUint8(lyr.visible ? 0 : 2); // bit 1 = hidden
-    layerInfoWriter.pushUint8(0); // filler
-
-    const extraWriter = new ByteWriter();
-    if (hasUserMask) {
-      extraWriter.pushUint32BE(20); // Layer mask data block length (20 bytes)
-      extraWriter.pushInt32BE(0); // top
-      extraWriter.pushInt32BE(0); // left
-      extraWriter.pushInt32BE(lh); // bottom
-      extraWriter.pushInt32BE(lw); // right
-      extraWriter.pushUint8(255); // default color
-      extraWriter.pushUint8(0); // flags (enabled)
-      extraWriter.pushUint16BE(0); // padding
+  // Reverse so PSD children are stored bottom-to-top
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const { input, ag } = entries[i];
+    const parentAg = input.parentId ? groupNodes.get(input.parentId) : undefined;
+    if (parentAg) {
+      if (!parentAg.children) parentAg.children = [];
+      parentAg.children.push(ag);
     } else {
-      extraWriter.pushUint32BE(0); // layer mask data length
-    }
-    if (lyr.blendIf?.enabled) {
-      // Composite gray Blend If range record: 8 bytes (src black low/high, src white low/high, dst black low/high, dst white low/high)
-      extraWriter.pushUint32BE(8);
-      extraWriter.pushUint8(lyr.blendIf.grayMin & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.grayMin & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.grayMax & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.grayMax & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.underMin & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.underMin & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.underMax & 0xff);
-      extraWriter.pushUint8(lyr.blendIf.underMax & 0xff);
-    } else {
-      extraWriter.pushUint32BE(0); // layer blending ranges length
-    }
-    extraWriter.pushPascalName4(lyr.name);
-    if (isGroup) {
-      // Standard Photoshop lsct section divider (1 = open folder, 2 = closed folder, 3 = bounding divider)
-      extraWriter.pushAscii('8BIM', 4);
-      extraWriter.pushAscii('lsct', 4);
-      extraWriter.pushUint32BE(4);
-      extraWriter.pushUint32BE(lyr.groupState === 'closed' ? 2 : lyr.groupState === 'divider' ? 3 : 1);
-    }
-    if (
-      lyr.effects ||
-      lyr.textMeta ||
-      lyr.shapeMeta ||
-      lyr.adjustmentParams ||
-      lyr.id ||
-      lyr.parentId ||
-      lyr.layerType
-    ) {
-      const jsonStr = JSON.stringify({
-        id: lyr.id,
-        parentId: lyr.parentId,
-        layerType: lyr.layerType,
-        effects: lyr.effects,
-        textMeta: lyr.textMeta,
-        shapeMeta: lyr.shapeMeta,
-        adjustmentParams: lyr.adjustmentParams,
-      });
-      const jsonBytes = new TextEncoder().encode(jsonStr);
-      const paddedLen = jsonBytes.length + (jsonBytes.length % 2);
-      extraWriter.pushAscii('8BIM', 4);
-      extraWriter.pushAscii('pmMD', 4);
-      extraWriter.pushUint32BE(paddedLen);
-      extraWriter.pushBytes(jsonBytes);
-      if (jsonBytes.length % 2 !== 0) extraWriter.pushUint8(0);
-    }
-    const extraBytes = extraWriter.toUint8Array();
-
-    layerInfoWriter.pushUint32BE(extraBytes.length);
-    layerInfoWriter.pushBytes(extraBytes);
-  }
-
-  // Channel pixel planes for each layer (Compression = 0 raw)
-  for (const lyr of orderedForPsd) {
-    const isGroup = lyr.layerType === 'group';
-    const lw = isGroup ? 0 : Math.max(1, Math.round(lyr.width));
-    const lh = isGroup ? 0 : Math.max(1, Math.round(lyr.height));
-    const pxCount = lw * lh;
-    const planeOffsets = [3, 0, 1, 2]; // A, R, G, B matching channelOrder [-1,0,1,2]
-    for (const offset of planeOffsets) {
-      layerInfoWriter.pushUint16BE(0); // raw uncompressed
-      if (pxCount > 0) {
-        const plane = new Uint8Array(pxCount);
-        for (let i = 0; i < pxCount; i++) {
-          plane[i] = lyr.pixels[i * 4 + offset] ?? (offset === 3 ? 255 : 0);
-        }
-        layerInfoWriter.pushBytes(plane);
-      }
-    }
-    if (!isGroup && lyr.maskPixels && pxCount > 0 && lyr.maskPixels.length >= pxCount) {
-      layerInfoWriter.pushUint16BE(0); // raw uncompressed user mask (-2)
-      const mPlane = new Uint8Array(pxCount);
-      for (let i = 0; i < pxCount; i++) {
-        mPlane[i] = lyr.maskPixels[i] ?? 255;
-      }
-      layerInfoWriter.pushBytes(mPlane);
+      topNodes.push(ag);
     }
   }
 
-  if (layerInfoWriter.byteLength % 2 !== 0) {
-    layerInfoWriter.pushUint8(0);
-  }
-  const layerInfoBytes = layerInfoWriter.toUint8Array();
-  const layerAndMaskTotalLen = 4 + layerInfoBytes.length + 4;
-  writer.pushUint32BE(layerAndMaskTotalLen);
-  writer.pushUint32BE(layerInfoBytes.length);
-  writer.pushBytes(layerInfoBytes);
-  writer.pushUint32BE(0); // Global layer mask info length
+  const psd: AgPsd = {
+    width: w,
+    height: h,
+    channels: 4,
+    bitsPerChannel: 8,
+    colorMode: 3, // RGB
+    children: topNodes,
+    imageData: {
+      width: w,
+      height: h,
+      data:
+        flattenedPixels.length === w * h * 4
+          ? flattenedPixels
+          : flattenedPixels.subarray(0, w * h * 4),
+    },
+  };
 
-  // 5. Merged Composite Image Data (Compression = 0 raw, planar R, G, B, A)
-  writer.pushUint16BE(0);
-  const totalPixels = w * h;
-  for (let ch = 0; ch < 4; ch++) {
-    const plane = new Uint8Array(totalPixels);
-    for (let i = 0; i < totalPixels; i++) {
-      plane[i] = flattenedPixels[i * 4 + ch] ?? (ch === 3 ? 255 : 0);
-    }
-    writer.pushBytes(plane);
+  if (options?.dpi && options.dpi > 0) {
+    psd.imageResources = {
+      resolutionInfo: {
+        horizontalResolution: options.dpi,
+        horizontalResolutionUnit: 'PPI',
+        widthUnit: 'Inches',
+        verticalResolution: options.dpi,
+        verticalResolutionUnit: 'PPI',
+        heightUnit: 'Inches',
+      },
+    };
   }
 
-  const outBytes = writer.toUint8Array();
-  const ab = new ArrayBuffer(outBytes.byteLength);
-  new Uint8Array(ab).set(outBytes);
-  return new Blob([ab], { type: 'image/vnd.adobe.photoshop' });
-}
+  const outBuf = writePsd(psd, {
+    noBackground: true,
+    psb: options?.psb,
+    compress: options?.compress,
+  });
 
-function decodePackBits(bytes: Uint8Array, startOffset: number, expectedBytes: number): { data: Uint8Array; nextOffset: number } {
-  const out = new Uint8Array(expectedBytes);
-  let src = startOffset;
-  let dst = 0;
-  while (dst < expectedBytes && src < bytes.length) {
-    let n = bytes[src++];
-    if (n > 127) n = n - 256; // signed int8
-    if (n >= 0) {
-      const count = n + 1;
-      for (let i = 0; i < count && dst < expectedBytes && src < bytes.length; i++) {
-        out[dst++] = bytes[src++];
-      }
-    } else if (n !== -128) {
-      const count = 1 - n;
-      const val = src < bytes.length ? bytes[src++] : 0;
-      for (let i = 0; i < count && dst < expectedBytes; i++) {
-        out[dst++] = val;
-      }
-    }
-  }
-  return { data: out, nextOffset: src };
+  return new Blob([outBuf], { type: 'image/vnd.adobe.photoshop' });
 }
 
 /**
- * Parses an Adobe Photoshop .psd file (uncompressed or RLE PackBits, 8-bit/16-bit RGB/RGBA)
+ * Parses an Adobe Photoshop .psd / .psb file (8/16/32-bit, RGB/CMYK/Grayscale/Lab/Indexed,
+ * RLE/ZIP compressed, groups, masks, clipping, Blend If, live text, effects) via `ag-psd`
  * into document dimensions, composite preview, and independent Studio Layers.
  */
+let agPsdCanvasReady = false;
+function ensureAgPsdInitialized(): void {
+  if (agPsdCanvasReady) return;
+  const hasRealCanvas = (() => {
+    try {
+      if (typeof document === 'undefined') return false;
+      const c = document.createElement('canvas');
+      return Boolean(c.getContext?.('2d'));
+    } catch {
+      return false;
+    }
+  })();
+
+  if (!hasRealCanvas) {
+    // Provide lightweight pure-JS createCanvas/createImageData stub for headless/jsdom runtimes
+    const makeCanvasStub = (w: number, h: number) => {
+      const width = Math.max(1, w | 0);
+      const height = Math.max(1, h | 0);
+      return {
+        width,
+        height,
+        getContext: () => ({
+          createImageData: (iw: number, ih: number) => ({
+            width: iw,
+            height: ih,
+            data: new Uint8ClampedArray(Math.max(0, iw * ih * 4)),
+          }),
+          getImageData: (_x: number, _y: number, iw: number, ih: number) => ({
+            width: iw,
+            height: ih,
+            data: new Uint8ClampedArray(Math.max(0, iw * ih * 4)),
+          }),
+          putImageData: () => {},
+          clearRect: () => {},
+          drawImage: () => {},
+          fillRect: () => {},
+        }),
+      } as unknown as HTMLCanvasElement;
+    };
+    initializeCanvas(makeCanvasStub, (w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(Math.max(0, w * h * 4)),
+    }) as unknown as ImageData);
+  }
+  agPsdCanvasReady = true;
+}
+
 export async function parsePsdToDocument(
   buffer: ArrayBuffer,
   fileName: string
 ): Promise<{ width: number; height: number; originalDataUrl: string; layers: LayerItem[] }> {
-  const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  const dec = new TextDecoder('latin1');
-
-  if (buffer.byteLength < 34 || dec.decode(bytes.subarray(0, 4)) !== '8BPS') {
-    throw new Error(`"${fileName}" is not a valid Adobe PSD (8BPS) file.`);
+  const sig = new TextDecoder('latin1').decode(bytes.subarray(0, 4));
+  if (buffer.byteLength < 26 || sig !== '8BPS') {
+    throw new Error(`"${fileName}" is not a valid Adobe PSD/PSB (8BPS) file.`);
   }
 
-  const version = view.getUint16(4, false);
-  if (version !== 1) {
-    throw new Error('Only standard PSD v1 files are supported.');
-  }
+  ensureAgPsdInitialized();
+  const psd = readPsd(buffer, {
+    useImageData: true,
+    skipThumbnail: true,
+  });
 
-  const channels = view.getUint16(12, false);
-  const height = Math.max(1, Math.min(20000, view.getUint32(14, false)));
-  const width = Math.max(1, Math.min(20000, view.getUint32(18, false)));
-  const depth = view.getUint16(22, false);
-  const colorMode = view.getUint16(24, false);
-
-  if (colorMode !== 3 && colorMode !== 1) {
-    throw new Error('Only RGB and Grayscale PSD documents are supported.');
-  }
-
-  let cursor = 26;
-  const colorModeLen = view.getUint32(cursor, false);
-  cursor += 4 + colorModeLen;
-  const imgResourcesLen = view.getUint32(cursor, false);
-  cursor += 4 + imgResourcesLen;
-
-  const layerMaskLen = view.getUint32(cursor, false);
-  cursor += 4;
-  const layerSectionEnd = cursor + layerMaskLen;
-
-  interface ParsedLayerMeta {
-    top: number;
-    left: number;
-    bottom: number;
-    right: number;
-    channelIds: number[];
-    channelLengths: number[];
-    blendMode: BlendMode;
-    opacity: number;
-    visible: boolean;
-    name: string;
-  }
-
+  const width = Math.max(1, Math.round(psd.width));
+  const height = Math.max(1, Math.round(psd.height));
   const parsedLayers: LayerItem[] = [];
+  let uidCounter = 0;
 
-  if (layerMaskLen >= 8) {
-    const layerInfoLen = view.getUint32(cursor, false);
-    cursor += 4;
-    if (layerInfoLen > 0) {
-      const rawCount = view.getInt16(cursor, false);
-      cursor += 2;
-      const layerCount = Math.abs(rawCount);
-      const metas: ParsedLayerMeta[] = [];
+  const visitNodes = (nodes: AgLayer[] | undefined, parentId?: string) => {
+    if (!nodes || nodes.length === 0) return;
+    // Iterate top-to-bottom (ag-psd stores bottom-to-top)
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i];
+      uidCounter++;
 
-      for (let li = 0; li < layerCount && cursor + 34 <= layerSectionEnd; li++) {
-        const top = view.getInt32(cursor, false);
-        const left = view.getInt32(cursor + 4, false);
-        const bottom = view.getInt32(cursor + 8, false);
-        const right = view.getInt32(cursor + 12, false);
-        const numCh = view.getUint16(cursor + 16, false);
-        cursor += 18;
-
-        const channelIds: number[] = [];
-        const channelLengths: number[] = [];
-        for (let ci = 0; ci < numCh; ci++) {
-          channelIds.push(view.getInt16(cursor, false));
-          channelLengths.push(view.getUint32(cursor + 2, false));
-          cursor += 6;
+      let pmMeta: PmPsdMetadataPayload = {};
+      const rawAssets = node.generatorSettings?.assets;
+      if (rawAssets) {
+        try {
+          pmMeta = JSON.parse(rawAssets) as PmPsdMetadataPayload;
+        } catch {
+          pmMeta = {};
         }
+      }
 
-        const sig = dec.decode(bytes.subarray(cursor, cursor + 4));
-        cursor += 4;
-        if (sig !== '8BIM') break;
+      const id = pmMeta.id || `psd-lyr-${Date.now()}-${uidCounter}`;
+      const blendMode = AG_TO_PM_BLEND[node.blendMode ?? 'normal'] ?? 'source-over';
+      const opacity =
+        typeof node.opacity === 'number' ? Math.max(0, Math.min(100, Math.round(node.opacity * 100))) : 100;
+      const visible = !node.hidden;
 
-        const blendKey = dec.decode(bytes.subarray(cursor, cursor + 4));
-        const opacityByte = bytes[cursor + 4];
-        const flags = bytes[cursor + 6];
-        cursor += 8;
-
-        const extraLen = view.getUint32(cursor, false);
-        cursor += 4;
-        const extraStart = cursor;
-
-        let layerName = `PSD Layer ${li + 1}`;
-        let parsedBlendIf: LayerItem['blendIf'] | undefined;
-        let lsctType = 0;
-        let parsedMetaExtras: {
-          id?: string;
-          parentId?: string;
-          layerType?: LayerItem['type'];
-          effects?: LayerItem['effects'];
-          textMeta?: PsdLayerInput['textMeta'];
-          shapeMeta?: PsdLayerInput['shapeMeta'];
-          adjustmentParams?: LayerItem['adjustmentParams'];
-        } = {};
-        if (extraLen >= 8 && extraStart + extraLen <= layerSectionEnd) {
-          const maskLen = view.getUint32(cursor, false);
-          cursor += 4 + maskLen;
-          const blendRangeLen = view.getUint32(cursor, false);
-          cursor += 4;
-          if (blendRangeLen >= 8 && cursor + 8 <= extraStart + extraLen) {
-            const grayMin = bytes[cursor];
-            const grayMax = bytes[cursor + 3];
-            const underMin = bytes[cursor + 4];
-            const underMax = bytes[cursor + 7];
-            if (grayMin > 0 || grayMax < 255 || underMin > 0 || underMax < 255) {
-              parsedBlendIf = {
-                enabled: true,
-                grayMin,
-                grayMax,
-                underMin,
-                underMax,
-                feather: 12,
-              };
-            }
+      let blendIf: LayerItem['blendIf'] | undefined = pmMeta.blendIf
+        ? {
+            enabled: pmMeta.blendIf.enabled,
+            grayMin: pmMeta.blendIf.grayMin,
+            grayMax: pmMeta.blendIf.grayMax,
+            underMin: pmMeta.blendIf.underMin,
+            underMax: pmMeta.blendIf.underMax,
+            feather: pmMeta.blendIf.feather ?? 12,
           }
-          cursor += blendRangeLen;
-          if (cursor < extraStart + extraLen) {
-            const nameLen = bytes[cursor];
-            const pascalTotal = 1 + nameLen;
-            const pascalPad = (4 - (pascalTotal % 4)) % 4;
-            if (nameLen > 0 && cursor + 1 + nameLen <= extraStart + extraLen) {
-              layerName = dec.decode(bytes.subarray(cursor + 1, cursor + 1 + nameLen));
-            }
-            let tagCur = cursor + pascalTotal + pascalPad;
-            while (tagCur + 12 <= extraStart + extraLen) {
-              const tagSig = dec.decode(bytes.subarray(tagCur, tagCur + 4));
-              if (tagSig !== '8BIM' && tagSig !== '8B64') break;
-              const tagKey = dec.decode(bytes.subarray(tagCur + 4, tagCur + 8));
-              const tagLen = view.getUint32(tagCur + 8, false);
-              const payloadStart = tagCur + 12;
-              const payloadEnd = Math.min(extraStart + extraLen, payloadStart + tagLen);
-              if (tagKey === 'lsct' && tagLen >= 4 && payloadStart + 4 <= payloadEnd) {
-                lsctType = view.getUint32(payloadStart, false);
-              } else if (tagKey === 'pmMD' && payloadEnd > payloadStart) {
-                try {
-                  const rawTxt = new TextDecoder().decode(bytes.subarray(payloadStart, payloadEnd)).replace(/\0+$/, '');
-                  parsedMetaExtras = JSON.parse(rawTxt);
-                } catch {
-                  // ignore invalid custom block
-                }
-              }
-              tagCur = payloadStart + tagLen + (tagLen % 2);
-            }
+        : undefined;
+      if (!blendIf && node.blendingRanges) {
+        const src = node.blendingRanges.compositeGrayBlendSource;
+        const dst = node.blendingRanges.compositeGraphBlendDestinationRange;
+        if (src && dst && src.length >= 4 && dst.length >= 4) {
+          const grayMin = src[0] ?? 0;
+          const grayMax = src[3] ?? 255;
+          const underMin = dst[0] ?? 0;
+          const underMax = dst[3] ?? 255;
+          if (grayMin > 0 || grayMax < 255 || underMin > 0 || underMax < 255) {
+            blendIf = { enabled: true, grayMin, grayMax, underMin, underMax, feather: 12 };
           }
         }
-        cursor = extraStart + extraLen;
+      }
 
-        metas.push({
-          top,
-          left,
-          bottom,
-          right,
-          channelIds,
-          channelLengths,
-          blendMode: PSD_KEY_TO_BLEND[blendKey] ?? 'source-over',
-          opacity: Math.round((opacityByte / 255) * 100),
-          visible: (flags & 2) === 0,
-          name: layerName,
-          blendIf: parsedBlendIf,
-          lsctType,
-          id: parsedMetaExtras.id,
-          parentId: parsedMetaExtras.parentId,
-          layerType: parsedMetaExtras.layerType,
-          effects: parsedMetaExtras.effects,
-          textMeta: parsedMetaExtras.textMeta,
-          shapeMeta: parsedMetaExtras.shapeMeta,
-          adjustmentParams: parsedMetaExtras.adjustmentParams,
-        } as ParsedLayerMeta & {
-          blendIf?: LayerItem['blendIf'];
-          lsctType?: number;
-          id?: string;
-          parentId?: string;
-          layerType?: LayerItem['type'];
-          effects?: LayerItem['effects'];
-          textMeta?: PsdLayerInput['textMeta'];
-          shapeMeta?: PsdLayerInput['shapeMeta'];
-          adjustmentParams?: LayerItem['adjustmentParams'];
+      let effects: LayerItem['effects'] | undefined = pmMeta.effects;
+      if (!effects && node.effects?.dropShadow && node.effects.dropShadow.length > 0) {
+        const ds = node.effects.dropShadow[0];
+        if (ds && ds.enabled !== false) {
+          const dist = ds.distance?.value ?? 6;
+          const angleRad = ((ds.angle ?? 120) * Math.PI) / 180;
+          effects = {
+            dropShadow: {
+              enabled: true,
+              offsetX: Math.round(Math.cos(angleRad) * dist),
+              offsetY: Math.round(-Math.sin(angleRad) * dist),
+              blur: Math.round(ds.size?.value ?? 8),
+              color: agColorToHex(ds.color, '#000000'),
+              opacity: Math.round((ds.opacity ?? 0.65) * 100),
+            },
+          };
+        }
+      }
+
+      let maskDataUrl: string | undefined;
+      if (node.mask?.imageData) {
+        const mRgba = agPixelDataToRgba8(node.mask.imageData);
+        if (mRgba) {
+          const mw = node.mask.imageData.width;
+          const mh = node.mask.imageData.height;
+          const alphaWhite = new Uint8ClampedArray(mw * mh * 4);
+          for (let p = 0; p < mw * mh; p++) {
+            const p4 = p * 4;
+            alphaWhite[p4] = 255;
+            alphaWhite[p4 + 1] = 255;
+            alphaWhite[p4 + 2] = 255;
+            alphaWhite[p4 + 3] = mRgba[p4] ?? 255;
+          }
+          maskDataUrl = rgbaPixelsToDataUrl(alphaWhite, mw, mh);
+        }
+      }
+
+      const isGroup = Array.isArray(node.children) || pmMeta.layerType === 'group';
+      if (isGroup) {
+        parsedLayers.push({
+          id,
+          parentId: parentId ?? pmMeta.parentId,
+          name: node.name || `Group ${uidCounter}`,
+          type: 'group',
+          visible,
+          locked: false,
+          opacity,
+          blendMode,
+          blendIf,
+          effects,
+          hasMask: Boolean(maskDataUrl),
+          maskEnabled: Boolean(maskDataUrl),
+          maskDataUrl,
+        });
+        visitNodes(node.children, id);
+        continue;
+      }
+
+      if (pmMeta.layerType === 'adjustment' && pmMeta.adjustmentParams) {
+        parsedLayers.push({
+          id,
+          parentId: parentId ?? pmMeta.parentId,
+          name: node.name || 'Adjustment',
+          type: 'adjustment',
+          visible,
+          locked: false,
+          opacity,
+          blendMode,
+          blendIf,
+          hasMask: Boolean(maskDataUrl),
+          maskEnabled: Boolean(maskDataUrl),
+          maskDataUrl,
+          adjustmentParams: pmMeta.adjustmentParams,
+        });
+        continue;
+      }
+
+      if (!pmMeta.layerType && node.adjustment) {
+        const adj = node.adjustment;
+        const params: LayerItem['adjustmentParams'] = {};
+        if (adj.type === 'exposure') params.exposure = adj.exposure ?? 0;
+        if (adj.type === 'brightness/contrast') {
+          params.brightness = adj.brightness ?? 0;
+          params.contrast = adj.contrast ?? 0;
+        }
+        if (adj.type === 'vibrance') {
+          params.vibrance = adj.vibrance ?? 0;
+          params.saturation = adj.saturation ?? 0;
+        }
+        if (Object.keys(params).length > 0) {
+          parsedLayers.push({
+            id,
+            parentId: parentId ?? pmMeta.parentId,
+            name: node.name || `Adjustment (${adj.type})`,
+            type: 'adjustment',
+            visible,
+            locked: false,
+            opacity,
+            blendMode,
+            blendIf,
+            hasMask: Boolean(maskDataUrl),
+            maskEnabled: Boolean(maskDataUrl),
+            maskDataUrl,
+            adjustmentParams: params,
+          });
+          continue;
+        }
+      }
+
+      if (pmMeta.layerType === 'shape' && pmMeta.shapeMeta) {
+        parsedLayers.push({
+          id,
+          parentId: parentId ?? pmMeta.parentId,
+          name: node.name || 'Shape',
+          type: 'shape',
+          visible,
+          locked: false,
+          opacity,
+          blendMode,
+          blendIf,
+          effects,
+          hasMask: Boolean(maskDataUrl),
+          maskEnabled: Boolean(maskDataUrl),
+          maskDataUrl,
+          shapeKind: pmMeta.shapeMeta.shapeKind ?? 'rectangle',
+          fillColor: pmMeta.shapeMeta.fillColor ?? '#f59e0b',
+          shapeGradient: pmMeta.shapeMeta.shapeGradient,
+          strokeColor: pmMeta.shapeMeta.strokeColor ?? '#ffffff',
+          strokeWidth: pmMeta.shapeMeta.strokeWidth ?? 0,
+          strokeProfile: pmMeta.shapeMeta.strokeProfile,
+          compoundBooleanOp: pmMeta.shapeMeta.compoundBooleanOp,
+          x: pmMeta.shapeMeta.x ?? 0.2,
+          y: pmMeta.shapeMeta.y ?? 0.2,
+          width: pmMeta.shapeMeta.width ?? 0.3,
+          height: pmMeta.shapeMeta.height ?? 0.2,
+        });
+        continue;
+      }
+
+      const isText = Boolean(pmMeta.textMeta || node.text?.text);
+      if (isText) {
+        const textContent = pmMeta.textMeta?.content ?? node.text?.text ?? '';
+        parsedLayers.push({
+          id,
+          parentId: parentId ?? pmMeta.parentId,
+          name: node.name || 'Text Layer',
+          type: 'text',
+          visible,
+          locked: false,
+          opacity,
+          blendMode,
+          blendIf,
+          effects,
+          hasMask: Boolean(maskDataUrl),
+          maskEnabled: Boolean(maskDataUrl),
+          maskDataUrl,
+          textContent,
+          fontFamily: pmMeta.textMeta?.fontFamily ?? node.text?.style?.font?.name,
+          fontSize: pmMeta.textMeta?.fontSize ?? node.text?.style?.fontSize ?? 48,
+          textColor: pmMeta.textMeta?.color ?? agColorToHex(node.text?.style?.fillColor, '#ffffff'),
+          openTypeLigatures: pmMeta.textMeta?.openTypeLigatures ?? node.text?.style?.ligatures,
+          stylisticSet: pmMeta.textMeta?.stylisticSet,
+          x: 0.5,
+          y: 0.5,
+        });
+        continue;
+      }
+
+      const rgba = agPixelDataToRgba8(node.imageData);
+      if (rgba && node.imageData) {
+        const lw = Math.max(1, node.imageData.width);
+        const lh = Math.max(1, node.imageData.height);
+        const left = node.left ?? 0;
+        const top = node.top ?? 0;
+        parsedLayers.push({
+          id,
+          parentId: parentId ?? pmMeta.parentId,
+          name: node.name || `PSD Layer ${uidCounter}`,
+          type: pmMeta.layerType ?? 'image',
+          visible,
+          locked: false,
+          opacity,
+          blendMode,
+          clippingMask: Boolean(node.clipping),
+          blendIf,
+          effects,
+          hasMask: Boolean(maskDataUrl),
+          maskEnabled: Boolean(maskDataUrl),
+          maskDataUrl,
+          rasterDataUrl: rgbaPixelsToDataUrl(rgba, lw, lh),
+          x: left / width,
+          y: top / height,
+          width: lw / width,
+          height: lh / height,
         });
       }
-
-      // Extract planar channel pixel data per layer & reconstruct Photoshop lsct folder hierarchy
-      const activeGroupStack: string[] = [];
-      for (let li = 0; li < metas.length; li++) {
-        const meta = metas[li] as ParsedLayerMeta & {
-          blendIf?: LayerItem['blendIf'];
-          lsctType?: number;
-          id?: string;
-          parentId?: string;
-          layerType?: LayerItem['type'];
-          effects?: LayerItem['effects'];
-          textMeta?: PsdLayerInput['textMeta'];
-          shapeMeta?: PsdLayerInput['shapeMeta'];
-          adjustmentParams?: LayerItem['adjustmentParams'];
-        };
-        const lw = Math.max(0, meta.right - meta.left);
-        const lh = Math.max(0, meta.bottom - meta.top);
-        const planeData: Record<number, Uint8Array> = {};
-
-        for (let ci = 0; ci < meta.channelIds.length; ci++) {
-          const chId = meta.channelIds[ci];
-          const chLen = meta.channelLengths[ci];
-          const chEnd = Math.min(layerSectionEnd, cursor + chLen);
-          if (lw > 0 && lh > 0 && cursor + 2 <= chEnd) {
-            const comp = view.getUint16(cursor, false);
-            let p = cursor + 2;
-            const bytesPerSample = depth === 16 ? 2 : 1;
-            const expected = lw * lh * bytesPerSample;
-            if (comp === 0) {
-              const raw = bytes.subarray(p, Math.min(chEnd, p + expected));
-              const normalized = new Uint8Array(lw * lh);
-              for (let k = 0; k < normalized.length; k++) {
-                normalized[k] = bytesPerSample === 2 ? raw[k * 2] ?? 0 : raw[k] ?? 0;
-              }
-              planeData[chId] = normalized;
-            } else if (comp === 1) {
-              // RLE PackBits has 2*lh byte counts first
-              p += lh * 2;
-              const decoded = decodePackBits(bytes, p, expected);
-              const normalized = new Uint8Array(lw * lh);
-              for (let k = 0; k < normalized.length; k++) {
-                normalized[k] = bytesPerSample === 2 ? decoded.data[k * 2] ?? 0 : decoded.data[k] ?? 0;
-              }
-              planeData[chId] = normalized;
-            }
-          }
-          cursor = chEnd;
-        }
-
-        // Standard PSD section divider handling (3 = folder closing boundary in bottom-to-top stream)
-        if (meta.lsctType === 3) {
-          const syntheticGroupId = meta.id || `psd-grp-${Date.now()}-${li}`;
-          activeGroupStack.push(syntheticGroupId);
-          continue;
-        }
-
-        if (meta.lsctType === 1 || meta.lsctType === 2 || meta.layerType === 'group') {
-          const groupId = meta.id || activeGroupStack.pop() || `psd-grp-${Date.now()}-${li}`;
-          const parentId = meta.parentId || (activeGroupStack.length > 0 ? activeGroupStack[activeGroupStack.length - 1] : undefined);
-          parsedLayers.unshift({
-            id: groupId,
-            parentId,
-            name: meta.name,
-            type: 'group',
-            visible: meta.visible,
-            locked: false,
-            opacity: meta.opacity,
-            blendMode: meta.blendMode,
-            blendIf: meta.blendIf,
-            effects: meta.effects,
-          });
-          continue;
-        }
-
-        const resolvedParentId =
-          meta.parentId || (activeGroupStack.length > 0 ? activeGroupStack[activeGroupStack.length - 1] : undefined);
-
-        // User layer mask (-2) reconstruction -> white alpha PNG/BMP maskDataUrl
-        let maskDataUrl: string | undefined;
-        if (lw > 0 && lh > 0 && planeData[-2]) {
-          const maskRgba = new Uint8ClampedArray(lw * lh * 4);
-          const mArr = planeData[-2];
-          for (let i = 0; i < lw * lh; i++) {
-            const p4 = i * 4;
-            maskRgba[p4] = 255;
-            maskRgba[p4 + 1] = 255;
-            maskRgba[p4 + 2] = 255;
-            maskRgba[p4 + 3] = mArr[i] ?? 255;
-          }
-          maskDataUrl = rgbaPixelsToDataUrl(maskRgba, lw, lh);
-        }
-
-        if (meta.layerType === 'adjustment' && meta.adjustmentParams) {
-          parsedLayers.unshift({
-            id: meta.id || `psd-adj-${Date.now()}-${li}`,
-            parentId: resolvedParentId,
-            name: meta.name,
-            type: 'adjustment',
-            visible: meta.visible,
-            locked: false,
-            opacity: meta.opacity,
-            blendMode: meta.blendMode,
-            blendIf: meta.blendIf,
-            hasMask: Boolean(maskDataUrl),
-            maskEnabled: Boolean(maskDataUrl),
-            maskDataUrl,
-            adjustmentParams: meta.adjustmentParams,
-          });
-          continue;
-        }
-
-        if (meta.layerType === 'shape' && meta.shapeMeta) {
-          parsedLayers.unshift({
-            id: meta.id || `psd-shp-${Date.now()}-${li}`,
-            parentId: resolvedParentId,
-            name: meta.name,
-            type: 'shape',
-            visible: meta.visible,
-            locked: false,
-            opacity: meta.opacity,
-            blendMode: meta.blendMode,
-            blendIf: meta.blendIf,
-            effects: meta.effects,
-            hasMask: Boolean(maskDataUrl),
-            maskEnabled: Boolean(maskDataUrl),
-            maskDataUrl,
-            shapeKind: meta.shapeMeta.shapeKind ?? 'rectangle',
-            fillColor: meta.shapeMeta.fillColor ?? '#f59e0b',
-            shapeGradient: meta.shapeMeta.shapeGradient,
-            strokeColor: meta.shapeMeta.strokeColor ?? '#ffffff',
-            strokeWidth: meta.shapeMeta.strokeWidth ?? 0,
-            strokeProfile: meta.shapeMeta.strokeProfile,
-            compoundBooleanOp: meta.shapeMeta.compoundBooleanOp,
-            x: meta.shapeMeta.x ?? 0.2,
-            y: meta.shapeMeta.y ?? 0.2,
-            width: meta.shapeMeta.width ?? 0.3,
-            height: meta.shapeMeta.height ?? 0.2,
-          });
-          continue;
-        }
-
-        if (lw > 0 && lh > 0 && (planeData[0] || planeData[-1])) {
-          const rgba = new Uint8ClampedArray(lw * lh * 4);
-          const rArr = planeData[0];
-          const gArr = planeData[1] ?? rArr;
-          const bArr = planeData[2] ?? rArr;
-          const aArr = planeData[-1];
-          for (let i = 0; i < lw * lh; i++) {
-            const p4 = i * 4;
-            rgba[p4] = rArr ? rArr[i] : 0;
-            rgba[p4 + 1] = gArr ? gArr[i] : 0;
-            rgba[p4 + 2] = bArr ? bArr[i] : 0;
-            rgba[p4 + 3] = aArr ? aArr[i] : 255;
-          }
-          parsedLayers.unshift({
-            id: meta.id || `psd-lyr-${Date.now()}-${li}`,
-            parentId: resolvedParentId,
-            name: meta.name,
-            type: meta.textMeta ? 'text' : meta.layerType ?? 'image',
-            visible: meta.visible,
-            locked: false,
-            opacity: meta.opacity,
-            blendMode: meta.blendMode,
-            blendIf: meta.blendIf,
-            effects: meta.effects,
-            hasMask: Boolean(maskDataUrl),
-            maskEnabled: Boolean(maskDataUrl),
-            maskDataUrl,
-            textContent: meta.textMeta?.content,
-            fontFamily: meta.textMeta?.fontFamily,
-            fontSize: meta.textMeta?.fontSize,
-            textColor: meta.textMeta?.color,
-            openTypeLigatures: meta.textMeta?.openTypeLigatures,
-            stylisticSet: meta.textMeta?.stylisticSet,
-            rasterDataUrl: meta.textMeta ? undefined : rgbaPixelsToDataUrl(rgba, lw, lh),
-            x: meta.textMeta ? 0.5 : meta.left / width,
-            y: meta.textMeta ? 0.5 : meta.top / height,
-            width: meta.textMeta ? undefined : lw / width,
-            height: meta.textMeta ? undefined : lh / height,
-          });
-        }
-      }
     }
-  }
+  };
 
-  // Decode merged composite image data as fallback/base originalDataUrl
-  cursor = layerSectionEnd;
+  visitNodes(psd.children);
+
   let compositeDataUrl = '';
-  if (cursor + 2 <= bytes.length) {
-    const comp = view.getUint16(cursor, false);
-    cursor += 2;
-    const planeCount = Math.min(4, Math.max(1, channels));
-    const pxCount = width * height;
-    const bytesPerSample = depth === 16 ? 2 : 1;
-    const expectedPlane = pxCount * bytesPerSample;
-    const planes: Uint8Array[] = [];
-
-    if (comp === 0) {
-      for (let c = 0; c < planeCount; c++) {
-        const raw = bytes.subarray(cursor, Math.min(bytes.length, cursor + expectedPlane));
-        const arr = new Uint8Array(pxCount);
-        for (let i = 0; i < pxCount; i++) {
-          arr[i] = bytesPerSample === 2 ? raw[i * 2] ?? 0 : raw[i] ?? 0;
-        }
-        planes.push(arr);
-        cursor += expectedPlane;
-      }
-    } else if (comp === 1) {
-      // Skip all RLE row byte counts: height * planeCount * 2 bytes
-      cursor += height * planeCount * 2;
-      for (let c = 0; c < planeCount; c++) {
-        const decoded = decodePackBits(bytes, cursor, expectedPlane);
-        const arr = new Uint8Array(pxCount);
-        for (let i = 0; i < pxCount; i++) {
-          arr[i] = bytesPerSample === 2 ? decoded.data[i * 2] ?? 0 : decoded.data[i] ?? 0;
-        }
-        planes.push(arr);
-        cursor = decoded.nextOffset;
-      }
-    }
-
-    if (planes.length >= 1) {
-      const rgba = new Uint8ClampedArray(pxCount * 4);
-      const rP = planes[0];
-      const gP = planes[1] ?? rP;
-      const bP = planes[2] ?? rP;
-      const aP = planes[3];
-      for (let i = 0; i < pxCount; i++) {
-        const p4 = i * 4;
-        rgba[p4] = rP[i] ?? 0;
-        rgba[p4 + 1] = gP[i] ?? 0;
-        rgba[p4 + 2] = bP[i] ?? 0;
-        rgba[p4 + 3] = aP ? aP[i] : 255;
-      }
-      compositeDataUrl = rgbaPixelsToDataUrl(rgba, width, height);
-    }
+  const compRgba = agPixelDataToRgba8(psd.imageData);
+  if (compRgba && psd.imageData) {
+    compositeDataUrl = rgbaPixelsToDataUrl(compRgba, psd.imageData.width, psd.imageData.height);
   }
-
   if (!compositeDataUrl && parsedLayers[0]?.rasterDataUrl) {
     compositeDataUrl = parsedLayers[0].rasterDataUrl;
   }
@@ -1010,6 +990,36 @@ export async function parsePsdToDocument(
     originalDataUrl: compositeDataUrl,
     layers: parsedLayers,
   };
+}
+
+/**
+ * Parses Adobe Photoshop Brush Preset (.ABR) binary files via `ag-psd`.
+ */
+export function parseAbrBrushFile(buffer: ArrayBuffer): {
+  brushCount: number;
+  names: string[];
+} {
+  ensureAgPsdInitialized();
+  const abr = readAbr(new Uint8Array(buffer));
+  const brushes = abr?.brushes ?? [];
+  return {
+    brushCount: brushes.length,
+    names: brushes.map((b, i) => b.name || `Brush ${i + 1}`),
+  };
+}
+
+/**
+ * Parses Adobe Swatch Exchange (.ASE) palette files via `ag-psd`.
+ */
+export function parseAseSwatchFile(buffer: ArrayBuffer): Array<{ name: string; hex: string }> {
+  const ase = readAse(new Uint8Array(buffer));
+  const out: Array<{ name: string; hex: string }> = [];
+  for (const c of ase?.colors ?? []) {
+    if ('color' in c && c.color) {
+      out.push({ name: c.name || 'Swatch', hex: agColorToHex(c.color, '#888888') });
+    }
+  }
+  return out;
 }
 
 // ---------- 2. LAYERED SVG VECTOR EXPORTER & PARSER ----------
@@ -1365,6 +1375,23 @@ export async function extractRawFilePreviewAndMetadata(
       bitDepthLabel: `${parsedRaw.bitsPerSample || 14}-bit ${
         sensorInfo.cfaKind === 'xtrans-6x6' ? 'X-Trans 6×6' : 'Bayer'
       } Demosaic`,
+    };
+  }
+
+  // 2.5. Compressed TIFF / DNG decode via MIT open-source `utif2` library
+  const utifDecoded = decodeTiffOrDngWithUtif2(bytes);
+  if (utifDecoded) {
+    return {
+      fileName,
+      cameraMakeModel,
+      lensModel: parsedRaw.lensModel,
+      matchedLensfunId: matchedLens.id,
+      cfaKind: sensorInfo.cfaKind,
+      formatLabel: `Camera RAW / TIFF (${ext || 'DNG'})`,
+      previewDataUrl: rgbaPixelsToDataUrl(utifDecoded.rgba, utifDecoded.width, utifDecoded.height),
+      width: utifDecoded.width,
+      height: utifDecoded.height,
+      bitDepthLabel: `${parsedRaw.bitsPerSample || 16}-bit UTIF2 Decode`,
     };
   }
 

@@ -1,7 +1,38 @@
 /**
  * Local On-Device Neural Model Registry (OPFS / IndexedDB cached weights — zero Cloud Sync)
- * + Monocular Depth-Map Portrait Bokeh & Hair-Edge Alpha Matting Inference.
+ * + Monocular Depth-Map Portrait Bokeh, Guided-Filter Hair-Edge Alpha Matting,
+ * Archive Film Dust/Scratch Restoration, and pluggable local ONNX backend adapter.
  */
+import { decontaminateAlphaEdges, fastGuidedFilterGray } from './highSpeedEngine';
+
+export type ExternalMattingBackend = (
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+) => Promise<Uint8ClampedArray | null>;
+
+let externalMattingBackend: ExternalMattingBackend | null = null;
+
+export function registerExternalMattingBackend(fn: ExternalMattingBackend | null): void {
+  externalMattingBackend = fn;
+}
+
+export function hasExternalMattingBackend(): boolean {
+  return externalMattingBackend !== null;
+}
+
+export async function runExternalMattingIfAvailable(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): Promise<Uint8ClampedArray | null> {
+  if (!externalMattingBackend) return null;
+  try {
+    return await externalMattingBackend(rgba, width, height);
+  } catch {
+    return null;
+  }
+}
 
 export type LocalNeuralModelId =
   | 'portrait-hair-matting-q8'
@@ -243,7 +274,8 @@ export function applyDepthMapBokehBuffer(
 
 /**
  * Hair & Fine-Edge Alpha Matting Refinement:
- * Decontaminates background color fringe on semi-transparent silhouette pixels and smooths micro-halos.
+ * Runs Fast Guided Filter alpha snapping on the luminance guide followed by
+ * halo color decontamination (defringe) on semi-transparent silhouette pixels.
  */
 export function refineHairEdgeMattingBuffer(
   src: Uint8ClampedArray,
@@ -252,50 +284,118 @@ export function refineHairEdgeMattingBuffer(
   edgeContractPx = 0.5,
   defringeStrength = 70
 ): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(src);
-  const defringe = Math.max(0, Math.min(100, defringeStrength)) / 100;
+  const n = width * height;
+  const guide = new Float32Array(n);
+  const alphaIn = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    guide[p] = (0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) / 255;
+    alphaIn[p] = src[i + 3] / 255;
+  }
+
+  const guidedAlpha =
+    width >= 8 && height >= 8
+      ? fastGuidedFilterGray(guide, alphaIn, width, height, 2, 0.003)
+      : alphaIn;
+
   const contract = Math.max(-2, Math.min(2, edgeContractPx));
+  const intermediate = new Uint8ClampedArray(src);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const origA = src[i + 3];
+    if (origA === 0 || origA === 255) continue;
+    let a = guidedAlpha[p] * 255;
+    if (Math.abs(contract) > 0.01) {
+      a += contract < 0 ? Math.abs(contract) * 26 : -contract * 22;
+    }
+    intermediate[i + 3] = Math.max(0, Math.min(255, Math.round(a)));
+  }
+
+  const defringe = Math.max(0, Math.min(100, defringeStrength)) / 100;
+  return defringe > 0 ? decontaminateAlphaEdges(intermediate, width, height, defringe) : intermediate;
+}
+
+/**
+ * Archive Film Restoration:
+ * Detects & heals dust/scratch impulse outliers using a thresholded 3×3 median filter
+ * and restores faded emulsion contrast via percentile auto-levels recovery.
+ */
+export function restoreArchiveFilmBuffer(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  opts?: { scratchHealThreshold?: number; fadeRecovery?: number }
+): Uint8ClampedArray {
+  const thresh = Math.max(8, Math.min(90, opts?.scratchHealThreshold ?? 28));
+  const fadeMix = Math.max(0, Math.min(1, (opts?.fadeRecovery ?? 65) / 100));
+  const healed = new Uint8ClampedArray(src);
+  const rWin = new Uint8Array(9);
+  const gWin = new Uint8Array(9);
+  const bWin = new Uint8Array(9);
 
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
-      const i = (y * width + x) * 4;
-      const a = src[i + 3];
-      if (a === 0 || a === 255) continue;
-
-      // Collect opaque core neighbor color to replace fringe bleed
-      let cr = 0;
-      let cg = 0;
-      let cb = 0;
-      let coreCount = 0;
-      let maxNeighborA = 0;
-      for (let ky = -1; ky <= 1; ky++) {
-        for (let kx = -1; kx <= 1; kx++) {
-          const ni = ((y + ky) * width + (x + kx)) * 4;
-          const na = src[ni + 3];
-          if (na > maxNeighborA) maxNeighborA = na;
-          if (na > 215) {
-            cr += src[ni];
-            cg += src[ni + 1];
-            cb += src[ni + 2];
-            coreCount++;
-          }
+      let k = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const ni = ((y + dy) * width + (x + dx)) * 4;
+          rWin[k] = src[ni];
+          gWin[k] = src[ni + 1];
+          bWin[k] = src[ni + 2];
+          k++;
         }
       }
-
-      if (coreCount > 0 && defringe > 0) {
-        const mr = cr / coreCount;
-        const mg = cg / coreCount;
-        const mb = cb / coreCount;
-        out[i] = Math.round(src[i] * (1 - defringe) + mr * defringe);
-        out[i + 1] = Math.round(src[i + 1] * (1 - defringe) + mg * defringe);
-        out[i + 2] = Math.round(src[i + 2] * (1 - defringe) + mb * defringe);
-      }
-      if (Math.abs(contract) > 0.01) {
-        const shift = contract < 0 ? Math.abs(contract) * 28 : -contract * 24;
-        out[i + 3] = Math.max(0, Math.min(255, Math.round(a + (maxNeighborA > 200 ? shift : shift * 0.5))));
+      rWin.sort();
+      gWin.sort();
+      bWin.sort();
+      const ci = (y * width + x) * 4;
+      const diff =
+        Math.abs(src[ci] - rWin[4]) +
+        Math.abs(src[ci + 1] - gWin[4]) +
+        Math.abs(src[ci + 2] - bWin[4]);
+      if (diff > thresh * 3) {
+        healed[ci] = rWin[4];
+        healed[ci + 1] = gWin[4];
+        healed[ci + 2] = bWin[4];
       }
     }
   }
 
-  return out;
+  if (fadeMix <= 0.01) return healed;
+
+  // Compute 1st / 99th percentile luminance for silver-halide fade recovery
+  const hist = new Uint32Array(256);
+  const n = width * height;
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const lum = Math.max(0, Math.min(255, Math.round(0.299 * healed[i] + 0.587 * healed[i + 1] + 0.114 * healed[i + 2])));
+    hist[lum]++;
+  }
+  let low = 0;
+  let high = 255;
+  let acc = 0;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= n * 0.01) {
+      low = i;
+      break;
+    }
+  }
+  acc = 0;
+  for (let i = 255; i >= 0; i--) {
+    acc += hist[i];
+    if (acc >= n * 0.01) {
+      high = i;
+      break;
+    }
+  }
+  const span = Math.max(32, high - low);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    for (let c = 0; c < 3; c++) {
+      const stretched = Math.max(0, Math.min(255, ((healed[i + c] - low) / span) * 255));
+      healed[i + c] = Math.round(healed[i + c] * (1 - fadeMix) + stretched * fadeMix);
+    }
+  }
+  return healed;
 }

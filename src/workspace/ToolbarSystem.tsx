@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlignCenterHorizontal,
   AlignLeft,
@@ -73,9 +75,32 @@ import {
   Blend,
   Bandage,
   Droplet,
+  Check,
+  ChevronsLeftRight,
+  CornerUpRight,
+  Expand,
+  Eye,
+  FoldVertical,
+  Group,
+  Layers,
+  Link2,
+  Paintbrush,
+  Palette,
+  PlusSquare,
+  Shrink,
+  SlidersHorizontal,
+  Spline,
+  SquareDashed,
+  SquarePlus,
+  Scissors,
+  MinusCircle,
+  PlusCircle,
+  ShieldCheck,
+  ImageMinus,
+  PaintBucket as PaintBucketIcon,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
-import { ToolId } from '../types/editor';
+import { BlendMode, ToolId } from '../types/editor';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from '../components/UniversalFileDialog';
 import {
   ToolbarDropTarget,
@@ -86,10 +111,19 @@ import {
   WToolbarId,
   WToolbarOrientation,
   WToolbarState,
+  clampFullScreenToolbarPos,
   clampToolbarFloatPos,
   getWToolbarIconMetrics,
   isHorizontalDock,
 } from './workspaceEngine';
+import {
+  PHOTOSHOP_TOOL_SLOTS,
+  PhotoshopToolItem,
+  PhotoshopToolSlot,
+  findToolSlotMatch,
+  getDefaultSlotSelections,
+} from './photoshopToolCatalog';
+import { BLEND_MODE_OPTIONS, ToolOptionsBarBody } from './ToolOptionsToolbar';
 
 export interface ToolbarActionItem {
   id: string;
@@ -126,7 +160,10 @@ interface ToolbarFrameProps {
   orderIndex?: number;
   orderCount?: number;
   isDraggingThis?: boolean;
+  zIndex?: number;
+  onFocus?: () => void;
   items: ToolbarActionItem[];
+  customBody?: React.ReactNode;
   customFooter?: React.ReactNode;
 }
 
@@ -366,60 +403,79 @@ function resolveToolbarDropTarget(
     }
   }
 
-  // 4. Check main canvas stage edge drop strips (works even when a dock like Bottom or Right is currently EMPTY!)
+  // 4. Check main canvas stage edge drop strips AND full-screen outer edges (works even over full screen or when a dock is empty)
   const stageEl = document.querySelector('[data-ws-canvas-stage]') as HTMLElement | null;
-  if (stageEl) {
-    const cRect = stageEl.getBoundingClientRect();
-    const insideCanvas =
-      clientX >= cRect.left && clientX <= cRect.right && clientY >= cRect.top && clientY <= cRect.bottom;
-    if (insideCanvas) {
-      const edgeX = 56;
-      const edgeY = 48;
-      if (clientY <= cRect.top + edgeY) {
-        const count = getTrackCountForDock('top');
-        return {
-          dock: 'top',
-          track: count,
-          insertIndex: 0,
-          createNewTrack: true,
-          rect: { x: cRect.left + 8, y: cRect.top + 4, width: Math.max(120, cRect.width - 16), height: 28 },
-          label: count === 0 ? 'Dock Top · Row 1' : `Dock Top · + New Row ${count + 1}`,
-        };
-      }
-      if (clientY >= cRect.bottom - edgeY) {
-        const count = getTrackCountForDock('bottom');
-        return {
-          dock: 'bottom',
-          track: 0,
-          insertIndex: 0,
-          createNewTrack: true,
-          rect: { x: cRect.left + 8, y: cRect.bottom - 32, width: Math.max(120, cRect.width - 16), height: 28 },
-          label: count === 0 ? 'Dock Bottom · Row 1' : 'Dock Bottom · + New Row',
-        };
-      }
-      if (clientX <= cRect.left + edgeX) {
-        const count = getTrackCountForDock('left');
-        return {
-          dock: 'left',
-          track: count,
-          insertIndex: 0,
-          createNewTrack: true,
-          rect: { x: cRect.left + 4, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
-          label: count === 0 ? 'Dock Left · Col 1' : `Dock Left · + New Col ${count + 1}`,
-        };
-      }
-      if (clientX >= cRect.right - edgeX) {
-        const count = getTrackCountForDock('right');
-        return {
-          dock: 'right',
-          track: 0,
-          insertIndex: 0,
-          createNewTrack: true,
-          rect: { x: cRect.right - 36, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
-          label: count === 0 ? 'Dock Right · Col 1' : 'Dock Right · + New Col',
-        };
-      }
-    }
+  const cRect = stageEl
+    ? stageEl.getBoundingClientRect()
+    : {
+        left: 0,
+        top: 0,
+        right: typeof window !== 'undefined' ? window.innerWidth : 1440,
+        bottom: typeof window !== 'undefined' ? window.innerHeight : 900,
+        width: typeof window !== 'undefined' ? window.innerWidth : 1440,
+        height: typeof window !== 'undefined' ? window.innerHeight : 900,
+      };
+  const vw = typeof window !== 'undefined' ? window.innerWidth : cRect.right;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : cRect.bottom;
+  const edgeX = 48;
+  const edgeY = 44;
+
+  const nearTop =
+    (clientY >= cRect.top && clientY <= cRect.top + edgeY && clientX >= cRect.left && clientX <= cRect.right) ||
+    clientY <= 18;
+  const nearBottom =
+    (clientY >= cRect.bottom - edgeY && clientY <= cRect.bottom && clientX >= cRect.left && clientX <= cRect.right) ||
+    clientY >= vh - 18;
+  const nearLeft =
+    (clientX >= cRect.left && clientX <= cRect.left + edgeX && clientY >= cRect.top && clientY <= cRect.bottom) ||
+    clientX <= 18;
+  const nearRight =
+    (clientX >= cRect.right - edgeX && clientX <= cRect.right && clientY >= cRect.top && clientY <= cRect.bottom) ||
+    clientX >= vw - 18;
+
+  if (nearTop) {
+    const count = getTrackCountForDock('top');
+    return {
+      dock: 'top',
+      track: count,
+      insertIndex: 0,
+      createNewTrack: true,
+      rect: { x: cRect.left + 8, y: cRect.top + 4, width: Math.max(120, cRect.width - 16), height: 28 },
+      label: count === 0 ? 'Dock Top · Row 1' : `Dock Top · + New Row ${count + 1}`,
+    };
+  }
+  if (nearBottom) {
+    const count = getTrackCountForDock('bottom');
+    return {
+      dock: 'bottom',
+      track: 0,
+      insertIndex: 0,
+      createNewTrack: true,
+      rect: { x: cRect.left + 8, y: cRect.bottom - 32, width: Math.max(120, cRect.width - 16), height: 28 },
+      label: count === 0 ? 'Dock Bottom · Row 1' : 'Dock Bottom · + New Row',
+    };
+  }
+  if (nearLeft) {
+    const count = getTrackCountForDock('left');
+    return {
+      dock: 'left',
+      track: count,
+      insertIndex: 0,
+      createNewTrack: true,
+      rect: { x: cRect.left + 4, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
+      label: count === 0 ? 'Dock Left · Col 1' : `Dock Left · + New Col ${count + 1}`,
+    };
+  }
+  if (nearRight) {
+    const count = getTrackCountForDock('right');
+    return {
+      dock: 'right',
+      track: 0,
+      insertIndex: 0,
+      createNewTrack: true,
+      rect: { x: cRect.right - 36, y: cRect.top + 8, width: 32, height: Math.max(120, cRect.height - 16) },
+      label: count === 0 ? 'Dock Right · Col 1' : 'Dock Right · + New Col',
+    };
   }
 
   // 5. Not over any dock/toolbar/edge -> release floats toolbar at cursor
@@ -439,7 +495,10 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
   orderIndex = 0,
   orderCount = 1,
   isDraggingThis = false,
+  zIndex = 70,
+  onFocus,
   items,
+  customBody,
   customFooter,
 }) => {
   const meta = W_TOOLBAR_META[state.id];
@@ -497,6 +556,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
+    onFocus?.();
     const clickedBtn = (e.target as HTMLElement).closest('button');
     const isMenuButton = clickedBtn === menuBtnRef.current;
 
@@ -506,6 +566,8 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
     e.stopPropagation();
     const startX = e.clientX;
     const startY = e.clientY;
+    const origFloatX = state.floatingX;
+    const origFloatY = state.floatingY;
     let moved = false;
     let latestTarget: ToolbarDropTarget | null = null;
     let cancelled = false;
@@ -538,6 +600,11 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
       if (!moved) {
         moved = true;
         setMenuOpen(false);
+      }
+      // Move floating toolbars smoothly in real time across the entire full screen!
+      if (isFloating) {
+        const pos = clampFullScreenToolbarPos(origFloatX + dx, origFloatY + dy);
+        onUpdate(state.id, { floatingX: pos.x, floatingY: pos.y });
       }
       latestTarget = resolveToolbarDropTarget(ev.clientX, ev.clientY, state.id);
       onDragStateChange?.({
@@ -573,7 +640,9 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
           track: finalTarget.track,
         });
       } else {
-        const pos = clampToolbarFloatPos(ev.clientX - 24, ev.clientY - 14);
+        const pos = isFloating
+          ? clampFullScreenToolbarPos(origFloatX + (ev.clientX - startX), origFloatY + (ev.clientY - startY))
+          : clampFullScreenToolbarPos(ev.clientX - 24, ev.clientY - 14);
         onUpdate(state.id, { dock: 'floating', floatingX: pos.x, floatingY: pos.y });
       }
     };
@@ -591,15 +660,15 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
         position: 'fixed',
         left: `${state.floatingX}px`,
         top: `${state.floatingY}px`,
-        zIndex: 45,
-        maxWidth: 'calc(100vw - 24px)',
-        maxHeight: 'calc(100vh - 96px)',
+        zIndex: isDraggingThis ? 105 : zIndex,
+        maxWidth: 'calc(100vw - 8px)',
+        maxHeight: 'calc(100vh - 8px)',
       }
     : undefined;
 
   const containerClasses = [
     'pm-toolbar select-none border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[var(--ws-text)] w-fit transition-opacity',
-    isFloating ? 'rounded-md shadow-2xl' : 'rounded-xs shrink-0 max-w-full',
+    isFloating ? 'rounded-md shadow-2xl border-[var(--ws-border-strong)]' : 'rounded-xs shrink-0 max-w-full',
     isHoriz ? 'flex flex-row items-center' : 'flex flex-col items-center',
     isFloating
       ? 'overflow-auto'
@@ -607,7 +676,8 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
         ? 'overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
         : 'overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
     state.locked ? 'ring-1 ring-inset ring-amber-500/35' : '',
-    isDraggingThis ? 'opacity-35 ring-1 ring-sky-400' : '',
+    isDraggingThis && !isFloating ? 'opacity-35 ring-1 ring-sky-400' : '',
+    isDraggingThis && isFloating ? 'ring-2 ring-sky-400/80' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -624,6 +694,9 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
       data-toolbar-locked={state.locked ? 'true' : 'false'}
       data-toolbar-icon-size={state.iconSize}
       style={floatingStyle}
+      onPointerDown={() => {
+        if (isFloating) onFocus?.();
+      }}
       className={containerClasses}
     >
       {/* Single Clean Toolbar Handle: Click for Options, Drag to ANY Row, Column, or Float */}
@@ -663,54 +736,68 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
         </button>
       </div>
 
-      {/* Action Buttons */}
-      <div
-        className={[
-          'flex items-center p-0.5',
-          metrics.gapClass,
-          isHoriz ? 'flex-row flex-nowrap' : 'flex-col flex-nowrap',
-        ].join(' ')}
-      >
-        {items.map((item) => {
-          const Icon = item.icon;
-          const tooltip = item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-label={item.label}
-              aria-pressed={item.active}
-              aria-keyshortcuts={item.shortcut}
-              disabled={item.disabled}
-              title={tooltip}
-              onClick={item.onClick}
-              className={[
-                metrics.buttonClass,
-                'rounded-xs flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 disabled:opacity-35',
-                item.active
-                  ? 'bg-sky-500 text-white shadow-sm'
-                  : item.danger
-                    ? 'text-[var(--ws-text)] hover:bg-rose-500/20 hover:text-rose-400'
-                    : 'text-[var(--ws-text)] hover:bg-[var(--ws-hover)]',
-              ].join(' ')}
-            >
-              <Icon className={metrics.iconClass} />
-            </button>
-          );
-        })}
-        {customFooter}
-      </div>
+      {/* Action Buttons or Custom Body */}
+      {customBody ? (
+        customBody
+      ) : (
+        <div
+          className={[
+            'flex items-center p-0.5',
+            metrics.gapClass,
+            isHoriz ? 'flex-row flex-nowrap' : 'flex-col flex-nowrap',
+          ].join(' ')}
+        >
+          {items.map((item) => {
+            const Icon = item.icon;
+            const tooltip = item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
+            return (
+              <motion.button
+                key={item.id}
+                type="button"
+                whileTap={item.disabled ? undefined : { scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                aria-label={item.label}
+                aria-pressed={item.active}
+                aria-keyshortcuts={item.shortcut}
+                disabled={item.disabled}
+                title={tooltip}
+                onClick={item.onClick}
+                className={[
+                  metrics.buttonClass,
+                  'rounded-xs flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 disabled:opacity-35',
+                  item.active
+                    ? 'bg-sky-500 text-white shadow-sm'
+                    : item.danger
+                      ? 'text-[var(--ws-text)] hover:bg-rose-500/20 hover:text-rose-400'
+                      : 'text-[var(--ws-text)] hover:bg-[var(--ws-hover)]',
+                ].join(' ')}
+              >
+                <Icon className={metrics.iconClass} />
+              </motion.button>
+            );
+          })}
+          {customFooter}
+        </div>
+      )}
 
       {/* Toolbar Options Popover (all 7 features cleanly organized) */}
-      {menuOpen && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={`${meta.label} Settings`}
-          style={{ left: `${menuPos.x}px`, top: `${menuPos.y}px` }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-[160] w-60 rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-2 text-xs space-y-2"
-        >
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {menuOpen && (
+              <motion.div
+                key="toolbar-options-menu"
+                ref={menuRef}
+                role="menu"
+                aria-label={`${meta.label} Settings`}
+                initial={{ opacity: 0, scale: 0.95, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }}
+                style={{ left: `${menuPos.x}px`, top: `${menuPos.y}px`, transformOrigin: 'top left' }}
+                onClick={(e) => e.stopPropagation()}
+                className="fixed z-[160] w-60 rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-2 text-xs space-y-2"
+              >
           <div className="pb-1.5 border-b border-[var(--ws-border)] flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-semibold truncate">{meta.label}</div>
@@ -962,8 +1049,11 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
               <span>Hide Toolbar ({meta.shortcut})</span>
             </button>
           </div>
-        </div>
-      )}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };
@@ -985,6 +1075,8 @@ interface StudioToolbarRendererProps {
   orderIndex?: number;
   orderCount?: number;
   isDraggingThis?: boolean;
+  zIndex?: number;
+  onFocus?: () => void;
 }
 
 export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
@@ -1000,6 +1092,8 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
   orderIndex,
   orderCount,
   isDraggingThis,
+  zIndex,
+  onFocus,
 }) => {
   const ed = useEditor();
   const activeTool = ed.activeTool;
@@ -1020,6 +1114,8 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
     orderIndex,
     orderCount,
     isDraggingThis,
+    zIndex,
+    onFocus,
   };
 
   const ensureAnnotationLayer = () => {
@@ -1060,35 +1156,24 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
     return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
+  if (state.id === 'options') {
+    return (
+      <ToolbarFrame
+        {...sharedFrameProps}
+        items={[]}
+        customBody={<ToolOptionsBarBody isVertical={state.orientation === 'vertical'} />}
+      />
+    );
+  }
+
   if (state.id === 'tools') {
-    const items: ToolbarActionItem[] = [
-      { id: 'move', label: 'Move Tool', shortcut: 'V', icon: Move, active: activeTool === 'move', onClick: () => setTool('move') },
-      { id: 'select', label: 'Selection Tool', shortcut: 'W', icon: Crosshair, active: activeTool === 'object-select', onClick: () => setTool('object-select') },
-      { id: 'marquee', label: 'Rectangle Select', shortcut: 'M', icon: Square, active: activeTool === 'marquee', onClick: () => setTool('marquee') },
-      { id: 'ellipse', label: 'Ellipse Select', shortcut: 'Shift+M', icon: Circle, active: activeTool === 'elliptical-marquee', onClick: () => setTool('elliptical-marquee') },
-      { id: 'lasso', label: 'Lasso Tool', shortcut: 'L', icon: Lasso, active: activeTool === 'lasso', onClick: () => setTool('lasso') },
-      { id: 'wand', label: 'Magic Wand', shortcut: 'W', icon: Wand2, active: activeTool === 'magic-wand', onClick: () => setTool('magic-wand') },
-      { id: 'crop', label: 'Crop Tool', shortcut: 'C', icon: Crop, active: activeTool === 'crop', onClick: () => setTool('crop') },
-      { id: 'brush', label: 'Brush Tool', shortcut: 'B', icon: Brush, active: activeTool === 'brush', onClick: () => setTool('brush') },
-      { id: 'pencil', label: 'Pencil Tool', shortcut: 'B', icon: Pencil, active: activeTool === 'pencil', onClick: () => setTool('pencil') },
-      { id: 'eraser', label: 'Eraser Tool', shortcut: 'E', icon: Eraser, active: activeTool === 'eraser', onClick: () => setTool('eraser') },
-      { id: 'clone', label: 'Clone Stamp', shortcut: 'S', icon: Stamp, active: activeTool === 'clone-stamp', onClick: () => setTool('clone-stamp') },
-      { id: 'healing', label: 'Healing Tool', shortcut: 'J', icon: Bandage, active: activeTool === 'healing', onClick: () => setTool('healing') },
-      { id: 'gradient', label: 'Gradient Tool', shortcut: 'G', icon: Blend, active: activeTool === 'gradient', onClick: () => setTool('gradient') },
-      { id: 'bucket', label: 'Fill Tool', shortcut: 'G', icon: PaintBucket, active: activeTool === 'paint-bucket', onClick: () => setTool('paint-bucket') },
-      { id: 'retouch', label: 'Blur Tool', icon: Droplet, active: activeTool === 'retouch', onClick: () => setTool('retouch') },
-      { id: 'sharpen', label: 'Sharpen Tool', icon: Triangle, active: activeTool === 'sharpen', onClick: () => setTool('sharpen') },
-      { id: 'smudge', label: 'Smudge Tool', icon: Fingerprint, active: activeTool === 'smudge', onClick: () => setTool('smudge') },
-      { id: 'dodge', label: 'Dodge Tool', shortcut: 'O', icon: Sun, active: activeTool === 'dodge-burn', onClick: () => setTool('dodge-burn') },
-      { id: 'burn', label: 'Burn Tool', shortcut: 'Shift+O', icon: Flame, active: activeTool === 'remove-tool', onClick: () => setTool('remove-tool') },
-      { id: 'pen', label: 'Pen Tool', shortcut: 'P', icon: PenTool, active: activeTool === 'pen', onClick: () => setTool('pen') },
-      { id: 'text', label: 'Text Tool', shortcut: 'T', icon: Type, active: activeTool === 'text', onClick: () => setTool('text') },
-      { id: 'shape', label: 'Shape Tool', shortcut: 'U', icon: Shapes, active: activeTool === 'shape', onClick: () => setTool('shape') },
-      { id: 'eyedropper', label: 'Eyedropper', shortcut: 'I', icon: Pipette, active: activeTool === 'eyedropper', onClick: () => setTool('eyedropper') },
-      { id: 'zoom', label: 'Zoom Tool', shortcut: 'Z', icon: ZoomIn, active: activeTool === 'zoom', onClick: () => setTool('zoom') },
-      { id: 'hand', label: 'Hand Tool', shortcut: 'H', icon: Hand, active: activeTool === 'hand', onClick: () => setTool('hand') },
-    ];
-    return <ToolbarFrame {...sharedFrameProps} items={items} />;
+    return (
+      <ToolbarFrame
+        {...sharedFrameProps}
+        items={[]}
+        customBody={<PhotoshopToolsPaletteBody state={state} />}
+      />
+    );
   }
 
   if (state.id === 'modify') {
@@ -1251,6 +1336,203 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
     return <ToolbarFrame {...sharedFrameProps} items={items} />;
   }
 
+  if (state.id === 'selection') {
+    const hasSel = Boolean(ed.selection);
+    const items: ToolbarActionItem[] = [
+      {
+        id: 'sel-all',
+        label: 'Select All',
+        shortcut: 'Ctrl+A',
+        icon: SquareDashed,
+        disabled: !activeDoc,
+        onClick: () => ed.setSelection({ x: 0, y: 0, width: 1, height: 1, shape: 'rect' }),
+      },
+      {
+        id: 'sel-deselect',
+        label: 'Deselect',
+        shortcut: 'Ctrl+D',
+        icon: Ban,
+        disabled: !hasSel,
+        onClick: () => ed.setSelection(null),
+      },
+      {
+        id: 'sel-reselect',
+        label: 'Reselect',
+        shortcut: 'Ctrl+Shift+D',
+        icon: RotateCcw,
+        disabled: !ed.lastSelection,
+        onClick: () => ed.reselectLastSelection(),
+      },
+      {
+        id: 'sel-invert',
+        label: 'Invert Selection',
+        shortcut: 'Ctrl+Shift+I',
+        icon: FlipHorizontal2,
+        disabled: !hasSel,
+        onClick: () => ed.invertActiveSelection(),
+      },
+      {
+        id: 'sel-subject',
+        label: 'Select Subject',
+        icon: Sparkles,
+        disabled: !activeDoc,
+        onClick: () => void ed.performAiVisionSubjectMask(),
+      },
+      {
+        id: 'sel-color-range',
+        label: 'Color Range…',
+        icon: Palette,
+        disabled: !activeDoc,
+        onClick: () => ed.setColorRangeModalOpen(true),
+      },
+      {
+        id: 'sel-and-mask',
+        label: 'Select & Mask…',
+        icon: Scan,
+        disabled: !activeDoc,
+        onClick: () => ed.setSelectAndMaskModalOpen(true),
+      },
+      {
+        id: 'sel-expand',
+        label: 'Expand Selection (+4px)',
+        icon: Expand,
+        disabled: !hasSel,
+        onClick: () => ed.modifyActiveSelection(4),
+      },
+      {
+        id: 'sel-contract',
+        label: 'Contract Selection (-4px)',
+        icon: Shrink,
+        disabled: !hasSel,
+        onClick: () => ed.modifyActiveSelection(-4),
+      },
+      {
+        id: 'sel-fill',
+        label: 'Fill Selection',
+        icon: PaintBucketIcon,
+        disabled: !hasSel,
+        onClick: () => void ed.fillSelectionArea(ed.brushColor),
+      },
+      {
+        id: 'sel-stroke',
+        label: 'Stroke Selection',
+        icon: Square,
+        disabled: !hasSel,
+        onClick: () => void ed.strokeSelectionBorder(ed.brushColor, 2),
+      },
+      {
+        id: 'sel-clear',
+        label: 'Clear Selected Pixels',
+        shortcut: 'Del',
+        icon: Scissors,
+        danger: true,
+        disabled: !hasSel,
+        onClick: () => void ed.clearSelectionPixels(),
+      },
+      {
+        id: 'sel-rmbg',
+        label: 'Remove Background',
+        icon: ImageMinus,
+        disabled: !activeDoc,
+        onClick: () => void ed.performBackgroundRemoval(),
+      },
+      {
+        id: 'sel-qmask',
+        label: 'Quick Mask Mode',
+        shortcut: 'Q',
+        icon: ShieldCheck,
+        active: ed.quickMaskMode,
+        onClick: () => ed.setQuickMaskMode(!ed.quickMaskMode),
+      },
+    ];
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
+  }
+
+  if (state.id === 'layers') {
+    const selectedId = activeDoc?.selectedLayerId;
+    const selectedLayer = activeDoc?.layers.find((l) => l.id === selectedId) ?? null;
+    const isHoriz = state.orientation === 'horizontal';
+    const items: ToolbarActionItem[] = [
+      { id: 'lay-new', label: 'New Paint Layer', icon: PlusSquare, disabled: !activeDoc, onClick: () => ed.addLayer('paint') },
+      { id: 'lay-group', label: 'New Layer Group', shortcut: 'Ctrl+G', icon: Group, disabled: !activeDoc, onClick: () => ed.groupSelectedLayer() },
+      { id: 'lay-adj', label: 'Add Curves Adjustment Layer', icon: SlidersHorizontal, disabled: !activeDoc, onClick: () => ed.addAdjustmentLayerPreset('curves') },
+      { id: 'lay-mask', label: 'Toggle Layer Mask', icon: Scan, disabled: !selectedId, active: Boolean(selectedLayer?.hasMask), onClick: () => selectedId && ed.toggleLayerMask(selectedId) },
+      { id: 'lay-invmask', label: 'Invert Layer Mask', icon: FlipVertical2, disabled: !selectedLayer?.hasMask, onClick: () => void ed.invertLayerMask(selectedId ?? undefined) },
+      { id: 'lay-clip', label: 'Toggle Clipping Mask', icon: Link2, disabled: !selectedId, active: Boolean(selectedLayer?.clippingMask), onClick: () => selectedId && ed.toggleClippingMask(selectedId) },
+      { id: 'lay-smart', label: 'Convert to Smart Object', icon: Layers, disabled: !selectedId, onClick: () => selectedId && ed.convertLayerToSmartObject(selectedId) },
+      { id: 'lay-mergedown', label: 'Merge Down', shortcut: 'Ctrl+E', icon: FoldVertical, disabled: !selectedId, onClick: () => selectedId && void ed.mergeDownLayer(selectedId) },
+      { id: 'lay-stamp', label: 'Stamp Visible Layer', shortcut: 'Ctrl+Alt+Shift+E', icon: Stamp, disabled: !activeDoc, onClick: () => void ed.stampVisibleLayer() },
+      { id: 'lay-dup', label: 'Duplicate Layer', shortcut: 'Ctrl+J', icon: Copy, disabled: !selectedId, onClick: () => selectedId && ed.duplicateLayer(selectedId) },
+      { id: 'lay-vis', label: 'Toggle Layer Visibility', icon: selectedLayer?.visible === false ? EyeOff : Eye, disabled: !selectedId, onClick: () => selectedId && ed.toggleLayerVisibility(selectedId) },
+      { id: 'lay-lock', label: 'Toggle Layer Lock', icon: selectedLayer?.locked ? Lock : Unlock, disabled: !selectedId, active: Boolean(selectedLayer?.locked), onClick: () => selectedId && ed.toggleLayerLock(selectedId) },
+      { id: 'lay-up', label: 'Move Layer Up', icon: ArrowUp, disabled: !selectedId, onClick: () => selectedId && ed.arrangeActiveLayer('forward', selectedId) },
+      { id: 'lay-down', label: 'Move Layer Down', icon: ArrowDown, disabled: !selectedId, onClick: () => selectedId && ed.arrangeActiveLayer('backward', selectedId) },
+      { id: 'lay-del', label: 'Delete Layer', icon: Trash2, danger: true, disabled: !selectedId || (activeDoc?.layers.length ?? 0) <= 1, onClick: () => selectedId && ed.deleteLayer(selectedId) },
+    ];
+    const blendFooter = selectedLayer ? (
+      <div
+        className={`flex items-center gap-1 p-0.5 shrink-0 ${
+          isHoriz ? 'flex-row border-l border-[var(--ws-border)] pl-1.5 ml-0.5' : 'flex-col border-t border-[var(--ws-border)] pt-1 mt-0.5 w-full'
+        }`}
+      >
+        {isHoriz && (
+          <select
+            aria-label="Active Layer Blend Mode"
+            value={selectedLayer.blendMode}
+            onChange={(e) => ed.updateLayerProps(selectedLayer.id, { blendMode: e.target.value as BlendMode }, true)}
+            className="h-6 px-1 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[10px] text-[var(--ws-text)] max-w-24"
+          >
+            {BLEND_MODE_OPTIONS.map((bm) => (
+              <option key={bm.value} value={bm.value}>
+                {bm.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <label
+          title={`Layer Opacity: ${Math.round(selectedLayer.opacity * 100)}%`}
+          className={`flex items-center gap-1 text-[10px] text-[var(--ws-muted)] ${isHoriz ? 'flex-row' : 'flex-col'}`}
+        >
+          <span className="font-mono-nums text-[var(--ws-text)]">{Math.round(selectedLayer.opacity * 100)}%</span>
+          <input
+            type="range"
+            aria-label="Active Layer Opacity"
+            min={0}
+            max={100}
+            value={Math.round(selectedLayer.opacity * 100)}
+            onChange={(e) => ed.updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) / 100 }, false)}
+            className={isHoriz ? 'w-14 h-1 accent-sky-500 cursor-pointer' : 'w-6 h-1 accent-sky-500 cursor-pointer'}
+          />
+        </label>
+      </div>
+    ) : null;
+    return <ToolbarFrame {...sharedFrameProps} items={items} customFooter={blendFooter} />;
+  }
+
+  if (state.id === 'type-vector') {
+    const items: ToolbarActionItem[] = [
+      { id: 'tv-text', label: 'Horizontal Type Tool', shortcut: 'T', icon: Type, active: activeTool === 'text', onClick: () => setTool('text') },
+      { id: 'tv-vtext', label: 'Vertical Type Tool', icon: Columns2, active: activeTool === 'vertical-text', onClick: () => setTool('vertical-text') },
+      { id: 'tv-tmask', label: 'Horizontal Type Mask Tool', icon: Minus, active: activeTool === 'text-mask', onClick: () => setTool('text-mask') },
+      { id: 'tv-vtmask', label: 'Vertical Type Mask Tool', icon: Rows2, active: activeTool === 'vertical-text-mask', onClick: () => setTool('vertical-text-mask') },
+      { id: 'tv-pen', label: 'Pen Tool', shortcut: 'P', icon: PenTool, active: activeTool === 'pen', onClick: () => setTool('pen') },
+      { id: 'tv-free-pen', label: 'Freeform Pen Tool', icon: Spline, active: activeTool === 'freeform-pen', onClick: () => setTool('freeform-pen') },
+      { id: 'tv-curve-pen', label: 'Curvature Pen Tool', icon: Circle, active: activeTool === 'curvature-pen', onClick: () => setTool('curvature-pen') },
+      { id: 'tv-add-anchor', label: 'Add Anchor Point Tool', icon: PlusCircle, active: activeTool === 'add-anchor', onClick: () => setTool('add-anchor') },
+      { id: 'tv-del-anchor', label: 'Delete Anchor Point Tool', icon: MinusCircle, active: activeTool === 'delete-anchor', onClick: () => setTool('delete-anchor') },
+      { id: 'tv-conv-pt', label: 'Convert Point Tool', icon: CornerUpRight, active: activeTool === 'convert-point', onClick: () => setTool('convert-point') },
+      { id: 'tv-path-sel', label: 'Path Selection Tool', shortcut: 'A', icon: MousePointer2, active: activeTool === 'path-select', onClick: () => setTool('path-select') },
+      { id: 'tv-dir-sel', label: 'Direct Selection Tool', shortcut: 'Shift+A', icon: Crosshair, active: activeTool === 'direct-select', onClick: () => setTool('direct-select') },
+      { id: 'tv-rect', label: 'Rectangle Shape', shortcut: 'U', icon: Square, active: activeTool === 'shape' && ed.shapeKindChoice === 'rectangle', onClick: () => { ed.setShapeKindChoice('rectangle'); setTool('shape'); } },
+      { id: 'tv-round', label: 'Rounded Rectangle Shape', icon: SquarePlus, active: activeTool === 'shape' && ed.shapeKindChoice === 'rounded', onClick: () => { ed.setShapeKindChoice('rounded'); setTool('shape'); } },
+      { id: 'tv-ellipse', label: 'Ellipse Shape', icon: Circle, active: activeTool === 'shape' && ed.shapeKindChoice === 'circle', onClick: () => { ed.setShapeKindChoice('circle'); setTool('shape'); } },
+      { id: 'tv-tri', label: 'Triangle Shape', icon: Triangle, active: activeTool === 'shape' && ed.shapeKindChoice === 'triangle', onClick: () => { ed.setShapeKindChoice('triangle'); setTool('shape'); } },
+      { id: 'tv-poly', label: 'Polygon / Star Shape', icon: Star, active: activeTool === 'shape' && ed.shapeKindChoice === 'polygon', onClick: () => { ed.setShapeKindChoice('polygon'); setTool('shape'); } },
+      { id: 'tv-line', label: 'Line Shape', icon: ArrowUpRight, active: activeTool === 'shape' && ed.shapeKindChoice === 'line', onClick: () => { ed.setShapeKindChoice('line'); setTool('shape'); } },
+    ];
+    return <ToolbarFrame {...sharedFrameProps} items={items} />;
+  }
+
   // colors toolbar
   const colorItems: ToolbarActionItem[] = [
     { id: 'swap', label: 'Swap FG / BG Colors', shortcut: 'X', icon: FlipHorizontal2, onClick: () => ed.swapFgBgColors() },
@@ -1294,4 +1576,249 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
   );
 
   return <ToolbarFrame {...sharedFrameProps} items={colorItems} customFooter={swatchBox} />;
+};
+
+/**
+ * Full Adobe Photoshop Tools Palette with:
+ * - All 63 ToolId tools organized into 20 classic flyout slots
+ * - Fixed Dodge / Burn / Sponge sub-modes
+ * - Flyout popover via right-click, long-press, corner triangle, or clicking active multi-tool slot
+ * - Classic 1-Column / 2-Column toggle when vertical
+ */
+const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }) => {
+  const ed = useEditor();
+  const metrics = getWToolbarIconMetrics(state.iconSize);
+  const isHoriz = state.orientation === 'horizontal';
+  const twoCol = !isHoriz && ed.twoColumnToolbar;
+
+  const [slotSelections, setSlotSelections] = useState<Record<string, string>>(() => getDefaultSlotSelections());
+  const [flyout, setFlyout] = useState<{ slot: PhotoshopToolSlot; x: number; y: number } | null>(null);
+  const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync displayed slot icon when activeTool / dodgeBurnMode changes via shortcut or menu
+  useEffect(() => {
+    const match = findToolSlotMatch(ed.activeTool, ed.dodgeBurnMode);
+    if (!match) return;
+    setSlotSelections((prev) =>
+      prev[match.slot.slotId] === match.item.id ? prev : { ...prev, [match.slot.slotId]: match.item.id }
+    );
+  }, [ed.activeTool, ed.dodgeBurnMode]);
+
+  useEffect(() => {
+    if (!flyout) return;
+    const onDown = (e: MouseEvent) => {
+      if (flyoutRef.current?.contains(e.target as Node)) return;
+      setFlyout(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFlyout(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [flyout]);
+
+  const activateToolItem = (slot: PhotoshopToolSlot, item: PhotoshopToolItem) => {
+    setSlotSelections((prev) => ({ ...prev, [slot.slotId]: item.id }));
+    if (item.dodgeBurnMode) {
+      ed.setDodgeBurnMode(item.dodgeBurnMode);
+    }
+    ed.setActiveTool(item.toolId);
+    setFlyout(null);
+  };
+
+  const openFlyoutForSlot = (slot: PhotoshopToolSlot, anchorEl: HTMLElement) => {
+    if (slot.items.length <= 1) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+    const estH = Math.min(340, slot.items.length * 32 + 30);
+    const x = isHoriz ? Math.max(8, Math.min(rect.left, vw - 224)) : Math.max(8, Math.min(rect.right + 4, vw - 224));
+    const y = isHoriz ? Math.max(8, Math.min(rect.bottom + 4, vh - estH)) : Math.max(8, Math.min(rect.top, vh - estH));
+    setFlyout({ slot, x, y });
+  };
+
+  const isItemActive = (item: PhotoshopToolItem): boolean => {
+    if (ed.activeTool !== item.toolId) return false;
+    if (item.toolId === 'dodge-burn') return ed.dodgeBurnMode === item.dodgeBurnMode;
+    return true;
+  };
+
+  return (
+    <>
+      <div
+        className={[
+          'p-0.5',
+          metrics.gapClass,
+          isHoriz
+            ? 'flex flex-row flex-nowrap items-center'
+            : twoCol
+              ? 'grid grid-cols-2 place-items-center'
+              : 'flex flex-col flex-nowrap items-center',
+        ].join(' ')}
+      >
+        {!isHoriz && (
+          <button
+            type="button"
+            aria-label={twoCol ? 'Switch to Single-Column Tools' : 'Switch to Two-Column Tools'}
+            title={twoCol ? 'Single Column' : 'Two Columns'}
+            onClick={() => ed.setTwoColumnToolbar(!ed.twoColumnToolbar)}
+            className={[
+              twoCol ? 'col-span-2 w-full h-4' : 'w-6 h-4',
+              'rounded-xs flex items-center justify-center text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] transition-colors mb-0.5',
+            ].join(' ')}
+          >
+            <ChevronsLeftRight className="w-3 h-3" />
+          </button>
+        )}
+
+        {PHOTOSHOP_TOOL_SLOTS.map((slot) => {
+          const selectedId = slotSelections[slot.slotId] ?? slot.defaultItemId;
+          const activeSubItem = slot.items.find((i) => i.id === selectedId) ?? slot.items[0];
+          const Icon = activeSubItem.icon;
+          const isSlotActive = slot.items.some((i) => isItemActive(i));
+          const hasFlyout = slot.items.length > 1;
+          const title = hasFlyout
+            ? `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''} — Right-click or click corner for ${slot.items.length} tools`
+            : `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''}`;
+
+          return (
+            <React.Fragment key={slot.slotId}>
+              {slot.separatorBefore && !twoCol && (
+                <div
+                  className={
+                    isHoriz
+                      ? 'w-px h-4 bg-[var(--ws-border)] mx-0.5 shrink-0'
+                      : 'h-px w-4 bg-[var(--ws-border)] my-0.5 shrink-0'
+                  }
+                />
+              )}
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  aria-label={activeSubItem.label}
+                  aria-pressed={isSlotActive}
+                  aria-haspopup={hasFlyout ? 'menu' : undefined}
+                  aria-keyshortcuts={activeSubItem.shortcut}
+                  title={title}
+                  onClick={(e) => {
+                    if (isSlotActive && hasFlyout) {
+                      openFlyoutForSlot(slot, e.currentTarget);
+                    } else {
+                      activateToolItem(slot, activeSubItem);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    if (!hasFlyout) return;
+                    e.preventDefault();
+                    openFlyoutForSlot(slot, e.currentTarget);
+                  }}
+                  onPointerDown={(e) => {
+                    if (!hasFlyout || e.button !== 0) return;
+                    const el = e.currentTarget;
+                    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+                    longPressTimerRef.current = setTimeout(() => {
+                      openFlyoutForSlot(slot, el);
+                    }, 380);
+                  }}
+                  onPointerUp={() => {
+                    if (longPressTimerRef.current) {
+                      clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    if (longPressTimerRef.current) {
+                      clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
+                  }}
+                  className={[
+                    metrics.buttonClass,
+                    'rounded-xs flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500',
+                    isSlotActive
+                      ? 'bg-sky-500 text-white shadow-sm'
+                      : 'text-[var(--ws-text)] hover:bg-[var(--ws-hover)]',
+                  ].join(' ')}
+                >
+                  <Icon className={metrics.iconClass} />
+                </button>
+                {hasFlyout && (
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`${slot.label} Flyout`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const parentBtn = e.currentTarget.previousElementSibling as HTMLElement | null;
+                      openFlyoutForSlot(slot, parentBtn ?? e.currentTarget);
+                    }}
+                    className={`absolute bottom-[1px] right-[1px] w-0 h-0 cursor-pointer border-l-[4px] border-l-transparent border-b-[4px] ${
+                      isSlotActive ? 'border-b-white/90' : 'border-b-[var(--ws-muted)]'
+                    }`}
+                  />
+                )}
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {flyout && (
+              <motion.div
+                key={`flyout-${flyout.slot.slotId}`}
+                ref={flyoutRef}
+                role="menu"
+                aria-label={`${flyout.slot.label} Tools`}
+                initial={{ opacity: 0, scale: 0.95, x: -4 }}
+                animate={{ opacity: 1, scale: 1, x: 0 }}
+                exit={{ opacity: 0, scale: 0.96, x: -4 }}
+                transition={{ duration: 0.12 }}
+                style={{ left: `${flyout.x}px`, top: `${flyout.y}px` }}
+                onClick={(e) => e.stopPropagation()}
+                className="fixed z-[170] min-w-[216px] rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1"
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ws-muted)] border-b border-[var(--ws-border)] mb-0.5">
+                  {flyout.slot.label}
+                </div>
+                {flyout.slot.items.map((item) => {
+                  const SubIcon = item.icon;
+                  const active = isItemActive(item);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => activateToolItem(flyout.slot, item)}
+                      className={`w-full px-2 py-1.5 rounded-xs flex items-center gap-2 text-left text-[11px] transition-colors ${
+                        active
+                          ? 'bg-sky-500/20 text-sky-400 font-medium'
+                          : 'hover:bg-[var(--ws-hover)] text-[var(--ws-text)]'
+                      }`}
+                    >
+                      <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {item.shortcut && (
+                        <span className="text-[10px] font-mono-nums text-[var(--ws-muted)] shrink-0">
+                          {item.shortcut}
+                        </span>
+                      )}
+                      {active && <Check className="w-3 h-3 text-sky-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+    </>
+  );
 };

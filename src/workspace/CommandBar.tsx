@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, Search, Terminal } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 
 export interface WorkspaceCommandEntry {
   id: string;
@@ -127,14 +128,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({ visible, commands, input
       <div className="hidden lg:flex items-center gap-1 shrink-0 text-[10px]">
         <History className="w-3 h-3 text-[var(--ws-muted)] mr-0.5" />
         {history.slice(0, 3).map((cmd) => (
-          <button
+          <motion.button
             key={cmd}
             type="button"
+            whileTap={{ scale: 0.94 }}
             onClick={() => runRecentLabel(cmd)}
-            className="px-1.5 py-0.5 rounded-xs border border-[var(--ws-border)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] font-mono-nums whitespace-nowrap"
+            className="px-1.5 py-0.5 rounded-xs border border-[var(--ws-border)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] font-mono-nums whitespace-nowrap transition-colors"
           >
             {cmd}
-          </button>
+          </motion.button>
         ))}
       </div>
 
@@ -144,38 +146,45 @@ export const CommandBar: React.FC<CommandBarProps> = ({ visible, commands, input
       </span>
 
       {/* Auto-Suggestion Popover */}
-      {focused && suggestions.length > 0 && (
-        <div
-          role="listbox"
-          aria-label="Command Suggestions"
-          className="absolute bottom-full left-2 mb-1 z-[165] w-full max-w-md rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1 max-h-64 overflow-y-auto space-y-0.5"
-        >
-          {suggestions.map((entry, idx) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="option"
-              aria-selected={idx === activeIdx}
-              onMouseEnter={() => setActiveIdx(idx)}
-              onClick={() => executeEntry(entry)}
-              className={`w-full px-2 py-1.5 rounded-xs flex items-center justify-between gap-2 text-left text-[11px] transition-colors ${
-                idx === activeIdx ? 'bg-sky-500 text-white' : 'hover:bg-[var(--ws-hover)]'
-              }`}
-            >
-              <div className="min-w-0 flex items-center gap-2">
-                <span className="font-mono-nums font-semibold shrink-0">{entry.command}</span>
-                <span className={`truncate text-[10px] ${idx === activeIdx ? 'text-white/85' : 'text-[var(--ws-muted)]'}`}>
-                  {entry.label}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono-nums">
-                <span className={idx === activeIdx ? 'text-white/80' : 'text-[var(--ws-muted)]'}>{entry.category}</span>
-                {entry.shortcut && <span className="opacity-80">{entry.shortcut}</span>}
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
+      <AnimatePresence>
+        {focused && suggestions.length > 0 && (
+          <motion.div
+            key="cmd-suggestions"
+            role="listbox"
+            aria-label="Command Suggestions"
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+            className="absolute bottom-full left-2 mb-1 z-[165] w-full max-w-md rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1 max-h-64 overflow-y-auto space-y-0.5 origin-bottom-left"
+          >
+            {suggestions.map((entry, idx) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIdx}
+                onMouseEnter={() => setActiveIdx(idx)}
+                onClick={() => executeEntry(entry)}
+                className={`w-full px-2 py-1.5 rounded-xs flex items-center justify-between gap-2 text-left text-[11px] transition-colors ${
+                  idx === activeIdx ? 'bg-sky-500 text-white' : 'hover:bg-[var(--ws-hover)]'
+                }`}
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="font-mono-nums font-semibold shrink-0">{entry.command}</span>
+                  <span className={`truncate text-[10px] ${idx === activeIdx ? 'text-white/85' : 'text-[var(--ws-muted)]'}`}>
+                    {entry.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono-nums">
+                  <span className={idx === activeIdx ? 'text-white/80' : 'text-[var(--ws-muted)]'}>{entry.category}</span>
+                  {entry.shortcut && <span className="opacity-80">{entry.shortcut}</span>}
+                </div>
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

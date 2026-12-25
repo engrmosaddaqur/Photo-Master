@@ -1,8 +1,10 @@
 /**
  * Real Binary Camera RAW / TIFF Container & Bayer Demosaic Decoder
  * Supports TIFF Little-Endian ('II' 0x4949) and Big-Endian ('MM' 0x4D4D) IFD0 + ExifIFD
- * (DNG, CR2, NEF, ARW, PEF, ORF, RW2, SRW) as well as ISO BMFF ('ftypcrx'/'heic') for CR3.
+ * (DNG, CR2, NEF, ARW, PEF, ORF, RW2, SRW) as well as ISO BMFF ('ftypcrx'/'heic') for CR3,
+ * plus compressed TIFF/DNG decoding via MIT open-source `utif2`.
  */
+import * as UTIF from 'utif2';
 
 export type CfaDemosaicKind = 'bayer-rggb' | 'bayer-bggr' | 'xtrans-6x6';
 
@@ -856,6 +858,54 @@ export function computeAutoWhiteBalanceGains(
  * parses DNG/TIFF IFD, normalizes black/white levels, estimates white balance (AsShotNeutral or Gray-World),
  * runs Malvar-He-Cutler 5x5 Bayer or Fujifilm X-Trans 6x6 demosaicing, and optionally applies Lensfun optics.
  */
+/**
+ * Decodes standard & compressed TIFF / DNG containers (LZW, PackBits, Deflate, multi-page IFDs)
+ * into RGBA8 pixel buffers via the MIT open-source `utif2` library.
+ */
+export function decodeTiffOrDngWithUtif2(bytes: Uint8Array): {
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+  ifdCount: number;
+} | null {
+  if (bytes.length < 12) return null;
+  const isLe = bytes[0] === 0x49 && bytes[1] === 0x49;
+  const isBe = bytes[0] === 0x4d && bytes[1] === 0x4d;
+  if (!isLe && !isBe) return null;
+  try {
+    const ab = bytes.slice().buffer;
+    const ifds = UTIF.decode(ab);
+    if (!ifds || ifds.length === 0) return null;
+    // Choose the largest valid image IFD (avoids tiny embedded thumbnails when full frame exists)
+    let bestIfd = ifds[0];
+    let bestArea = 0;
+    for (const ifd of ifds) {
+      const t256 = ifd.t256;
+      const t257 = ifd.t257;
+      const w = Number(Array.isArray(t256) ? t256[0] : ifd.width ?? 0);
+      const h = Number(Array.isArray(t257) ? t257[0] : ifd.height ?? 0);
+      if (w > 0 && h > 0 && w * h > bestArea && w * h <= 40_000_000) {
+        bestIfd = ifd;
+        bestArea = w * h;
+      }
+    }
+    UTIF.decodeImage(ab, bestIfd);
+    if (!bestIfd.width || !bestIfd.height || !bestIfd.data || bestIfd.data.length === 0) {
+      return null;
+    }
+    const rgba8 = UTIF.toRGBA8(bestIfd);
+    if (!rgba8 || rgba8.length < bestIfd.width * bestIfd.height * 4) return null;
+    return {
+      rgba: new Uint8ClampedArray(rgba8.buffer, rgba8.byteOffset, bestIfd.width * bestIfd.height * 4),
+      width: bestIfd.width,
+      height: bestIfd.height,
+      ifdCount: ifds.length,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function decodeLinearRawToRgba(
   bytes: Uint8Array,
   fileName = '',
@@ -874,7 +924,23 @@ export function decodeLinearRawToRgba(
 } | null {
   const info = parseDngSensorIfd(bytes, fileName);
   if (!info.hasLinearSensorStrip || !info.metadata.stripOffset) {
-    return null;
+    const utifRes = decodeTiffOrDngWithUtif2(bytes);
+    if (!utifRes) return null;
+    let rgba = utifRes.rgba;
+    let lensProfileLabel: string | undefined;
+    if (options?.applyLensProfile) {
+      const prof = matchLensfunProfile(`${info.metadata.make} ${info.metadata.model}`, info.metadata.lensModel);
+      rgba = applyLensfunOpticsToBuffer(rgba, utifRes.width, utifRes.height, prof);
+      lensProfileLabel = prof.label;
+    }
+    return {
+      rgba,
+      width: utifRes.width,
+      height: utifRes.height,
+      cfaKind: info.cfaKind,
+      whiteBalanceGains: [1, 1, 1],
+      lensProfileLabel,
+    };
   }
   const { width, height, bitsPerSample, littleEndian, stripOffset, cfaPattern, asShotNeutral } =
     info.metadata;

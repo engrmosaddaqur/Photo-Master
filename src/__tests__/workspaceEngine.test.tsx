@@ -12,10 +12,14 @@ import {
   applyToolbarDropTarget,
   applyWorkspacePreset,
   clampFloatingRect,
+  clampFullScreenPanelRect,
+  clampFullScreenToolbarPos,
   clampToolbarFloatPos,
   closePanelInState,
   createDefaultWorkspaceState,
   expandSinglePanelFromRail,
+  floatAllOpenPanels,
+  floatAllVisibleToolbars,
   getVisibleRightColumnPanels,
   groupToolbarsIntoTracks,
   loadCustomWorkspacePreset,
@@ -46,7 +50,17 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
 
   it('creates balanced defaults and persists round-trip via localStorage', () => {
     const def = createDefaultWorkspaceState();
-    expect(W_TOOLBAR_ORDER).toEqual(['standard', 'tools', 'modify', 'annotation', 'colors']);
+    expect(W_TOOLBAR_ORDER).toEqual([
+      'standard',
+      'tools',
+      'modify',
+      'annotation',
+      'colors',
+      'options',
+      'selection',
+      'layers',
+      'type-vector',
+    ]);
     expect(def.toolbars.standard.dock).toBe('top');
     expect(def.toolbars.standard.orientation).toBe('horizontal');
     expect(def.toolbars.tools.dock).toBe('left');
@@ -228,6 +242,8 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
     expect(screen.getByRole('menuitem', { name: 'Unpin Panel' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Dock Left' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Dock Right' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Dock Top' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Dock Bottom' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Float Panel' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /Tab Group/i })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Split Panel' })).toBeTruthy();
@@ -448,5 +464,43 @@ describe('Fresh Workspace Engine (7 Toolbar + 11 Panel Features)', () => {
     // Single-clicking the sole expanded panel toggles it closed
     state = expandSinglePanelFromRail(state, 'presets');
     expect(getVisibleRightColumnPanels(state)).toEqual([]);
+  });
+
+  it('supports 4-side panel docking (top, bottom, left, right), full-screen floating bounds, and Float All', () => {
+    // Full-screen clamps allow dragging to y=0 over the entire viewport
+    const fsTb = clampFullScreenToolbarPos(0, 0, 1280, 720);
+    expect(fsTb.x).toBe(0);
+    expect(fsTb.y).toBe(0);
+
+    const fsPanel = clampFullScreenPanelRect(10, 0, 320, 400, 1280, 720);
+    expect(fsPanel.y).toBe(0);
+
+    let state = createDefaultWorkspaceState();
+    state = movePanelToZone(state, 'layers', 'top', 'primary');
+    expect(state.panels.layers.zone).toBe('top');
+    expect(state.topDock.primaryOrder).toContain('layers');
+
+    state = movePanelToZone(state, 'history', 'bottom', 'primary');
+    expect(state.panels.history.zone).toBe('bottom');
+    expect(state.bottomDock.primaryOrder).toContain('history');
+
+    saveWorkspaceState(state);
+    const reloaded = loadWorkspaceState();
+    expect(reloaded.topDock.primaryOrder).toContain('layers');
+    expect(reloaded.bottomDock.primaryOrder).toContain('history');
+
+    // Float All open panels & visible toolbars
+    state = floatAllOpenPanels(state);
+    expect(state.panels.layers.zone).toBe('floating');
+    expect(state.panels.history.zone).toBe('floating');
+    expect(state.topDock.primaryOrder).toHaveLength(0);
+    expect(state.bottomDock.primaryOrder).toHaveLength(0);
+
+    state = floatAllVisibleToolbars(state);
+    for (const id of W_TOOLBAR_ORDER) {
+      if (state.toolbars[id].visible) {
+        expect(state.toolbars[id].dock).toBe('floating');
+      }
+    }
   });
 });

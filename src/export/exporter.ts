@@ -20,6 +20,7 @@ import {
 import { embedExifInJpegBlob } from '../services/exif';
 import { embedIccProfile, ExportIccProfileId } from '../services/iccProfile';
 import { exportDocumentToDxf } from '../services/vectorCad';
+import { resizeCanvasHighQuality } from '../services/highSpeedEngine';
 import {
   encodeFramesToApng,
   encodeFramesToGif89a,
@@ -760,8 +761,22 @@ export async function exportDocumentBlob(
       drawH = rasterW / srcRatio;
       dy = (rasterH - drawH) / 2;
     }
+    ctx.drawImage(sourceCanvas, dx, dy, drawW, drawH);
+  } else if (sourceCanvas.width !== rasterW || sourceCanvas.height !== rasterH) {
+    // High-quality Lanczos3 resampling via Pica when exporting at a scaled resolution
+    const resized = document.createElement('canvas');
+    resized.width = rasterW;
+    resized.height = rasterH;
+    await resizeCanvasHighQuality(sourceCanvas, resized, {
+      filter: 'lanczos3',
+      unsharpAmount: options.sharpen ? 40 : 0,
+      unsharpRadius: 0.6,
+      unsharpThreshold: 2,
+    });
+    ctx.drawImage(resized, 0, 0);
+  } else {
+    ctx.drawImage(sourceCanvas, 0, 0, rasterW, rasterH);
   }
-  ctx.drawImage(sourceCanvas, dx, dy, drawW, drawH);
 
   if (options.sharpen) {
     await applyOutputSharpenPass(finalCanvas, 0.3);
@@ -799,7 +814,7 @@ export async function exportDocumentBlob(
       ? eCtx.getImageData(0, 0, outW, outH).data
       : new Uint8ClampedArray(outW * outH * 4);
     const psdLayers: PsdLayerInput[] = [];
-    for (const lyr of [...doc.layers].reverse()) {
+    for (const lyr of doc.layers) {
       if (lyr.type === 'group') {
         psdLayers.push({
           id: lyr.id,
@@ -922,7 +937,9 @@ export async function exportDocumentBlob(
         // Ignore single layer rasterization issues in PSD fallback
       }
     }
-    blob = encodeDocumentToPsd(outW, outH, flatPixels, psdLayers);
+    blob = encodeDocumentToPsd(outW, outH, flatPixels, psdLayers, {
+      dpi: options.dpi ?? 300,
+    });
   } else if (options.format === 'hdr') {
     const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
     const hdrPixels = eCtx

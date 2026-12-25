@@ -30,9 +30,30 @@ import {
   snapNormToRulerTick,
 } from '../services/rulerEngine';
 import { DocumentUnit, LayerItem, PerspectiveQuad, SelectionRect } from '../types/editor';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Eye,
+  EyeOff,
+  Grid3x3,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  RotateCw,
+  Ruler,
+  Scan,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+
+type CanvasBackdropMode = 'dark' | 'neutral' | 'checker';
+const BACKDROP_STORAGE_KEY = 'pm-canvas-backdrop';
 
 export interface CanvasStageProps {
   compact?: boolean;
+  isFullScreen?: boolean;
+  onToggleFullScreen?: () => void;
 }
 
 function hexToRgbTuple(hex: string): [number, number, number] {
@@ -108,7 +129,11 @@ interface CanvasContextMenuState {
   y: number;
 }
 
-export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => {
+export const CanvasStage: React.FC<CanvasStageProps> = ({
+  compact = false,
+  isFullScreen = false,
+  onToggleFullScreen,
+}) => {
   const {
     activeDoc,
     activePreset,
@@ -168,11 +193,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     pan,
     setPan,
     comparisonMode,
+    setComparisonMode,
     splitPosition,
     setSplitPosition,
     showRulers,
     setShowRulers,
     showGrid,
+    setShowGrid,
     snapModes,
     toggleSnapModeFlag,
     addCanvasGuide,
@@ -249,6 +276,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
   const [cadAngleDeg, setCadAngleDeg] = useState<number>(0);
   const [rulerLine, setRulerLine] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [rulerOrigin, setRulerOrigin] = useState<RulerOrigin>({ x: 0, y: 0 });
+  const [viewRotationDeg, setViewRotationDeg] = useState<number>(0);
+  const [hudCollapsed, setHudCollapsed] = useState<boolean>(false);
+  const [canvasBackdrop, setCanvasBackdrop] = useState<CanvasBackdropMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(BACKDROP_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'neutral' || saved === 'checker') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'dark';
+  });
   const [guidesLocked, setGuidesLocked] = useState<boolean>(false);
   const [cursorScreen, setCursorScreen] = useState<{ x: number; y: number } | null>(null);
   const [canvasMetrics, setCanvasMetrics] = useState<CanvasMetrics>({
@@ -337,10 +375,42 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
     window.dispatchEvent(new CustomEvent('photomaster-notes-sync', { detail: notePins }));
   }, [notePins]);
 
-  // Reset custom ruler origin when switching documents
+  // Reset custom ruler origin & viewport rotation when switching documents
   useEffect(() => {
     setRulerOrigin({ x: 0, y: 0 });
+    setViewRotationDeg(0);
   }, [activeDoc?.id]);
+
+  // Persist chosen canvas workspace backdrop
+  const cycleBackdrop = useCallback(() => {
+    setCanvasBackdrop((prev) => {
+      const next: CanvasBackdropMode =
+        prev === 'dark' ? 'neutral' : prev === 'neutral' ? 'checker' : 'dark';
+      try {
+        window.localStorage.setItem(BACKDROP_STORAGE_KEY, next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Smart Fit Screen inside the unobstructed Canvas Workspace ① bounds
+  const handleFitToViewport = useCallback(() => {
+    const vp = viewportRef.current;
+    const cv = canvasRef.current;
+    setPan({ x: 0, y: 0 });
+    setViewRotationDeg(0);
+    if (!vp || !cv || cv.offsetWidth <= 0 || cv.offsetHeight <= 0) {
+      setZoom(1);
+      return;
+    }
+    const rulerInset = showRulers && !compact ? 20 : 0;
+    const availW = Math.max(120, vp.clientWidth - rulerInset - 40);
+    const availH = Math.max(120, vp.clientHeight - rulerInset - 48);
+    const scale = Math.min(availW / cv.offsetWidth, availH / cv.offsetHeight);
+    setZoom(Math.max(0.1, Math.min(8, Number(scale.toFixed(2)))));
+  }, [compact, setPan, setZoom, showRulers]);
 
   // Measure viewport & rendered canvas bounding box for zoom/pan-synced rulers
   const measureCanvasMetrics = useCallback(() => {
@@ -384,7 +454,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       observer?.disconnect();
       window.removeEventListener('resize', measureCanvasMetrics);
     };
-  }, [measureCanvasMetrics, zoom, pan.x, pan.y, showRulers, compact, activeDoc?.id]);
+  }, [measureCanvasMetrics, zoom, pan.x, pan.y, viewRotationDeg, showRulers, compact, activeDoc?.id]);
 
   // Close guide context menu on outside pointerdown or Escape
   useEffect(() => {
@@ -1788,7 +1858,13 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
       onPointerLeave={() => setCursorScreen(null)}
       onPointerUp={handleViewportPointerUp}
       onPointerCancel={handleViewportPointerUp}
-      className={`relative flex-1 min-h-0 min-w-0 overflow-hidden bg-zinc-300/80 dark:bg-[#19191b] flex items-center justify-center select-none ${
+      className={`relative isolate z-0 flex-1 min-h-0 min-w-0 overflow-hidden flex items-center justify-center select-none transition-colors ${
+        canvasBackdrop === 'checker'
+          ? 'alpha-checkerboard bg-[#202024]'
+          : canvasBackdrop === 'neutral'
+            ? 'bg-[#2c2d31]'
+            : 'bg-zinc-300/80 dark:bg-[var(--ws-canvas)]'
+      } ${showRulers && !compact ? 'pt-5 pl-5' : ''} ${
         isDragFileOver ? 'ring-2 ring-inset ring-sky-500' : ''
       }`}
     >
@@ -1877,7 +1953,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           if (!dragModeRef.current) setIsHoveringSelection(false);
         }}
         style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${viewRotationDeg}deg)`,
           transformOrigin: 'center center',
           cursor: isSelectionTool(activeTool)
             ? isHoveringSelection
@@ -1885,7 +1961,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
               : 'crosshair'
             : undefined,
         }}
-        className="relative inline-flex items-center justify-center shadow-2xl border border-zinc-400/50 dark:border-zinc-700/70 alpha-checkerboard touch-none"
+        className="relative inline-flex items-center justify-center shadow-[0_18px_48px_rgba(0,0,0,0.45)] ring-1 ring-white/10 alpha-checkerboard touch-none"
       >
         <canvas
           ref={canvasRef}
@@ -1926,8 +2002,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
                 window.addEventListener('pointerup', onUp);
               }}
               style={{ left: `${splitPosition}%` }}
-              className="absolute top-0 bottom-0 w-0.5 bg-amber-400 cursor-ew-resize z-20"
+              className="absolute top-0 bottom-0 w-0.5 bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)] cursor-ew-resize z-20"
             />
+            <span className="pointer-events-none absolute top-2 left-2 z-20 px-1.5 py-0.5 rounded-xs bg-zinc-950/80 border border-white/10 text-[9px] font-mono-nums uppercase tracking-wider text-zinc-200">
+              Before
+            </span>
+            <span className="pointer-events-none absolute top-2 right-2 z-20 px-1.5 py-0.5 rounded-xs bg-zinc-950/80 border border-sky-500/40 text-[9px] font-mono-nums uppercase tracking-wider text-sky-300">
+              After
+            </span>
           </>
         )}
 
@@ -2660,6 +2742,203 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({ compact = false }) => 
           onClearGuides={clearCanvasGuides}
           onHideRulers={() => setShowRulers(false)}
         />
+      )}
+
+      {/* Compact Canvas Workspace ① Control Strip (Zoom / Fit / Rotate View / Backdrop / Split / Guides / Grid / Rulers / Fullscreen) */}
+      {!compact && (
+        <div
+          data-testid="canvas-viewport-hud"
+          aria-label="Canvas Viewport Controls"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 right-2.5 max-w-[calc(100%-20px)] z-30 flex items-center gap-0.5 px-1 py-1 rounded-sm bg-[var(--ws-header)]/90 border border-[var(--ws-border)] text-[10px] text-[var(--ws-muted)] shadow-lg backdrop-blur-sm select-none overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {!hudCollapsed && (
+            <>
+              <button
+                type="button"
+                aria-label="Canvas Zoom Out"
+                title="Zoom Out"
+                onClick={() => setZoom(Math.max(0.1, Number((zoom / 1.25).toFixed(2))))}
+                className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Reset Zoom to 100%"
+                onClick={() => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                className="min-w-10 h-6 px-1 rounded-xs font-mono-nums text-[10px] text-[var(--ws-text)] hover:bg-[var(--ws-hover)] hover:text-sky-400 transition-colors"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="Canvas Zoom In"
+                title="Zoom In"
+                onClick={() => setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2))))}
+                className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Fit Canvas to Workspace"
+                title="Fit to Screen"
+                onClick={handleFitToViewport}
+                className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+              >
+                <Scan className="w-3.5 h-3.5" />
+              </button>
+
+              <span aria-hidden="true" className="w-px h-3.5 bg-[var(--ws-border)] mx-0.5" />
+
+              <button
+                type="button"
+                aria-label="Rotate View Left"
+                title="Rotate View -15° (Non-destructive)"
+                onClick={() => setViewRotationDeg((d) => ((d - 15 + 360) % 360))}
+                className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+              {viewRotationDeg !== 0 && (
+                <button
+                  type="button"
+                  title="Reset View Rotation (0°)"
+                  onClick={() => setViewRotationDeg(0)}
+                  className="px-1 h-6 rounded-xs font-mono-nums text-[10px] text-sky-400 bg-sky-500/15 hover:bg-sky-500/25 transition-colors"
+                >
+                  {viewRotationDeg}°
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Rotate View Right"
+                title="Rotate View +15° (Non-destructive)"
+                onClick={() => setViewRotationDeg((d) => (d + 15) % 360)}
+                className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+              >
+                <RotateCw className="w-3 h-3" />
+              </button>
+
+              <span aria-hidden="true" className="w-px h-3.5 bg-[var(--ws-border)] mx-0.5" />
+
+              <button
+                type="button"
+                aria-label={`Canvas Backdrop: ${canvasBackdrop}`}
+                title={`Backdrop: ${canvasBackdrop === 'dark' ? 'Dark' : canvasBackdrop === 'neutral' ? 'Neutral Gray' : 'Transparency Grid'} (click to cycle)`}
+                onClick={cycleBackdrop}
+                className={`h-6 px-1.5 rounded-xs flex items-center gap-1 transition-colors ${
+                  canvasBackdrop === 'checker'
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`w-2.5 h-2.5 rounded-[2px] border border-[var(--ws-border-strong)] ${
+                    canvasBackdrop === 'checker'
+                      ? 'alpha-checkerboard'
+                      : canvasBackdrop === 'neutral'
+                        ? 'bg-[#4f5259]'
+                        : 'bg-[#141416]'
+                  }`}
+                />
+                <span className="hidden sm:inline capitalize">{canvasBackdrop === 'checker' ? 'Alpha' : canvasBackdrop === 'neutral' ? 'Gray' : 'Dark'}</span>
+              </button>
+
+              <span aria-hidden="true" className="w-px h-3.5 bg-[var(--ws-border)] mx-0.5" />
+
+              <button
+                type="button"
+                aria-label="Toggle Before/After Split View"
+                aria-pressed={comparisonMode === 'split'}
+                title="Before / After Split Preview"
+                onClick={() => setComparisonMode(comparisonMode === 'split' ? 'none' : 'split')}
+                className={`w-6 h-6 rounded-xs flex items-center justify-center transition-colors ${
+                  comparisonMode === 'split'
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                }`}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Toggle Guides Visibility"
+                aria-pressed={snapModes.showReferenceLines}
+                title="Show / Hide Guides"
+                onClick={() => toggleSnapModeFlag('showReferenceLines')}
+                className={`w-6 h-6 rounded-xs flex items-center justify-center transition-colors ${
+                  snapModes.showReferenceLines
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                }`}
+              >
+                {snapModes.showReferenceLines ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                aria-label="Toggle Canvas Grid"
+                aria-pressed={showGrid}
+                title="Show / Hide Grid (Ctrl+')"
+                onClick={() => setShowGrid(!showGrid)}
+                className={`w-6 h-6 rounded-xs flex items-center justify-center transition-colors ${
+                  showGrid
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                }`}
+              >
+                <Grid3x3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Toggle Canvas Rulers"
+                aria-pressed={showRulers}
+                title="Show / Hide Rulers (Ctrl+R)"
+                onClick={() => setShowRulers(!showRulers)}
+                className={`w-6 h-6 rounded-xs flex items-center justify-center transition-colors ${
+                  showRulers
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                }`}
+              >
+                <Ruler className="w-3.5 h-3.5" />
+              </button>
+              {onToggleFullScreen && (
+                <button
+                  type="button"
+                  aria-label={isFullScreen ? 'Exit Full Screen Editing' : 'Enter Full Screen Editing'}
+                  title={isFullScreen ? 'Exit Full Screen' : 'Full Screen Editing'}
+                  onClick={onToggleFullScreen}
+                  className={`w-6 h-6 rounded-xs flex items-center justify-center transition-colors ${
+                    isFullScreen
+                      ? 'bg-sky-500/20 text-sky-400'
+                      : 'hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]'
+                  }`}
+                >
+                  {isFullScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <span aria-hidden="true" className="w-px h-3.5 bg-[var(--ws-border)] mx-0.5" />
+            </>
+          )}
+
+          <button
+            type="button"
+            aria-label={hudCollapsed ? 'Show Canvas Controls' : 'Hide Canvas Controls'}
+            title={hudCollapsed ? 'Show Canvas Controls' : 'Collapse Canvas Controls'}
+            onClick={() => setHudCollapsed((c) => !c)}
+            className="w-5 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
+          >
+            {hudCollapsed ? <ChevronLeft className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+          </button>
+        </div>
       )}
 
       {/* Right-Click Canvas Context Menu */}

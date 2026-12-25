@@ -21,6 +21,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { RightPanelTab } from '../types/editor';
 import {
   WPanelGroupSlot,
@@ -52,9 +53,11 @@ interface WorkspaceManagerProps {
   onMoveToolbarToTrack: (id: WToolbarId, dock: WToolbarDockedZone, track: number, createNewTrack?: boolean) => void;
   onMoveToolbarWithinTrack: (id: WToolbarId, delta: -1 | 1) => void;
   onLockAllToolbars: (locked: boolean) => void;
+  onFloatAllToolbars: () => void;
   onUpdatePanel: (id: RightPanelTab, patch: Partial<WPanelState>) => void;
   onTogglePanelOpen: (id: RightPanelTab) => void;
   onMovePanel: (id: RightPanelTab, zone: WPanelZone, slot?: WPanelGroupSlot) => void;
+  onFloatAllPanels: () => void;
   onResetDefaultLayout: () => void;
 }
 
@@ -69,30 +72,42 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
   onMoveToolbarToTrack,
   onMoveToolbarWithinTrack,
   onLockAllToolbars,
+  onFloatAllToolbars,
   onUpdatePanel,
   onTogglePanelOpen,
   onMovePanel,
+  onFloatAllPanels,
   onResetDefaultLayout,
 }) => {
   const [tab, setTab] = useState<'toolbars' | 'panels'>('toolbars');
 
-  if (!open) return null;
-
   const allToolbarsLocked = W_TOOLBAR_ORDER.every((id) => state.toolbars[id].locked);
 
   return (
-    <div
-      className="fixed inset-0 z-[150] bg-black/45 flex items-center justify-center p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Workspace Manager"
-        className="w-full max-w-2xl max-h-[82vh] rounded-lg border border-[var(--ws-border-strong)] bg-[var(--ws-surface)] text-[var(--ws-text)] shadow-2xl flex flex-col overflow-hidden"
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="ws-mgr-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-[150] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.div
+            key="ws-mgr-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Workspace Manager"
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 430, damping: 34, mass: 0.72 }}
+            className="w-full max-w-2xl max-h-[82vh] rounded-lg border border-[var(--ws-border-strong)] bg-[var(--ws-surface)] text-[var(--ws-text)] shadow-2xl flex flex-col overflow-hidden"
+          >
         {/* Header */}
         <header className="px-5 py-3.5 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -104,48 +119,82 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
               </p>
             </div>
           </div>
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.9 }}
             aria-label="Close Workspace Manager"
             onClick={onClose}
             className="p-1.5 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]"
           >
             <X className="w-4 h-4" />
-          </button>
+          </motion.button>
         </header>
 
         {/* Tab Strip */}
         <div className="px-5 py-2 border-b border-[var(--ws-border)] flex items-center justify-between gap-3 shrink-0 bg-[var(--ws-surface)]">
-          <div className="flex items-center gap-1 p-0.5 rounded-md bg-[var(--ws-header)] border border-[var(--ws-border)]">
+          <div className="relative flex items-center gap-1 p-0.5 rounded-md bg-[var(--ws-header)] border border-[var(--ws-border)]">
             <button
               type="button"
               onClick={() => setTab('toolbars')}
-              className={`px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
-                tab === 'toolbars' ? 'bg-sky-500 text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+              className={`relative px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
+                tab === 'toolbars' ? 'text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
               }`}
             >
-              Toolbars ({W_TOOLBAR_ORDER.length})
+              {tab === 'toolbars' && (
+                <motion.span
+                  layoutId="ws-mgr-tab-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+                  className="absolute inset-0 rounded-xs bg-sky-500 -z-0"
+                />
+              )}
+              <span className="relative z-10">Toolbars ({W_TOOLBAR_ORDER.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('panels')}
-              className={`px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
-                tab === 'panels' ? 'bg-sky-500 text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+              className={`relative px-3 py-1 text-xs font-medium rounded-xs transition-colors whitespace-nowrap ${
+                tab === 'panels' ? 'text-white' : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
               }`}
             >
-              Panels ({W_PANEL_CATALOG.length})
+              {tab === 'panels' && (
+                <motion.span
+                  layoutId="ws-mgr-tab-pill"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+                  className="absolute inset-0 rounded-xs bg-sky-500 -z-0"
+                />
+              )}
+              <span className="relative z-10">Panels ({W_PANEL_CATALOG.length})</span>
             </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {tab === 'toolbars' && (
+            {tab === 'toolbars' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onFloatAllToolbars}
+                  className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3 h-3 text-sky-400" />
+                  <span>Float All</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLockAllToolbars(!allToolbarsLocked)}
+                  className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
+                >
+                  {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
+                  <span>{allToolbarsLocked ? 'Unlock All' : 'Lock All'}</span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={() => onLockAllToolbars(!allToolbarsLocked)}
+                onClick={onFloatAllPanels}
                 className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
               >
-                {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
-                <span>{allToolbarsLocked ? 'Unlock All' : 'Lock All'}</span>
+                <ExternalLink className="w-3 h-3 text-sky-400" />
+                <span>Float All</span>
               </button>
             )}
             <button
@@ -187,9 +236,17 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="flex-1 overflow-y-auto p-4">
+          <AnimatePresence mode="wait" initial={false}>
           {tab === 'toolbars' ? (
-            <>
+            <motion.div
+              key="ws-mgr-tab-toolbars"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14 }}
+              className="space-y-2"
+            >
               <div className="px-2.5 py-1.5 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-header)]/40 text-[11px] text-[var(--ws-muted)]">
                 Tip: Drag any toolbar&apos;s <strong>···</strong> button to dock it before/after another toolbar, create a new row or column, or float freely.
               </div>
@@ -388,9 +445,16 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                 </div>
                 );
               })}
-            </>
+            </motion.div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <motion.div
+              key="ws-mgr-tab-panels"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14 }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+            >
               {W_PANEL_CATALOG.map((entry) => {
                 const p = state.panels[entry.id];
                 return (
@@ -422,20 +486,29 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <div className="flex items-center gap-1">
-                        {(['left', 'right', 'floating'] as WPanelZone[]).map((z) => (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(
+                          [
+                            { zone: 'left', label: 'Left', icon: PanelLeft },
+                            { zone: 'right', label: 'Right', icon: PanelRight },
+                            { zone: 'top', label: 'Top', icon: PanelTop },
+                            { zone: 'bottom', label: 'Bottom', icon: PanelBottom },
+                            { zone: 'floating', label: 'Float', icon: ExternalLink },
+                          ] as Array<{ zone: WPanelZone; label: string; icon: React.FC<{ className?: string }> }>
+                        ).map(({ zone, label, icon: Icon }) => (
                           <button
-                            key={z}
+                            key={zone}
                             type="button"
                             disabled={p.locked}
-                            onClick={() => onMovePanel(entry.id, z, 'primary')}
-                            className={`px-1.5 py-0.5 rounded-xs border capitalize disabled:opacity-35 ${
-                              p.open && p.zone === z
+                            onClick={() => onMovePanel(entry.id, zone, 'primary')}
+                            className={`px-1.5 py-0.5 rounded-xs border flex items-center gap-1 disabled:opacity-35 ${
+                              p.open && p.zone === zone
                                 ? 'bg-sky-500/20 border-sky-500/50 text-sky-400'
                                 : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)]'
                             }`}
                           >
-                            {z}
+                            <Icon className="w-2.5 h-2.5" />
+                            <span>{label}</span>
                           </button>
                         ))}
                       </div>
@@ -469,10 +542,13 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                   </div>
                 );
               })}
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

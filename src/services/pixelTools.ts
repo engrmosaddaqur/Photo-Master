@@ -1,5 +1,12 @@
 import { canvasToDataUrlAsync, loadImageElement } from './samplePhotos';
 import {
+  clusterBackgroundPaletteLab,
+  decontaminateAlphaEdges,
+  fastGuidedFilterGray,
+  labDeltaE,
+  srgbToLab as srgbToLabMatte,
+} from './highSpeedEngine';
+import {
   BezierAnchor,
   CropRect,
   GradientColorMode,
@@ -16,7 +23,9 @@ import {
 } from '../types/editor';
 
 /**
- * Pure RGBA buffer edge-seeded foreground/background segmentation.
+ * Multi-cue perceptual CIE Lab foreground/background segmentation with
+ * dominant border palette clustering, flood-connected adaptive ΔE BFS,
+ * fast guided-filter alpha matting, and edge color decontamination (defringe).
  */
 export function removeBackgroundBuffer(
   src: Uint8ClampedArray,
@@ -27,25 +36,32 @@ export function removeBackgroundBuffer(
   const d = new Uint8ClampedArray(src);
   if (w < 2 || h < 2) return d;
 
-  // Sample average border background color from 4 corners & edges
-  const samples: Array<[number, number, number]> = [];
-  const step = Math.max(4, Math.floor(Math.min(w, h) / 24));
-  for (let x = 0; x < w; x += step) {
-    const topIdx = x * 4;
-    const botIdx = ((h - 1) * w + x) * 4;
-    samples.push([d[topIdx], d[topIdx + 1], d[topIdx + 2]]);
-    samples.push([d[botIdx], d[botIdx + 1], d[botIdx + 2]]);
-  }
-  for (let y = 0; y < h; y += step) {
-    const leftIdx = y * w * 4;
-    const rightIdx = (y * w + (w - 1)) * 4;
-    samples.push([d[leftIdx], d[leftIdx + 1], d[leftIdx + 2]]);
-    samples.push([d[rightIdx], d[rightIdx + 1], d[rightIdx + 2]]);
+  // 1. Extract multi-tone border background clusters in perceptual CIE Lab space
+  const palette = clusterBackgroundPaletteLab(d, w, h, 5);
+  // Map RGB-ish tolerance (0..100, default 36) to perceptual Lab ΔE threshold (~10..55)
+  const labTol = Math.max(8, Math.min(60, tolerance * 0.62));
+  const pxCount = w * h;
+
+  const guideLum = new Float32Array(pxCount);
+  const bgDist = new Float32Array(pxCount);
+  for (let p = 0; p < pxCount; p++) {
+    const i = p * 4;
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    guideLum[p] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const lab = srgbToLabMatte(r, g, b);
+    let minD = Infinity;
+    for (let c = 0; c < palette.length; c++) {
+      const dist = labDeltaE(lab, palette[c]);
+      if (dist < minD) minD = dist;
+    }
+    bgDist[p] = minD;
   }
 
-  // BFS flood fill from all 4 image edges against nearest border sample color
-  const visited = new Uint8Array(w * h);
-  const queue = new Int32Array(w * h);
+  // 2. BFS flood fill from all 4 image edges using adaptive perceptual ΔE + center subject protection
+  const visited = new Uint8Array(pxCount);
+  const queue = new Int32Array(pxCount);
   let head = 0;
   let tail = 0;
 
@@ -53,28 +69,11 @@ export function removeBackgroundBuffer(
     if (x < 0 || x >= w || y < 0 || y >= h) return;
     const p = y * w + x;
     if (visited[p]) return;
-    const i = p * 4;
-    const r = d[i];
-    const g = d[i + 1];
-    const b = d[i + 2];
-
-    let minDist = 9999;
-    for (let s = 0; s < samples.length; s += 3) {
-      const dr = r - samples[s][0];
-      const dg = g - samples[s][1];
-      const db = b - samples[s][2];
-      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
-      if (dist < minDist) minDist = dist;
-      if (minDist < tolerance) break;
-    }
-
-    // Center subject protection bias
     const nx = x / w - 0.5;
     const ny = y / h - 0.5;
     const centerDist = Math.sqrt(nx * nx + ny * ny);
-    const adaptiveTol = centerDist < 0.28 ? tolerance * 0.68 : tolerance * 1.15;
-
-    if (minDist <= adaptiveTol) {
+    const adaptiveTol = centerDist < 0.28 ? labTol * 0.72 : labTol * 1.18;
+    if (bgDist[p] <= adaptiveTol) {
       visited[p] = 1;
       queue[tail++] = p;
     }
@@ -99,26 +98,36 @@ export function removeBackgroundBuffer(
     pushIfBg(x, y - 1);
   }
 
-  // Soft edge feathering for natural cutout edges
+  // 3. Build initial foreground alpha matte + refine narrow transition band with Fast Guided Filter
+  const rawAlpha = new Float32Array(pxCount);
+  for (let p = 0; p < pxCount; p++) {
+    rawAlpha[p] = visited[p] === 1 ? 0 : 1;
+  }
+  const guideRadius = Math.max(1, Math.min(4, Math.round(Math.min(w, h) / 48)));
+  const refined = w >= 8 && h >= 8
+    ? fastGuidedFilterGray(guideLum, rawAlpha, w, h, guideRadius, 0.004)
+    : rawAlpha;
+
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
+      const isEdgeBand =
+        (x > 0 && visited[p - 1] !== visited[p]) ||
+        (x < w - 1 && visited[p + 1] !== visited[p]) ||
+        (y > 0 && visited[p - w] !== visited[p]) ||
+        (y < h - 1 && visited[p + w] !== visited[p]);
+
       if (visited[p] === 1) {
-        d[p * 4 + 3] = 0;
-      } else {
-        let bgNeighbors = 0;
-        if (x > 0 && visited[p - 1]) bgNeighbors++;
-        if (x < w - 1 && visited[p + 1]) bgNeighbors++;
-        if (y > 0 && visited[p - w]) bgNeighbors++;
-        if (y < h - 1 && visited[p + w]) bgNeighbors++;
-        if (bgNeighbors > 0) {
-          d[p * 4 + 3] = Math.round(255 * (1 - bgNeighbors * 0.18));
-        }
+        d[p * 4 + 3] = isEdgeBand ? Math.round(Math.min(0.45, refined[p]) * 255) : 0;
+      } else if (isEdgeBand) {
+        const edgeA = Math.max(0.28, Math.min(1, refined[p] * 1.15));
+        d[p * 4 + 3] = Math.round(d[p * 4 + 3] * edgeA);
       }
     }
   }
 
-  return d;
+  // 4. Color decontamination (defringe halo removal on semi-transparent boundary pixels)
+  return decontaminateAlphaEdges(d, w, h, 0.68);
 }
 
 /**
@@ -140,6 +149,12 @@ export async function removeBackgroundOffline(
   ctx.drawImage(img, 0, 0, w, h);
 
   const imgData = ctx.getImageData(0, 0, w, h);
+  const { runExternalMattingIfAvailable } = await import('./localNeuralModels');
+  const neuralOut = await runExternalMattingIfAvailable(imgData.data, w, h);
+  if (neuralOut) {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(neuralOut), w, h), 0, 0);
+    return canvasToDataUrlAsync(canvas, 'image/png');
+  }
   const { removeBackgroundAsync } = await import('../preset-engine/workerClient');
   const processed = await removeBackgroundAsync(imgData.data, w, h, tolerance);
   ctx.putImageData(new ImageData(new Uint8ClampedArray(processed), w, h), 0, 0);

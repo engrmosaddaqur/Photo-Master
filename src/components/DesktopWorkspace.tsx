@@ -4,10 +4,9 @@ import {
   Clock,
   Columns2,
   Download,
-  FilePlus2,
-  FolderOpen,
   Grid3x3,
   History as HistoryIcon,
+  Home,
   Info,
   Layers,
   Lock,
@@ -18,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Ruler,
+  Search,
   Sliders,
   SlidersHorizontal,
   Sparkles,
@@ -39,7 +39,7 @@ import {
   Save,
   Eye,
 } from 'lucide-react';
-import { MotionConfig } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useEditor } from '../state/EditorContext';
 import { RightPanelTab } from '../types/editor';
 import { CanvasStage } from './CanvasStage';
@@ -54,10 +54,13 @@ import {
 import { SelectStudioModal, SelectStudioTab } from './SelectStudioModal';
 import { LayerEngineModal, LayerEngineTab } from './LayerEngineModal';
 import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
-import { BRAND_EMBLEM_URL, SAMPLE_PHOTOS } from '../services/samplePhotos';
+import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
+import { StartupScreen } from './StartupScreen';
 import {
+  PanelDropTarget,
   ToolbarDropTarget,
   WDockConfig,
+  WPanelDockedZone,
   WPanelGroupSlot,
   WPanelState,
   WPanelZone,
@@ -72,12 +75,15 @@ import {
   WorkspaceEngineState,
   applyToolbarDropTarget,
   applyWorkspacePreset,
-  clampToolbarFloatPos,
+  clampFullScreenToolbarPos,
   closePanelInState,
   compactToolbarDockTracks,
   createDefaultWorkspaceState,
   expandSinglePanelFromRail,
+  floatAllOpenPanels,
+  floatAllVisibleToolbars,
   getVisibleRightColumnPanels,
+  getWPanelLabel,
   groupToolbarsIntoTracks,
   loadWorkspaceState,
   movePanelToZone,
@@ -91,7 +97,7 @@ import {
   toggleStackPanelInRail,
 } from '../workspace/workspaceEngine';
 import { ActiveToolbarDrag, StudioToolbarRenderer } from '../workspace/ToolbarSystem';
-import { DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
+import { ActivePanelDrag, DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
 import { WorkspaceManager } from '../workspace/WorkspaceManager';
 import { PdfRibbonBar, RibbonStudioCallbacks } from '../workspace/PdfRibbonBar';
 import { CommandBar, WorkspaceCommandEntry } from '../workspace/CommandBar';
@@ -141,6 +147,8 @@ export const DesktopWorkspace: React.FC = () => {
   const [openMenu, setOpenMenu] = useState<TopMenuKey>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [activeToolbarDrag, setActiveToolbarDrag] = useState<ActiveToolbarDrag | null>(null);
+  const [activePanelDrag, setActivePanelDrag] = useState<ActivePanelDrag | null>(null);
+  const [floatingZOrder, setFloatingZOrder] = useState<string[]>([]);
   const [activePreset, setActivePreset] = useState<WWorkspacePresetId>(() => {
     try {
       const saved = window.localStorage.getItem(ACTIVE_PRESET_KEY) as WWorkspacePresetId | null;
@@ -312,6 +320,30 @@ export const DesktopWorkspace: React.FC = () => {
     setWs((prev) => moveToolbarWithinTrack(prev, id, delta));
   }, []);
 
+  const bringFloatingToFront = useCallback((key: string) => {
+    setFloatingZOrder((prev) => {
+      if (prev[prev.length - 1] === key) return prev;
+      return [...prev.filter((k) => k !== key), key];
+    });
+  }, []);
+
+  const getFloatingZ = useCallback(
+    (key: string) => {
+      const idx = floatingZOrder.indexOf(key);
+      return Math.min(99, 70 + (idx === -1 ? 0 : idx + 1));
+    },
+    [floatingZOrder]
+  );
+
+  const dockKeyFor = (side: WPanelDockedZone): 'leftDock' | 'rightDock' | 'topDock' | 'bottomDock' =>
+    side === 'left'
+      ? 'leftDock'
+      : side === 'right'
+        ? 'rightDock'
+        : side === 'top'
+          ? 'topDock'
+          : 'bottomDock';
+
   const handleCommitToolbarDrag = useCallback(
     (
       sourceId: WToolbarId,
@@ -322,7 +354,8 @@ export const DesktopWorkspace: React.FC = () => {
         setWs((prev) => applyToolbarDropTarget(prev, sourceId, target));
         ed.showToast(`${W_TOOLBAR_META[sourceId].shortLabel} → ${target.label}`);
       } else {
-        const pos = clampToolbarFloatPos(cursor.x - 24, cursor.y - 14);
+        const pos = clampFullScreenToolbarPos(cursor.x - 24, cursor.y - 14);
+        bringFloatingToFront(`tb:${sourceId}`);
         setWs((prev) => {
           const source = prev.toolbars[sourceId];
           if (!source || source.locked) return prev;
@@ -342,8 +375,18 @@ export const DesktopWorkspace: React.FC = () => {
         });
       }
     },
-    [ed]
+    [ed, bringFloatingToFront]
   );
+
+  const handleFloatAllToolbars = useCallback(() => {
+    setWs((prev) => floatAllVisibleToolbars(prev));
+    ed.showToast('All unlocked visible toolbars floated');
+  }, [ed]);
+
+  const handleFloatAllPanels = useCallback(() => {
+    setWs((prev) => floatAllOpenPanels(prev));
+    ed.showToast('All unlocked open panels floated');
+  }, [ed]);
 
   const lockAllToolbars = useCallback((locked: boolean) => {
     setWs((prev) => {
@@ -367,9 +410,43 @@ export const DesktopWorkspace: React.FC = () => {
     }));
   }, []);
 
-  const movePanel = useCallback((id: RightPanelTab, zone: WPanelZone, slot: WPanelGroupSlot = 'primary') => {
-    setWs((prev) => movePanelToZone(prev, id, zone, slot));
-  }, []);
+  const movePanel = useCallback(
+    (
+      id: RightPanelTab,
+      zone: WPanelZone,
+      slot: WPanelGroupSlot = 'primary',
+      floatPos?: { x: number; y: number }
+    ) => {
+      if (zone === 'floating') {
+        bringFloatingToFront(`panel:${id}`);
+      }
+      setWs((prev) => movePanelToZone(prev, id, zone, slot, false, floatPos));
+    },
+    [bringFloatingToFront]
+  );
+
+  const handleCommitPanelDrag = useCallback(
+    (
+      panelId: RightPanelTab,
+      target: PanelDropTarget | null,
+      cursor: { x: number; y: number }
+    ) => {
+      const label = getWPanelLabel(panelId);
+      if (target) {
+        setWs((prev) => movePanelToZone(prev, panelId, target.zone, 'primary'));
+        ed.showToast(`${label} → ${target.label}`);
+      } else {
+        bringFloatingToFront(`panel:${panelId}`);
+        setWs((prev) =>
+          movePanelToZone(prev, panelId, 'floating', 'primary', false, {
+            x: cursor.x - 140,
+            y: cursor.y - 16,
+          })
+        );
+      }
+    },
+    [ed, bringFloatingToFront]
+  );
 
   const closePanel = useCallback((id: RightPanelTab) => {
     setWs((prev) => closePanelInState(prev, id));
@@ -379,11 +456,14 @@ export const DesktopWorkspace: React.FC = () => {
     setWs((prev) => {
       const p = prev.panels[id];
       if (!p) return prev;
-      if (p.open && (
-        (p.zone === 'right' && (prev.rightDock.activePrimary === id || (prev.rightDock.splitActive && prev.rightDock.activeSecondary === id))) ||
-        (p.zone === 'left' && (prev.leftDock.activePrimary === id || (prev.leftDock.splitActive && prev.leftDock.activeSecondary === id))) ||
-        p.zone === 'floating'
-      )) {
+      const isDockActive = (zone: WPanelDockedZone) => {
+        const d = prev[dockKeyFor(zone)];
+        return d.activePrimary === id || (d.splitActive && d.activeSecondary === id);
+      };
+      if (
+        p.open &&
+        ((p.zone !== 'floating' && isDockActive(p.zone)) || p.zone === 'floating')
+      ) {
         return closePanelInState(prev, id);
       }
       return openPanelInState(prev, id);
@@ -408,9 +488,9 @@ export const DesktopWorkspace: React.FC = () => {
 
   const visibleRightColumnIds = useMemo(() => getVisibleRightColumnPanels(ws), [ws]);
 
-  const selectDockTab = useCallback((side: 'left' | 'right', slot: WPanelGroupSlot, tabId: RightPanelTab) => {
+  const selectDockTab = useCallback((side: WPanelDockedZone, slot: WPanelGroupSlot, tabId: RightPanelTab) => {
     setWs((prev) => {
-      const key = side === 'left' ? 'leftDock' : 'rightDock';
+      const key = dockKeyFor(side);
       return {
         ...prev,
         [key]: {
@@ -422,9 +502,9 @@ export const DesktopWorkspace: React.FC = () => {
     });
   }, []);
 
-  const updateDock = useCallback((side: 'left' | 'right', patch: Partial<WDockConfig>) => {
+  const updateDock = useCallback((side: WPanelDockedZone, patch: Partial<WDockConfig>) => {
     setWs((prev) => {
-      const key = side === 'left' ? 'leftDock' : 'rightDock';
+      const key = dockKeyFor(side);
       return {
         ...prev,
         [key]: { ...prev[key], ...patch },
@@ -432,7 +512,7 @@ export const DesktopWorkspace: React.FC = () => {
     });
   }, []);
 
-  const toggleSplitDock = useCallback((side: 'left' | 'right', panelId?: RightPanelTab) => {
+  const toggleSplitDock = useCallback((side: WPanelDockedZone, panelId?: RightPanelTab) => {
     setWs((prev) => toggleSplitForDock(prev, side, panelId));
   }, []);
 
@@ -441,7 +521,7 @@ export const DesktopWorkspace: React.FC = () => {
   }, []);
 
   const reorderTab = useCallback(
-    (side: 'left' | 'right', slot: WPanelGroupSlot, fromId: RightPanelTab, toId: RightPanelTab) => {
+    (side: WPanelDockedZone, slot: WPanelGroupSlot, fromId: RightPanelTab, toId: RightPanelTab) => {
       setWs((prev) => reorderPanelTabOrder(prev, side, slot, fromId, toId));
     },
     []
@@ -506,7 +586,7 @@ export const DesktopWorkspace: React.FC = () => {
         return;
       }
 
-      // Alt+1..5 toggles individual toolbars independently
+      // Alt+1..9 toggles individual universal Photoshop toolbars independently
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const matchedId = W_TOOLBAR_ORDER.find((id) => W_TOOLBAR_META[id].shortcutKey === e.key);
         if (matchedId) {
@@ -687,51 +767,65 @@ export const DesktopWorkspace: React.FC = () => {
   );
 
   const isPresentation = layoutViewMode === 'presentation';
+  const showStartup = !isPresentation && (!activeDoc || ed.showHomeScreen);
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
-      {/* 1. TITLE BAR (Logo, Name, Doc Name + Format, Save Indicator, Preset Selector, Profile, Quick Settings, Fullscreen, Export) */}
+    <div className="h-[100dvh] w-full max-w-[100vw] overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
+      {/* 1. TITLE BAR (fit-to-screen; collapses labels to icons on smaller viewports) */}
       {!isPresentation && (
-        <header className="h-10 px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-3 shrink-0 z-40">
+        <header className="h-10 px-2 sm:px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 shrink-0 z-[65] overflow-hidden">
           {/* Left: Brand & Active Document Status */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
+            {activeDoc && !ed.showHomeScreen && (
+              <button
+                type="button"
+                aria-label="Open Startup Screen"
+                title="Startup Screen (Recent & Templates)"
+                onClick={() => ed.setShowHomeScreen(true)}
+                className="h-6 w-6 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-sky-400 flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Home className="w-3.5 h-3.5" />
+              </button>
+            )}
             <img
               src={BRAND_EMBLEM_URL}
               alt="Photo Master"
               className="w-6 h-6 rounded-sm object-cover shrink-0"
             />
-            <span className="font-display text-xs font-semibold tracking-tight whitespace-nowrap shrink-0">
+            <span className="hidden sm:inline font-display text-xs font-semibold tracking-tight whitespace-nowrap shrink-0">
               PHOTO MASTER
             </span>
-            <span className="text-[10px] text-[var(--ws-muted)] font-mono-nums shrink-0">v1.0</span>
-            {activeDoc && (
+            <span className="hidden xl:inline text-[10px] text-[var(--ws-muted)] font-mono-nums shrink-0">v1.0</span>
+            {activeDoc && !ed.showHomeScreen && (
               <>
-                <span aria-hidden="true" className="text-[var(--ws-border-strong)] shrink-0">|</span>
-                <span className="text-[11px] font-medium truncate max-w-52">{activeDoc.name}</span>
-                <span className="px-1.5 py-0.5 rounded-xs bg-sky-500/15 text-sky-400 text-[9px] font-semibold font-mono-nums shrink-0">
+                <span aria-hidden="true" className="hidden md:inline text-[var(--ws-border-strong)] shrink-0">|</span>
+                <span className="hidden md:inline text-[11px] font-medium truncate min-w-0 max-w-52">{activeDoc.name}</span>
+                <span className="hidden lg:inline-flex px-1.5 py-0.5 rounded-xs bg-sky-500/15 text-sky-400 text-[9px] font-semibold font-mono-nums shrink-0">
                   {activeDocFormat}
                 </span>
                 <span
                   title={activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved changes' : 'Saved'}
-                  className={`flex items-center gap-1 text-[10px] whitespace-nowrap shrink-0 ${
+                  className={`hidden md:inline-flex items-center gap-1 text-[10px] whitespace-nowrap shrink-0 ${
                     activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'text-amber-400' : 'text-emerald-400'
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
-                  {activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved' : 'Saved'}
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                  <span className="hidden xl:inline">
+                    {activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved' : 'Saved'}
+                  </span>
                 </span>
               </>
             )}
           </div>
 
           {/* Right: Workspace Selector, User Profile, Quick Settings, Window Controls, Export */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <select
               aria-label="Workspace Preset"
               value={activePreset}
               onChange={(e) => handleApplyPreset(e.target.value as WWorkspacePresetId)}
-              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[11px] text-[var(--ws-text)] outline-none hover:border-sky-500/60"
+              className="hidden sm:block h-6 px-1.5 max-w-[132px] lg:max-w-none rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[11px] text-[var(--ws-text)] outline-none hover:border-sky-500/60"
             >
               {W_WORKSPACE_PRESETS.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -741,12 +835,13 @@ export const DesktopWorkspace: React.FC = () => {
             </select>
             <button
               type="button"
+              aria-label="Developer Profile"
               title="Developer Profile: Mosaddaq"
               onClick={() => ed.setAboutModalOpen(true)}
-              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="hidden sm:flex h-6 px-1.5 xl:px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] text-[var(--ws-muted)] hover:text-[var(--ws-text)] items-center gap-1 whitespace-nowrap shrink-0"
             >
               <User className="w-3 h-3 text-sky-400" />
-              <span>Mosaddaq</span>
+              <span className="hidden xl:inline">Mosaddaq</span>
             </button>
             <button
               type="button"
@@ -762,10 +857,10 @@ export const DesktopWorkspace: React.FC = () => {
               title="Customize Toolbars & Panels"
               aria-label="Customize Workspace"
               onClick={() => setManagerOpen(true)}
-              className="h-6 px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="h-6 px-1.5 lg:px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="w-3 h-3" />
-              <span>Workspace</span>
+              <span className="hidden lg:inline">Workspace</span>
             </button>
             <button
               type="button"
@@ -778,38 +873,49 @@ export const DesktopWorkspace: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-label="Export"
+              title="Export Image (Ctrl+E)"
               disabled={!activeDoc}
               onClick={() => ed.setExportModalOpen(true)}
-              className="h-6 px-2.5 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+              className="h-6 px-1.5 md:px-2.5 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
             >
               <Download className="w-3 h-3" />
-              <span>Export</span>
+              <span className="hidden md:inline">Export</span>
             </button>
           </div>
         </header>
       )}
 
-      {/* 2. MAIN MENU BAR (10 PDF Menus: File, Edit, Image, Select, Layer, Effects, Colors, View, Window, Help) */}
+      {/* 2. MAIN MENU BAR (10 PDF Menus — horizontally scrollable inside screen without clipping dropdowns) */}
       {!isPresentation && (
         <nav
           aria-label="Main Menu Bar"
-          className="h-7 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex items-center justify-between gap-2 shrink-0 z-30"
+          className="h-7 px-1.5 sm:px-2 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex items-center justify-between gap-2 shrink-0 z-[60]"
         >
-          <div ref={menuContainerRef} className="relative flex items-center gap-0.5 min-w-0">
-            {renderMenuButton('file', 'File')}
-            {renderMenuButton('edit', 'Edit')}
-            {renderMenuButton('image', 'Image')}
-            {renderMenuButton('select', 'Select')}
-            {renderMenuButton('layer', 'Layer')}
-            {renderMenuButton('effects', 'Effects')}
-            {renderMenuButton('colors', 'Colors')}
-            {renderMenuButton('view', 'View')}
-            {renderMenuButton('window', 'Window')}
-            {renderMenuButton('help', 'Help')}
+          <div ref={menuContainerRef} className="relative flex-1 min-w-0">
+            <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {renderMenuButton('file', 'File')}
+              {renderMenuButton('edit', 'Edit')}
+              {renderMenuButton('image', 'Image')}
+              {renderMenuButton('select', 'Select')}
+              {renderMenuButton('layer', 'Layer')}
+              {renderMenuButton('effects', 'Effects')}
+              {renderMenuButton('colors', 'Colors')}
+              {renderMenuButton('view', 'View')}
+              {renderMenuButton('window', 'Window')}
+              {renderMenuButton('help', 'Help')}
+            </div>
 
+            <AnimatePresence>
             {openMenu && (
-              <div
+              <motion.div
+                key={`top-menu-${openMenu}`}
                 role="menu"
+                initial={{ opacity: 0, y: -4, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }}
+                style={{ transformOrigin: 'top left' }}
                 className="absolute top-full left-0 mt-1 z-[160] w-64 rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1.5 text-xs space-y-0.5"
               >
                 {openMenu === 'file' && (
@@ -1087,6 +1193,14 @@ export const DesktopWorkspace: React.FC = () => {
                       })}
                     </div>
                     <div className="my-1 border-t border-[var(--ws-border)]" />
+                    <button type="button" role="menuitem" onClick={() => { handleFloatAllToolbars(); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      <Columns2 className="w-3 h-3 text-sky-400" />
+                      <span>Float All Toolbars</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { handleFloatAllPanels(); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      <Layers className="w-3 h-3 text-sky-400" />
+                      <span>Float All Panels</span>
+                    </button>
                     <button type="button" role="menuitem" onClick={() => { lockAllToolbars(!allToolbarsLocked); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
                       <span className="flex items-center gap-2">
                         {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
@@ -1113,35 +1227,39 @@ export const DesktopWorkspace: React.FC = () => {
                     </button>
                   </>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10px] text-[var(--ws-muted)] shrink-0">
+          <div className="flex items-center gap-1 text-[10px] text-[var(--ws-muted)] shrink-0">
             <button
               type="button"
+              aria-label="Universal Search"
               onClick={() => { setCommandBarVisible(true); setTimeout(() => commandInputRef.current?.focus(), 0); }}
-              className="px-1.5 py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1 font-mono-nums"
+              className="p-1 md:px-1.5 md:py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1 font-mono-nums whitespace-nowrap shrink-0"
               title="Universal Search & Commands (Ctrl+K)"
             >
-              <span>Search</span>
-              <span className="px-1 rounded-xs border border-[var(--ws-border)] text-[9px]">Ctrl+K</span>
+              <Search className="w-3 h-3" />
+              <span className="hidden md:inline">Search</span>
+              <span className="hidden lg:inline px-1 rounded-xs border border-[var(--ws-border)] text-[9px]">Ctrl+K</span>
             </button>
             <button
               type="button"
+              aria-label="Save Layout"
               onClick={handleSaveCustomPreset}
               title="Save current layout as Custom Workspace"
-              className="px-1.5 py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1"
+              className="p-1 lg:px-1.5 lg:py-0.5 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Save className="w-3 h-3" />
-              <span>Save Layout</span>
+              <span className="hidden lg:inline">Save Layout</span>
             </button>
             <button
               type="button"
               aria-label="Reset Default Layout"
               title="Reset Default Layout (Alt+Shift+0)"
               onClick={resetDefaultLayout}
-              className="p-1 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)]"
+              className="p-1 rounded-xs hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] shrink-0"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
@@ -1152,439 +1270,519 @@ export const DesktopWorkspace: React.FC = () => {
       {/* 3. CATEGORY-BASED RIBBON TAB & RIBBON TOOLBAR (11 PDF Tabs) */}
       <PdfRibbonBar
         callbacks={ribbonCallbacks}
-        visible={!isPresentation && ribbonVisible}
+        visible={!isPresentation && !showStartup && ribbonVisible}
         collapsed={ribbonCollapsed}
         onToggleCollapsed={() => setRibbonCollapsed((c) => !c)}
       />
 
-      {/* 4. STANDARD / TOP DOCKED TOOLBARS (share any row side-by-side) */}
-      {!isPresentation && topTracks.length > 0 && (
-        <div
-          data-toolbar-dock-zone="top"
-          className="px-1 py-1 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
-        >
-          {topTracks.map((row, rowIdx) => (
-            <div
-              key={rowIdx}
-              data-toolbar-track={rowIdx}
-              className="flex flex-row flex-wrap items-center gap-1 min-h-7"
-            >
-              {row.map((tb, orderIdx) => (
-                <StudioToolbarRenderer
-                  key={tb.id}
-                  state={tb}
-                  trackIndex={rowIdx}
-                  trackCount={topTracks.length}
-                  orderIndex={orderIdx}
-                  orderCount={row.length}
-                  isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
-                  onUpdate={updateToolbar}
-                  onResetToolbar={resetToolbar}
-                  onMoveToTrack={handleMoveToolbarToTrack}
-                  onMoveWithinTrack={handleMoveToolbarWithinTrack}
-                  onDragStateChange={setActiveToolbarDrag}
-                  onCommitToolbarDrag={handleCommitToolbarDrag}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 5. OPEN DOCUMENT TABS */}
-      {!isPresentation && ed.documents.length > 0 && (
-        <div className="h-8 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-1 overflow-x-auto shrink-0">
-          {ed.documents.map((doc) => {
-            const isActive = activeDoc?.id === doc.id;
-            return (
-              <div
-                key={doc.id}
-                onClick={() => ed.setActiveDocId(doc.id)}
-                className={`h-6 px-2.5 rounded-xs flex items-center gap-2 text-[11px] font-medium cursor-pointer shrink-0 transition-colors ${
-                  isActive
-                    ? 'bg-[var(--ws-surface)] text-[var(--ws-text)] border border-[var(--ws-border)]'
-                    : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-                }`}
-              >
-                <span className="max-w-44 truncate">{doc.name}</span>
-                <button
-                  type="button"
-                  aria-label={`Close ${doc.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    ed.closeDocument(doc.id);
-                  }}
-                  className="p-0.5 rounded-xs hover:bg-rose-500/20 hover:text-rose-400"
-                >
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            title="New Document (Ctrl+N)"
-            onClick={() => ed.setNewDocModalOpen(true)}
-            className="h-6 px-1.5 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] flex items-center shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* 6. MAIN WORKSPACE AREA */}
-      <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* LEFT DOCKED TOOLBARS (share any column top-to-bottom) */}
-        {!isPresentation && leftTracks.length > 0 && (
-          <div
-            data-toolbar-dock-zone="left"
-            className="p-0.5 gap-0.5 border-r border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {leftTracks.map((col, colIdx) => (
-              <div
-                key={colIdx}
-                data-toolbar-track={colIdx}
-                className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
-              >
-                {col.map((tb, orderIdx) => (
-                  <StudioToolbarRenderer
-                    key={tb.id}
-                    state={tb}
-                    trackIndex={colIdx}
-                    trackCount={leftTracks.length}
-                    orderIndex={orderIdx}
-                    orderCount={col.length}
-                    isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
-                    onUpdate={updateToolbar}
-                    onResetToolbar={resetToolbar}
-                    onMoveToTrack={handleMoveToolbarToTrack}
-                    onMoveWithinTrack={handleMoveToolbarWithinTrack}
-                    onDragStateChange={setActiveToolbarDrag}
-                    onCommitToolbarDrag={handleCommitToolbarDrag}
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* LEFT DOCKABLE PANELS */}
-        {!isPresentation && (
-          <DockPanelRegion
-            side="left"
-            dock={ws.leftDock}
-            panels={ws.panels}
-            onSelectTab={selectDockTab}
-            onUpdateDock={updateDock}
-            onUpdatePanel={updatePanel}
-            onMovePanel={movePanel}
-            onToggleSplit={toggleSplitDock}
-            onReorderTab={reorderTab}
-            onClosePanel={closePanel}
-            onResetLayout={resetDefaultLayout}
-          />
-        )}
-
-        {/* CENTER CANVAS VIEWPORT */}
-        <main
-          data-ws-canvas-stage="true"
-          onMouseMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relX = Math.round(e.clientX - rect.left);
-            const relY = Math.round(e.clientY - rect.top);
-            setCursorCoords({ x: relX, y: relY });
-          }}
-          onMouseLeave={() => setCursorCoords(null)}
-          className="flex-1 min-w-0 min-h-0 relative overflow-hidden bg-[var(--ws-canvas)] flex flex-col"
-        >
-          {activeDoc ? (
-            <CanvasStage />
-          ) : (
-            <div className="flex-1 overflow-y-auto p-8 flex flex-col items-center justify-center gap-6">
-              <div className="max-w-xl w-full text-center space-y-3">
-                <img
-                  src={BRAND_EMBLEM_URL}
-                  alt="Photo Master"
-                  className="w-16 h-16 mx-auto rounded-xl object-cover shadow-lg"
-                />
-                <h1 className="font-display text-2xl font-semibold tracking-tight">
-                  Photo Master Workspace
-                </h1>
-                <p className="text-sm text-[var(--ws-muted)]">
-                  Drag any toolbar or panel to dock left, dock right, split, stack into tab groups, or float freely.
-                </p>
-                <div className="pt-2 flex items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => openUniversalOpenDialog()}
-                    className="px-4 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-white text-xs font-medium flex items-center gap-2 transition-colors"
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                    <span>Open Image</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => ed.setNewDocModalOpen(true)}
-                    className="px-4 py-2 rounded-md border border-[var(--ws-border-strong)] hover:bg-[var(--ws-hover)] text-xs font-medium flex items-center gap-2 transition-colors"
-                  >
-                    <FilePlus2 className="w-4 h-4" />
-                    <span>New Canvas</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManagerOpen(true)}
-                    className="px-4 py-2 rounded-md border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-xs font-medium flex items-center gap-2 transition-colors"
-                  >
-                    <SlidersHorizontal className="w-4 h-4" />
-                    <span>Customize Workspace</span>
-                  </button>
-                </div>
-              </div>
-
-              {SAMPLE_PHOTOS.length > 0 && (
-                <div className="max-w-2xl w-full space-y-2.5">
-                  <div className="text-xs font-medium text-[var(--ws-muted)]">Sample Photos</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {SAMPLE_PHOTOS.slice(0, 4).map((sample) => (
+      {/* 4. MAIN WORKSPACE AREA — Startup Screen when no doc is open, else locked Canvas + overlay docks */}
+      {showStartup ? (
+        <StartupScreen onOpenWorkspaceManager={() => setManagerOpen(true)} />
+      ) : (
+      <div className="flex-1 min-h-0 flex flex-row relative overflow-hidden">
+        {/* LEFT COLUMN: Document Tabs + Top Toolbars + [Left Toolbars | Canvas ① + Panel Overlays | Right Toolbars] + Bottom Toolbars */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden">
+          {/* OPEN DOCUMENT TABS (static structural row right above Workspace ①) */}
+          {!isPresentation && ed.documents.length > 0 && (
+            <div className="h-8 px-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-1 overflow-x-auto shrink-0">
+              <AnimatePresence initial={false}>
+                {ed.documents.map((doc) => {
+                  const isActive = activeDoc?.id === doc.id;
+                  return (
+                    <motion.div
+                      key={doc.id}
+                      layout="position"
+                      initial={{ opacity: 0, scale: 0.92, x: -6 }}
+                      animate={{ opacity: 1, scale: 1, x: 0 }}
+                      exit={{ opacity: 0, scale: 0.9, x: -4 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.65 }}
+                      onClick={() => ed.setActiveDocId(doc.id)}
+                      className={`h-6 px-2.5 rounded-xs flex items-center gap-2 text-[11px] font-medium cursor-pointer shrink-0 transition-colors ${
+                        isActive
+                          ? 'bg-[var(--ws-surface)] text-[var(--ws-text)] border border-[var(--ws-border)] border-b-sky-500/70'
+                          : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+                      }`}
+                    >
+                      <span className="max-w-44 truncate">{doc.name}</span>
                       <button
-                        key={sample.id}
                         type="button"
-                        onClick={() => void ed.openSamplePhoto(sample.url, sample.name)}
-                        className="group rounded-md overflow-hidden border border-[var(--ws-border)] bg-[var(--ws-surface)] text-left hover:border-sky-500/70 transition-colors"
+                        aria-label={`Close ${doc.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          ed.closeDocument(doc.id);
+                        }}
+                        className="p-0.5 rounded-xs hover:bg-rose-500/20 hover:text-rose-400"
                       >
-                        <div className="aspect-[4/3] overflow-hidden bg-black/20">
-                          <img
-                            src={sample.url}
-                            alt={sample.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                          />
-                        </div>
-                        <div className="px-2 py-1.5 text-[11px] font-medium truncate">{sample.name}</div>
+                        <X className="w-2.5 h-2.5" />
                       </button>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+              <button
+                type="button"
+                title="New Document (Ctrl+N)"
+                onClick={() => ed.setNewDocModalOpen(true)}
+                className="h-6 px-1.5 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] flex items-center shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* TOP DOCKED TOOLBARS */}
+          {!isPresentation && (
+            <AnimatePresence initial={false}>
+              {topTracks.length > 0 && (
+                <motion.div
+                  key="dock-zone-top"
+                  data-toolbar-dock-zone="top"
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ type: 'spring', stiffness: 440, damping: 36, mass: 0.68 }}
+                  className="px-1 py-1 border-b border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0 relative z-10 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {topTracks.map((row, rowIdx) => (
+                    <div
+                      key={rowIdx}
+                      data-toolbar-track={rowIdx}
+                      className="flex flex-row flex-wrap items-center gap-1 min-h-7"
+                    >
+                      {row.map((tb, orderIdx) => (
+                        <StudioToolbarRenderer
+                          key={tb.id}
+                          state={tb}
+                          trackIndex={rowIdx}
+                          trackCount={topTracks.length}
+                          orderIndex={orderIdx}
+                          orderCount={row.length}
+                          isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
+                          onUpdate={updateToolbar}
+                          onResetToolbar={resetToolbar}
+                          onMoveToTrack={handleMoveToolbarToTrack}
+                          onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                          onDragStateChange={setActiveToolbarDrag}
+                          onCommitToolbarDrag={handleCommitToolbarDrag}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
+
+          {/* MIDDLE ROW: LEFT TOOLBARS | UNOBSTRUCTED CANVAS WORKSPACE ① + PANEL OVERLAYS | RIGHT TOOLBARS */}
+          <div className="flex-1 min-h-0 flex flex-row relative overflow-hidden">
+            {!isPresentation && (
+              <AnimatePresence initial={false}>
+                {leftTracks.length > 0 && (
+                  <motion.div
+                    key="dock-zone-left"
+                    data-toolbar-dock-zone="left"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -12 }}
+                    transition={{ type: 'spring', stiffness: 440, damping: 36, mass: 0.68 }}
+                    className="p-0.5 gap-0.5 border-r border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 relative z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {leftTracks.map((col, colIdx) => (
+                      <div
+                        key={colIdx}
+                        data-toolbar-track={colIdx}
+                        className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
+                      >
+                        {col.map((tb, orderIdx) => (
+                          <StudioToolbarRenderer
+                            key={tb.id}
+                            state={tb}
+                            trackIndex={colIdx}
+                            trackCount={leftTracks.length}
+                            orderIndex={orderIdx}
+                            orderCount={col.length}
+                            isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
+                            onUpdate={updateToolbar}
+                            onResetToolbar={resetToolbar}
+                            onMoveToTrack={handleMoveToolbarToTrack}
+                            onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                            onDragStateChange={setActiveToolbarDrag}
+                            onCommitToolbarDrag={handleCommitToolbarDrag}
+                          />
+                        ))}
+                      </div>
                     ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
+
+            {/* WORKSPACE AREA ①: UNOBSTRUCTED MAIN CANVAS STAGE + ZERO-SHIFT PANEL OVERLAY LAYER */}
+            <div className="flex-1 min-w-0 min-h-0 relative overflow-hidden flex flex-col">
+              <main
+                data-ws-canvas-stage="true"
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const relX = Math.round(e.clientX - rect.left);
+                  const relY = Math.round(e.clientY - rect.top);
+                  setCursorCoords({ x: relX, y: relY });
+                }}
+                onMouseLeave={() => setCursorCoords(null)}
+                className="flex-1 min-w-0 min-h-0 relative isolate z-0 overflow-hidden bg-[var(--ws-canvas)] flex flex-col"
+              >
+                {activeDoc && (
+                  <CanvasStage
+                    isFullScreen={isPresentation}
+                    onToggleFullScreen={() =>
+                      setLayoutViewMode((m) => (m === 'presentation' ? 'model' : 'presentation'))
+                    }
+                  />
+                )}
+
+                {/* SUBTLE 4-EDGE DOCK GUIDES WHILE DRAGGING A TOOLBAR OR PANEL */}
+                <AnimatePresence>
+                {(activeToolbarDrag || activePanelDrag) && (
+                  <motion.div
+                    key="dock-guides"
+                    aria-hidden="true"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className="pointer-events-none absolute inset-0 z-40"
+                  >
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-2 left-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
+                        activeToolbarDrag?.target?.dock === 'left' || activePanelDrag?.target?.zone === 'left'
+                          ? 'border-sky-400/80 bg-sky-500/15'
+                          : 'border-sky-500/30 bg-sky-500/5'
+                      }`}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-2 right-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
+                        activeToolbarDrag?.target?.dock === 'right' || activePanelDrag?.target?.zone === 'right'
+                          ? 'border-sky-400/80 bg-sky-500/15'
+                          : 'border-sky-500/30 bg-sky-500/5'
+                      }`}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
+                        activeToolbarDrag?.target?.dock === 'top' || activePanelDrag?.target?.zone === 'top'
+                          ? 'border-sky-400/80 bg-sky-500/15'
+                          : 'border-sky-500/30 bg-sky-500/5'
+                      }`}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute bottom-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
+                        activeToolbarDrag?.target?.dock === 'bottom' || activePanelDrag?.target?.zone === 'bottom'
+                          ? 'border-sky-400/80 bg-sky-500/15'
+                          : 'border-sky-500/30 bg-sky-500/5'
+                      }`}
+                    />
+                  </motion.div>
+                )}
+                </AnimatePresence>
+
+                {/* SHEET FRAME OVERLAY FOR LAYOUT 01 (A4 PORTRAIT) / LAYOUT 02 (LANDSCAPE) */}
+                <AnimatePresence>
+                {(layoutViewMode === 'layout-01' || layoutViewMode === 'layout-02') && (
+                  <motion.div
+                    key={layoutViewMode}
+                    aria-hidden="true"
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.98 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 32, mass: 0.8 }}
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center p-10 z-25"
+                  >
+                    <div
+                      className={`border-2 border-dashed border-sky-400/70 bg-white/[0.02] shadow-[0_0_0_9999px_rgba(0,0,0,0.28)] relative ${
+                        layoutViewMode === 'layout-01' ? 'h-full aspect-[210/297]' : 'w-full max-w-4xl aspect-[297/210]'
+                      }`}
+                    >
+                      <span className="absolute -top-5 left-0 text-[10px] font-mono-nums text-sky-300 whitespace-nowrap">
+                        {layoutViewMode === 'layout-01'
+                          ? 'Layout 01 · A4 Portrait (210 × 297 mm · 300 DPI)'
+                          : 'Layout 02 · A4 Landscape (297 × 210 mm · 300 DPI)'}
+                      </span>
+                    </div>
+                  </motion.div>
+                )}
+                </AnimatePresence>
+
+                {/* EXIT PRESENTATION OVERLAY */}
+                <AnimatePresence>
+                {isPresentation && (
+                  <motion.button
+                    key="exit-presentation"
+                    type="button"
+                    initial={{ opacity: 0, y: -8, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -8, scale: 0.95 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    onClick={() => setLayoutViewMode('model')}
+                    className="fixed top-3 right-3 z-[220] px-3 py-1.5 rounded-md bg-[var(--ws-menu)]/90 border border-[var(--ws-border-strong)] text-xs font-medium text-[var(--ws-text)] shadow-xl hover:bg-sky-500 hover:text-white flex items-center gap-1.5"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Exit Presentation</span>
+                  </motion.button>
+                )}
+                </AnimatePresence>
+              </main>
+
+              {/* ZERO-SHIFT DOCKABLE PANEL DRAWERS (overlay directly over Workspace ① so canvas & rulers never jump) */}
+              {!isPresentation && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col overflow-hidden">
+                  {/* TOP DOCKABLE PANELS */}
+                  <div className="pointer-events-none flex flex-col w-full shrink-0">
+                    <DockPanelRegion
+                      side="top"
+                      dock={ws.topDock}
+                      panels={ws.panels}
+                      onSelectTab={selectDockTab}
+                      onUpdateDock={updateDock}
+                      onUpdatePanel={updatePanel}
+                      onMovePanel={movePanel}
+                      onToggleSplit={toggleSplitDock}
+                      onReorderTab={reorderTab}
+                      onClosePanel={closePanel}
+                      onResetLayout={resetDefaultLayout}
+                      onPanelDragStateChange={setActivePanelDrag}
+                      onCommitPanelDrag={handleCommitPanelDrag}
+                    />
+                  </div>
+
+                  <div className="flex-1 min-h-0 flex flex-row relative overflow-hidden">
+                    {/* LEFT DOCKABLE PANELS */}
+                    <div className="pointer-events-none flex min-h-0 shrink-0">
+                      <DockPanelRegion
+                        side="left"
+                        dock={ws.leftDock}
+                        panels={ws.panels}
+                        onSelectTab={selectDockTab}
+                        onUpdateDock={updateDock}
+                        onUpdatePanel={updatePanel}
+                        onMovePanel={movePanel}
+                        onToggleSplit={toggleSplitDock}
+                        onReorderTab={reorderTab}
+                        onClosePanel={closePanel}
+                        onResetLayout={resetDefaultLayout}
+                        onPanelDragStateChange={setActivePanelDrag}
+                        onCommitPanelDrag={handleCommitPanelDrag}
+                      />
+                    </div>
+
+                    {/* Center pass-through spacer keeps canvas clicks & drags unobstructed */}
+                    <div className="flex-1 min-w-0 pointer-events-none" />
+
+                    {/* RIGHT DOCKABLE PANELS */}
+                    <div className="pointer-events-none flex min-h-0 shrink-0">
+                      <DockPanelRegion
+                        side="right"
+                        dock={ws.rightDock}
+                        panels={ws.panels}
+                        onSelectTab={selectDockTab}
+                        onUpdateDock={updateDock}
+                        onUpdatePanel={updatePanel}
+                        onMovePanel={movePanel}
+                        onToggleSplit={toggleSplitDock}
+                        onReorderTab={reorderTab}
+                        onClosePanel={closePanel}
+                        onResetLayout={resetDefaultLayout}
+                        onPanelDragStateChange={setActivePanelDrag}
+                        onCommitPanelDrag={handleCommitPanelDrag}
+                      />
+                    </div>
+                  </div>
+
+                  {/* BOTTOM DOCKABLE PANELS */}
+                  <div className="pointer-events-none flex flex-col w-full shrink-0">
+                    <DockPanelRegion
+                      side="bottom"
+                      dock={ws.bottomDock}
+                      panels={ws.panels}
+                      onSelectTab={selectDockTab}
+                      onUpdateDock={updateDock}
+                      onUpdatePanel={updatePanel}
+                      onMovePanel={movePanel}
+                      onToggleSplit={toggleSplitDock}
+                      onReorderTab={reorderTab}
+                      onClosePanel={closePanel}
+                      onResetLayout={resetDefaultLayout}
+                      onPanelDragStateChange={setActivePanelDrag}
+                      onCommitPanelDrag={handleCommitPanelDrag}
+                    />
                   </div>
                 </div>
               )}
             </div>
-          )}
 
-          {/* SUBTLE 4-EDGE DOCK GUIDES WHILE DRAGGING A TOOLBAR */}
-          {activeToolbarDrag && (
-            <>
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute top-2 left-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
-                  activeToolbarDrag.target?.dock === 'left'
-                    ? 'border-sky-400/80 bg-sky-500/15'
-                    : 'border-sky-500/30 bg-sky-500/5'
-                }`}
-              />
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute top-2 right-2 bottom-2 w-10 rounded-md border border-dashed transition-colors ${
-                  activeToolbarDrag.target?.dock === 'right'
-                    ? 'border-sky-400/80 bg-sky-500/15'
-                    : 'border-sky-500/30 bg-sky-500/5'
-                }`}
-              />
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute top-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
-                  activeToolbarDrag.target?.dock === 'top'
-                    ? 'border-sky-400/80 bg-sky-500/15'
-                    : 'border-sky-500/30 bg-sky-500/5'
-                }`}
-              />
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute bottom-2 left-14 right-14 h-8 rounded-md border border-dashed transition-colors ${
-                  activeToolbarDrag.target?.dock === 'bottom'
-                    ? 'border-sky-400/80 bg-sky-500/15'
-                    : 'border-sky-500/30 bg-sky-500/5'
-                }`}
-              />
-            </>
-          )}
-          {/* SHEET FRAME OVERLAY FOR LAYOUT 01 (A4 PORTRAIT) / LAYOUT 02 (LANDSCAPE) */}
-          {(layoutViewMode === 'layout-01' || layoutViewMode === 'layout-02') && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 z-20"
-            >
-              <div
-                className={`border-2 border-dashed border-sky-400/70 bg-white/[0.02] shadow-[0_0_0_9999px_rgba(0,0,0,0.28)] relative ${
-                  layoutViewMode === 'layout-01' ? 'h-full aspect-[210/297]' : 'w-full max-w-4xl aspect-[297/210]'
-                }`}
+            {/* RIGHT DOCKED TOOLBARS */}
+            {!isPresentation && (
+              <AnimatePresence initial={false}>
+                {rightTracks.length > 0 && (
+                  <motion.div
+                    key="dock-zone-right"
+                    data-toolbar-dock-zone="right"
+                    initial={{ opacity: 0, x: 12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ type: 'spring', stiffness: 440, damping: 36, mass: 0.68 }}
+                    className="p-0.5 gap-0.5 border-l border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 relative z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {rightTracks.map((col, colIdx) => (
+                      <div
+                        key={colIdx}
+                        data-toolbar-track={colIdx}
+                        className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
+                      >
+                        {col.map((tb, orderIdx) => (
+                          <StudioToolbarRenderer
+                            key={tb.id}
+                            state={tb}
+                            trackIndex={colIdx}
+                            trackCount={rightTracks.length}
+                            orderIndex={orderIdx}
+                            orderCount={col.length}
+                            isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
+                            onUpdate={updateToolbar}
+                            onResetToolbar={resetToolbar}
+                            onMoveToTrack={handleMoveToolbarToTrack}
+                            onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                            onDragStateChange={setActiveToolbarDrag}
+                            onCommitToolbarDrag={handleCommitToolbarDrag}
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
+            {/* RIGHT SLIM PANEL ICON RAIL (aligned to exact same top & bottom level as left side toolbar) */}
+            {!isPresentation && (
+              <aside
+                aria-label="Panel Quick Access Rail"
+                className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-0.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0 relative z-20"
               >
-                <span className="absolute -top-5 left-0 text-[10px] font-mono-nums text-sky-300 whitespace-nowrap">
-                  {layoutViewMode === 'layout-01'
-                    ? 'Layout 01 · A4 Portrait (210 × 297 mm · 300 DPI)'
-                    : 'Layout 02 · A4 Landscape (297 × 210 mm · 300 DPI)'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* EXIT PRESENTATION OVERLAY */}
-          {isPresentation && (
-            <button
-              type="button"
-              onClick={() => setLayoutViewMode('model')}
-              className="fixed top-3 right-3 z-[220] px-3 py-1.5 rounded-md bg-[var(--ws-menu)]/90 border border-[var(--ws-border-strong)] text-xs font-medium text-[var(--ws-text)] shadow-xl hover:bg-sky-500 hover:text-white flex items-center gap-1.5"
-            >
-              <Minimize2 className="w-3.5 h-3.5" />
-              <span>Exit Presentation</span>
-            </button>
-          )}
-        </main>
-
-        {/* RIGHT DOCKABLE PANELS */}
-        {!isPresentation && (
-          <DockPanelRegion
-            side="right"
-            dock={ws.rightDock}
-            panels={ws.panels}
-            onSelectTab={selectDockTab}
-            onUpdateDock={updateDock}
-            onUpdatePanel={updatePanel}
-            onMovePanel={movePanel}
-            onToggleSplit={toggleSplitDock}
-            onReorderTab={reorderTab}
-            onClosePanel={closePanel}
-            onResetLayout={resetDefaultLayout}
-          />
-        )}
-
-        {/* RIGHT DOCKED TOOLBARS (share any column top-to-bottom) */}
-        {!isPresentation && rightTracks.length > 0 && (
-          <div
-            data-toolbar-dock-zone="right"
-            className="p-0.5 gap-0.5 border-l border-[var(--ws-border)] bg-[var(--ws-header)] flex flex-row items-stretch overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {rightTracks.map((col, colIdx) => (
-              <div
-                key={colIdx}
-                data-toolbar-track={colIdx}
-                className="flex flex-col items-center gap-0.5 shrink-0 min-w-7"
-              >
-                {col.map((tb, orderIdx) => (
-                  <StudioToolbarRenderer
-                    key={tb.id}
-                    state={tb}
-                    trackIndex={colIdx}
-                    trackCount={rightTracks.length}
-                    orderIndex={orderIdx}
-                    orderCount={col.length}
-                    isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
-                    onUpdate={updateToolbar}
-                    onResetToolbar={resetToolbar}
-                    onMoveToTrack={handleMoveToolbarToTrack}
-                    onMoveWithinTrack={handleMoveToolbarWithinTrack}
-                    onDragStateChange={setActiveToolbarDrag}
-                    onCommitToolbarDrag={handleCommitToolbarDrag}
-                  />
-                ))}
-              </div>
-            ))}
+                {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
+                  const isExpandedInColumn = visibleRightColumnIds.includes(id);
+                  const isStackedMulti = isExpandedInColumn && visibleRightColumnIds.length > 1;
+                  return (
+                    <motion.button
+                      key={id}
+                      type="button"
+                      whileTap={{ scale: 0.88 }}
+                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                      aria-label={`Toggle ${label}`}
+                      aria-pressed={isExpandedInColumn}
+                      title={`${label} — Click: expand single · Double-click: stack in column`}
+                      onClick={(e) => {
+                        if (railClickTimerRef.current !== null) {
+                          window.clearTimeout(railClickTimerRef.current);
+                          railClickTimerRef.current = null;
+                        }
+                        // Keyboard activation (Enter/Space) fires with detail === 0 -> run immediately
+                        if (e.detail === 0) {
+                          handleRailPanelSingleClick(id);
+                          return;
+                        }
+                        // Ignore second click of a double-click sequence
+                        if (e.detail >= 2) return;
+                        railClickTimerRef.current = window.setTimeout(() => {
+                          railClickTimerRef.current = null;
+                          handleRailPanelSingleClick(id);
+                        }, 220);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        handleRailPanelDoubleClick(id);
+                      }}
+                      className={`relative w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
+                        isExpandedInColumn
+                          ? 'bg-sky-500/20 text-sky-400'
+                          : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <AnimatePresence>
+                        {isStackedMulti && (
+                          <motion.span
+                            key="stacked-dot"
+                            aria-hidden="true"
+                            initial={{ scale: 0, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0, opacity: 0 }}
+                            transition={{ type: 'spring', stiffness: 540, damping: 28 }}
+                            className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
+                          />
+                        )}
+                      </AnimatePresence>
+                    </motion.button>
+                  );
+                })}
+              </aside>
+            )}
           </div>
-        )}
 
-        {/* RIGHT SLIM PANEL ICON RAIL */}
-        {!isPresentation && (
-          <aside
-            aria-label="Panel Quick Access Rail"
-            className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-1.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0"
-          >
-            {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
-              const isExpandedInColumn = visibleRightColumnIds.includes(id);
-              const isStackedMulti = isExpandedInColumn && visibleRightColumnIds.length > 1;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={`Toggle ${label}`}
-                  aria-pressed={isExpandedInColumn}
-                  title={`${label} — Click: expand single · Double-click: stack in column`}
-                  onClick={(e) => {
-                    if (railClickTimerRef.current !== null) {
-                      window.clearTimeout(railClickTimerRef.current);
-                      railClickTimerRef.current = null;
-                    }
-                    // Keyboard activation (Enter/Space) fires with detail === 0 -> run immediately
-                    if (e.detail === 0) {
-                      handleRailPanelSingleClick(id);
-                      return;
-                    }
-                    // Ignore second click of a double-click sequence
-                    if (e.detail >= 2) return;
-                    railClickTimerRef.current = window.setTimeout(() => {
-                      railClickTimerRef.current = null;
-                      handleRailPanelSingleClick(id);
-                    }, 220);
-                  }}
-                  onDoubleClick={(e) => {
-                    e.preventDefault();
-                    handleRailPanelDoubleClick(id);
-                  }}
-                  className={`relative w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
-                    isExpandedInColumn
-                      ? 'bg-sky-500/20 text-sky-400'
-                      : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-                  }`}
+          {/* BOTTOM DOCKED TOOLBARS */}
+          {!isPresentation && (
+            <AnimatePresence initial={false}>
+              {bottomTracks.length > 0 && (
+                <motion.div
+                  key="dock-zone-bottom"
+                  data-toolbar-dock-zone="bottom"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
+                  transition={{ type: 'spring', stiffness: 440, damping: 36, mass: 0.68 }}
+                  className="px-1 py-1 border-t border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0 relative z-10 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {isStackedMulti && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </aside>
-        )}
-      </div>
-
-      {/* 6B. BOTTOM DOCKED TOOLBARS (share any row side-by-side) */}
-      {!isPresentation && bottomTracks.length > 0 && (
-        <div
-          data-toolbar-dock-zone="bottom"
-          className="px-1 py-1 border-t border-[var(--ws-border)] bg-[var(--ws-surface)] flex flex-col gap-1 shrink-0"
-        >
-          {bottomTracks.map((row, rowIdx) => (
-            <div
-              key={rowIdx}
-              data-toolbar-track={rowIdx}
-              className="flex flex-row flex-wrap items-center gap-1 min-h-7"
-            >
-              {row.map((tb, orderIdx) => (
-                <StudioToolbarRenderer
-                  key={tb.id}
-                  state={tb}
-                  trackIndex={rowIdx}
-                  trackCount={bottomTracks.length}
-                  orderIndex={orderIdx}
-                  orderCount={row.length}
-                  isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
-                  onUpdate={updateToolbar}
-                  onResetToolbar={resetToolbar}
-                  onMoveToTrack={handleMoveToolbarToTrack}
-                  onMoveWithinTrack={handleMoveToolbarWithinTrack}
-                  onDragStateChange={setActiveToolbarDrag}
-                  onCommitToolbarDrag={handleCommitToolbarDrag}
-                />
-              ))}
-            </div>
-          ))}
+                  {bottomTracks.map((row, rowIdx) => (
+                    <div
+                      key={rowIdx}
+                      data-toolbar-track={rowIdx}
+                      className="flex flex-row flex-wrap items-center gap-1 min-h-7"
+                    >
+                      {row.map((tb, orderIdx) => (
+                        <StudioToolbarRenderer
+                          key={tb.id}
+                          state={tb}
+                          trackIndex={rowIdx}
+                          trackCount={bottomTracks.length}
+                          orderIndex={orderIdx}
+                          orderCount={row.length}
+                          isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
+                          onUpdate={updateToolbar}
+                          onResetToolbar={resetToolbar}
+                          onMoveToTrack={handleMoveToolbarToTrack}
+                          onMoveWithinTrack={handleMoveToolbarWithinTrack}
+                          onDragStateChange={setActiveToolbarDrag}
+                          onCommitToolbarDrag={handleCommitToolbarDrag}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
         </div>
+      </div>
       )}
 
-      {/* 5. FLOATING TOOLBARS (full drag-to-dock-into-any-row/col support!) */}
-      {floatingToolbars.map((tb) => (
+      {/* 5. FLOATING TOOLBARS (full-screen movable & dockable to all 4 sides) */}
+      {!showStartup && floatingToolbars.map((tb) => (
         <StudioToolbarRenderer
           key={tb.id}
           state={tb}
+          zIndex={getFloatingZ(`tb:${tb.id}`)}
+          onFocus={() => bringFloatingToFront(`tb:${tb.id}`)}
           isDraggingThis={activeToolbarDrag?.sourceId === tb.id}
           onUpdate={updateToolbar}
           onResetToolbar={resetToolbar}
@@ -1631,18 +1829,60 @@ export const DesktopWorkspace: React.FC = () => {
         </>
       )}
 
-      {/* 6. FLOATING PANELS */}
-      {floatingPanels.map((panel) => (
-        <FloatingPanelWindow
-          key={panel.id}
-          panel={panel}
-          onUpdatePanel={updatePanel}
-          onMovePanel={movePanel}
-          onToggleSplit={toggleSplitForFloating}
-          onClose={closePanel}
-          onResetLayout={resetDefaultLayout}
-        />
-      ))}
+      {/* 6. FLOATING PANELS (full-screen movable & dockable to all 4 sides) */}
+      <AnimatePresence>
+        {!showStartup && floatingPanels.map((panel) => (
+          <FloatingPanelWindow
+            key={panel.id}
+            panel={panel}
+            zIndex={getFloatingZ(`panel:${panel.id}`)}
+            onFocus={() => bringFloatingToFront(`panel:${panel.id}`)}
+            onUpdatePanel={updatePanel}
+            onMovePanel={movePanel}
+            onToggleSplit={toggleSplitForFloating}
+            onClose={closePanel}
+            onResetLayout={resetDefaultLayout}
+            onPanelDragStateChange={setActivePanelDrag}
+            onCommitPanelDrag={handleCommitPanelDrag}
+          />
+        ))}
+      </AnimatePresence>
+
+      {/* 6B. LIVE PANEL DOCK DROP PREVIEW & CURSOR BADGE */}
+      {activePanelDrag && (
+        <>
+          {activePanelDrag.target && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed z-[200] rounded-md bg-sky-500/20 shadow-[0_0_16px_rgba(56,189,248,0.5)] border-2 border-dashed border-sky-400/90 transition-all duration-75"
+              style={{
+                left: `${activePanelDrag.target.rect.x}px`,
+                top: `${activePanelDrag.target.rect.y}px`,
+                width: `${activePanelDrag.target.rect.width}px`,
+                height: `${activePanelDrag.target.rect.height}px`,
+              }}
+            />
+          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[210] px-2.5 py-1 rounded-md border border-sky-400/80 bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+            style={{
+              left: `${Math.min(activePanelDrag.x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1440) - 240)}px`,
+              top: `${Math.max(8, activePanelDrag.y + 14)}px`,
+            }}
+          >
+            <span className="font-semibold text-sky-400">
+              {getWPanelLabel(activePanelDrag.sourceId)}
+            </span>
+            <span className="text-[var(--ws-muted)]">→</span>
+            <span>
+              {activePanelDrag.target
+                ? activePanelDrag.target.label
+                : 'Float here'}
+            </span>
+          </div>
+        </>
+      )}
 
       {/* 7. WORKSPACE MANAGER MODAL */}
       <WorkspaceManager
@@ -1656,9 +1896,11 @@ export const DesktopWorkspace: React.FC = () => {
         onMoveToolbarToTrack={handleMoveToolbarToTrack}
         onMoveToolbarWithinTrack={handleMoveToolbarWithinTrack}
         onLockAllToolbars={lockAllToolbars}
+        onFloatAllToolbars={handleFloatAllToolbars}
         onUpdatePanel={updatePanel}
         onTogglePanelOpen={togglePanelOpenFromManager}
         onMovePanel={movePanel}
+        onFloatAllPanels={handleFloatAllPanels}
         onResetDefaultLayout={resetDefaultLayout}
       />
 
@@ -1690,11 +1932,11 @@ export const DesktopWorkspace: React.FC = () => {
         onClose={() => setDevPipeline((s) => ({ ...s, open: false }))}
       />
 
-      {/* 8. MODEL & LAYOUT TAB STRIP (PDF Section 11) */}
-      {!isPresentation && (
+      {/* 8. MODEL & LAYOUT TAB STRIP (PDF Section 11 — single-line, icon-only on small screens) */}
+      {!isPresentation && !showStartup && (
         <div
           aria-label="Model and Layout Tabs"
-          className="h-6 px-2 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-0.5 text-[10px] font-medium shrink-0 select-none"
+          className="h-6 px-1.5 sm:px-2 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center gap-0.5 text-[10px] font-medium shrink-0 select-none overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {(
             [
@@ -1707,104 +1949,123 @@ export const DesktopWorkspace: React.FC = () => {
             <button
               key={tab.id}
               type="button"
+              aria-label={tab.label}
+              title={tab.label}
               onClick={() => setLayoutViewMode(tab.id)}
-              className={`h-5 px-2.5 rounded-t-xs flex items-center gap-1 transition-colors ${
+              className={`relative h-5 px-2 sm:px-2.5 rounded-t-xs flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                 layoutViewMode === tab.id
-                  ? 'bg-[var(--ws-surface)] text-sky-400 border-x border-t border-[var(--ws-border)]'
+                  ? 'text-sky-400'
                   : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
               }`}
             >
-              <tab.icon className="w-2.5 h-2.5" />
-              <span>{tab.label}</span>
+              {layoutViewMode === tab.id && (
+                <motion.span
+                  layoutId="layout-tab-indicator"
+                  transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+                  className="absolute inset-0 rounded-t-xs bg-[var(--ws-surface)] border-x border-t border-[var(--ws-border)]"
+                />
+              )}
+              <tab.icon className="relative z-10 w-3 h-3 sm:w-2.5 sm:h-2.5 shrink-0" />
+              <span className="hidden sm:inline relative z-10">{tab.label}</span>
             </button>
           ))}
           <button
             type="button"
+            aria-label="Print Preview"
+            title="Print Preview"
             disabled={!activeDoc}
             onClick={() => ed.openPrintModal()}
-            className="h-5 px-2.5 rounded-t-xs flex items-center gap-1 text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] disabled:opacity-35 transition-colors"
+            className="h-5 px-2 sm:px-2.5 rounded-t-xs flex items-center gap-1 whitespace-nowrap shrink-0 text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] disabled:opacity-35 transition-colors"
           >
-            <Printer className="w-2.5 h-2.5" />
-            <span>Print Preview</span>
+            <Printer className="w-3 h-3 sm:w-2.5 sm:h-2.5 shrink-0" />
+            <span className="hidden sm:inline">Print Preview</span>
           </button>
         </div>
       )}
 
       {/* 9. COMMAND & UNIVERSAL SEARCH BAR (PDF Section 12) */}
       <CommandBar
-        visible={!isPresentation && commandBarVisible}
+        visible={!isPresentation && !showStartup && commandBarVisible}
         commands={commandEntries}
         inputRef={commandInputRef}
       />
 
-      {/* 10. COMPLETE STATUS BAR (PDF Section 13) */}
-      {!isPresentation && (
-        <footer className="h-7 px-3 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-3 text-[10px] text-[var(--ws-muted)] shrink-0 overflow-x-auto">
-          <div className="flex items-center gap-2.5 min-w-0 font-mono-nums whitespace-nowrap">
-            <span className="text-[var(--ws-text)] capitalize font-medium">{ed.activeTool.replace(/-/g, ' ')}</span>
-            <span aria-hidden="true">·</span>
-            <span>X: {cursorCoords ? cursorCoords.x : '—'} Y: {cursorCoords ? cursorCoords.y : '—'}</span>
+      {/* 10. COMPLETE STATUS BAR (PDF Section 13 — fit-to-screen, zero overlap, icon-only controls on small screens) */}
+      {!isPresentation && !showStartup && (
+        <footer className="h-7 px-2 sm:px-3 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 text-[10px] text-[var(--ws-muted)] shrink-0 overflow-hidden">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 font-mono-nums whitespace-nowrap overflow-hidden">
+            <span className="text-[var(--ws-text)] capitalize font-medium truncate">{ed.activeTool.replace(/-/g, ' ')}</span>
             {activeDoc && (
               <>
-                <span aria-hidden="true">·</span>
-                <span>{activeDoc.width} × {activeDoc.height} px</span>
-                <span aria-hidden="true">·</span>
-                <span>{activeDoc.dpi ?? 300} DPI</span>
-                <span aria-hidden="true">·</span>
-                <span>RGB/{activeDoc.bitDepth ?? 8}</span>
-                <span aria-hidden="true">·</span>
-                <span>{estDocSizeMb} MB</span>
-                <span aria-hidden="true">·</span>
-                <span>{activeDoc.layers.length} layers</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <span className="hidden sm:inline shrink-0">{activeDoc.width}×{activeDoc.height}</span>
+              </>
+            )}
+            <span aria-hidden="true" className="hidden md:inline">·</span>
+            <span className="hidden md:inline shrink-0">X:{cursorCoords ? cursorCoords.x : '—'} Y:{cursorCoords ? cursorCoords.y : '—'}</span>
+            {activeDoc && (
+              <>
+                <span aria-hidden="true" className="hidden lg:inline">·</span>
+                <span className="hidden lg:inline shrink-0">{activeDoc.dpi ?? 300} DPI</span>
+                <span aria-hidden="true" className="hidden lg:inline">·</span>
+                <span className="hidden lg:inline shrink-0">RGB/{activeDoc.bitDepth ?? 8}</span>
+                <span aria-hidden="true" className="hidden xl:inline">·</span>
+                <span className="hidden xl:inline shrink-0">{estDocSizeMb} MB</span>
+                <span aria-hidden="true" className="hidden xl:inline">·</span>
+                <span className="hidden xl:inline shrink-0">{activeDoc.layers.length} layers</span>
               </>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+          <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
             <button
               type="button"
+              aria-label="Toggle Rulers"
               onClick={() => ed.setShowRulers(!ed.showRulers)}
               title="Toggle Rulers (Ctrl+R)"
-              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
                 ed.showRulers ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
               }`}
             >
               <Ruler className="w-3 h-3" />
-              <span>Rulers</span>
+              <span className="hidden lg:inline">Rulers</span>
             </button>
             <button
               type="button"
+              aria-label="Toggle Grid"
               onClick={() => ed.setShowGrid(!ed.showGrid)}
               title="Toggle Grid (Ctrl+')"
-              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
                 ed.showGrid ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
               }`}
             >
               <Grid3x3 className="w-3 h-3" />
-              <span>Grid</span>
+              <span className="hidden lg:inline">Grid</span>
             </button>
             <button
               type="button"
+              aria-label="Toggle Snap"
               onClick={() => ed.setSnapToGuides(!ed.snapToGuides)}
               title="Toggle Snap to Grid & Guides"
-              className={`px-1.5 py-0.5 rounded-xs flex items-center gap-1 transition-colors ${
+              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
                 ed.snapToGuides ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
               }`}
             >
               <Magnet className="w-3 h-3" />
-              <span>Snap</span>
+              <span className="hidden lg:inline">Snap</span>
             </button>
             <button
               type="button"
+              aria-label="Switch Theme"
               onClick={cycleTheme}
-              title="Switch theme (Dark / Midnight / Light)"
-              className="px-1.5 py-0.5 rounded-xs flex items-center gap-1 hover:bg-[var(--ws-hover)] capitalize"
+              title={`Theme: ${ed.theme} (click to cycle)`}
+              className="p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 hover:bg-[var(--ws-hover)] capitalize shrink-0"
             >
               {ed.theme === 'light' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-              <span>{ed.theme}</span>
+              <span className="hidden lg:inline">{ed.theme}</span>
             </button>
-            <span aria-hidden="true">|</span>
-            <div className="flex items-center gap-1 font-mono-nums">
+            <span aria-hidden="true" className="hidden sm:inline text-[var(--ws-border-strong)]">|</span>
+            <div className="flex items-center gap-0.5 font-mono-nums shrink-0">
               <button
                 type="button"
                 aria-label="Zoom Out"
@@ -1819,7 +2080,7 @@ export const DesktopWorkspace: React.FC = () => {
                 title="Reset zoom to 100% (Ctrl+0)"
                 disabled={!activeDoc}
                 onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); }}
-                className="w-10 text-center text-[var(--ws-text)] hover:text-sky-400 disabled:opacity-40"
+                className="w-9 text-center text-[var(--ws-text)] hover:text-sky-400 disabled:opacity-40"
               >
                 {Math.round(ed.zoom * 100)}%
               </button>

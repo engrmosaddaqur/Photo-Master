@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bandage,
   Blend,
   Box,
   Brush,
-  ChevronDown,
   ChevronUp,
   Circle,
   ClipboardCopy,
@@ -286,15 +286,16 @@ export const PdfRibbonBar: React.FC<{
   };
 
   const items = tabItems[activeTab];
+  const activeTabLabel = PDF_RIBBON_TABS.find((t) => t.id === activeTab)?.label ?? '';
 
   return (
     <section
       aria-label="Photo Master Ribbon"
-      className="shrink-0 select-none border-b border-[var(--ws-border)] bg-[var(--ws-header)]"
+      className="relative z-30 shrink-0 select-none border-b border-[var(--ws-border)] bg-[var(--ws-header)]"
     >
-      {/* 11-Category Ribbon Tab Strip */}
-      <div className="h-7 px-2 flex items-center justify-between gap-2 border-b border-[var(--ws-border)]/70">
-        <div role="tablist" aria-label="Ribbon Categories" className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* 11-Category Ribbon Tab Strip (fixed height so workspace never shifts) */}
+      <div className="h-7 px-2 flex items-center justify-between gap-2">
+        <div role="tablist" aria-label="Ribbon Categories" className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {PDF_RIBBON_TABS.map((tab) => {
             const isActive = tab.id === activeTab && !collapsed;
             return (
@@ -307,60 +308,94 @@ export const PdfRibbonBar: React.FC<{
                   setActiveTab(tab.id);
                   if (collapsed) onToggleCollapsed();
                 }}
-                className={`px-2 h-7 text-[11px] font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                className={`relative px-2 h-7 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
-                    ? 'border-sky-500 text-sky-400 bg-[var(--ws-surface)]'
-                    : 'border-transparent text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+                    ? 'text-sky-400 bg-[var(--ws-surface)]'
+                    : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
                 }`}
               >
                 {tab.label}
+                {isActive && (
+                  <motion.span
+                    layoutId="ribbon-active-indicator"
+                    transition={{ type: 'spring', stiffness: 520, damping: 38, mass: 0.6 }}
+                    className="absolute bottom-0 left-0 right-0 h-0.5 bg-sky-500"
+                  />
+                )}
               </button>
             );
           })}
         </div>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.88 }}
           aria-label={collapsed ? 'Expand Ribbon' : 'Collapse Ribbon'}
           title={collapsed ? 'Expand Ribbon' : 'Collapse Ribbon'}
           onClick={onToggleCollapsed}
           className="p-1 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] shrink-0"
         >
-          {collapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-        </button>
+          <motion.span
+            animate={{ rotate: collapsed ? 180 : 0 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+            className="flex items-center justify-center"
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+          </motion.span>
+        </motion.button>
       </div>
 
-      {/* Compact Single-Row Command Strip */}
-      {!collapsed && (
-        <div
-          role="tabpanel"
-          aria-label={`${PDF_RIBBON_TABS.find((t) => t.id === activeTab)?.label ?? ''} Commands`}
-          className="h-9 px-2 flex items-center gap-1 overflow-x-auto bg-[var(--ws-surface)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {items.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                disabled={item.disabled}
-                title={item.title ?? item.label}
-                onClick={item.onClick}
-                className={`px-2 py-1 rounded-xs flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-35 disabled:pointer-events-none ${
-                  item.active
-                    ? 'bg-sky-500/20 text-sky-400 ring-1 ring-sky-500/50'
-                    : item.accent
-                      ? 'bg-sky-500 hover:bg-sky-400 text-white'
-                      : 'text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-                }`}
+      {/* Single-Row Command Strip (smoothly expands/collapses without overlapping document tabs or rulers) */}
+      <AnimatePresence initial={false}>
+        {!collapsed && (
+          <motion.div
+            key="ribbon-strip"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 36, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 38, mass: 0.65 }}
+            className="relative z-30 overflow-hidden bg-[var(--ws-surface)] border-t border-[var(--ws-border)]"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activeTab}
+                role="tabpanel"
+                aria-label={`${activeTabLabel} Commands`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.14, ease: [0.2, 0.8, 0.2, 1] }}
+                className="h-9 px-2 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <motion.button
+                      key={item.id}
+                      type="button"
+                      whileTap={item.disabled ? undefined : { scale: 0.94 }}
+                      disabled={item.disabled}
+                      aria-label={item.label}
+                      title={item.title ?? item.label}
+                      onClick={item.onClick}
+                      className={`px-1.5 lg:px-2 py-1 rounded-xs flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-35 disabled:pointer-events-none ${
+                        item.active
+                          ? 'bg-sky-500/20 text-sky-400 ring-1 ring-sky-500/50'
+                          : item.accent
+                            ? 'bg-sky-500 hover:bg-sky-400 text-white'
+                            : 'text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden lg:inline">{item.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 };

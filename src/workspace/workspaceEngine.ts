@@ -1,6 +1,15 @@
 import { RightPanelTab } from '../types/editor';
 
-export type WToolbarId = 'standard' | 'tools' | 'modify' | 'annotation' | 'colors';
+export type WToolbarId =
+  | 'standard'
+  | 'options'
+  | 'tools'
+  | 'modify'
+  | 'selection'
+  | 'layers'
+  | 'type-vector'
+  | 'annotation'
+  | 'colors';
 export type WToolbarDock = 'left' | 'right' | 'top' | 'bottom' | 'floating';
 export type WToolbarOrientation = 'vertical' | 'horizontal';
 export type WToolbarIconSize = 'sm' | 'md' | 'lg';
@@ -44,6 +53,10 @@ export const W_TOOLBAR_ORDER: WToolbarId[] = [
   'modify',
   'annotation',
   'colors',
+  'options',
+  'selection',
+  'layers',
+  'type-vector',
 ];
 
 export const W_TOOLBAR_META: Record<WToolbarId, WToolbarDescriptor> = {
@@ -61,7 +74,7 @@ export const W_TOOLBAR_META: Record<WToolbarId, WToolbarDescriptor> = {
     shortLabel: 'Tools',
     shortcut: 'Alt+2',
     shortcutKey: '2',
-    description: 'Move, Selection, Crop, Brush, Retouch, Vector, Type & Zoom tools',
+    description: 'All 63 Photoshop tools organized into flyout groups with 1/2-column toggle',
   },
   modify: {
     id: 'modify',
@@ -86,6 +99,38 @@ export const W_TOOLBAR_META: Record<WToolbarId, WToolbarDescriptor> = {
     shortcut: 'Alt+5',
     shortcutKey: '5',
     description: 'Foreground/Background swatches, Swap, Default B&W & Quick Mask',
+  },
+  options: {
+    id: 'options',
+    label: 'Tool Options Bar',
+    shortLabel: 'Options',
+    shortcut: 'Alt+6',
+    shortcutKey: '6',
+    description: 'Dynamic Photoshop options bar adapting live to the active tool',
+  },
+  selection: {
+    id: 'selection',
+    label: 'Selection & Mask',
+    shortLabel: 'Selection',
+    shortcut: 'Alt+7',
+    shortcutKey: '7',
+    description: 'Select All, Subject, Color Range, Select & Mask, Expand/Contract, Fill & Stroke',
+  },
+  layers: {
+    id: 'layers',
+    label: 'Layers & Blending',
+    shortLabel: 'Layers',
+    shortcut: 'Alt+8',
+    shortcutKey: '8',
+    description: 'New/Group/Mask/Clipping, Blend Mode, Opacity, Merge, Stamp Visible & Flatten',
+  },
+  'type-vector': {
+    id: 'type-vector',
+    label: 'Type & Vector',
+    shortLabel: 'Type/Vec',
+    shortcut: 'Alt+9',
+    shortcutKey: '9',
+    description: 'Horizontal/Vertical/Mask Type, Pen, Anchors, Path Select & Shape primitives',
   },
 };
 
@@ -121,9 +166,16 @@ export function getWToolbarIconMetrics(size: WToolbarIconSize): WIconMetrics {
   };
 }
 
-export type WPanelZone = 'left' | 'right' | 'floating';
+export type WPanelZone = 'left' | 'right' | 'top' | 'bottom' | 'floating';
+export type WPanelDockedZone = Exclude<WPanelZone, 'floating'>;
 export type WPanelGroupSlot = 'primary' | 'secondary';
 export type WSplitDirection = 'vertical' | 'horizontal';
+
+export interface PanelDropTarget {
+  zone: WPanelDockedZone;
+  rect: { x: number; y: number; width: number; height: number };
+  label: string;
+}
 
 export interface WPanelState {
   id: RightPanelTab;
@@ -180,6 +232,7 @@ export function getWPanelLabel(id: RightPanelTab): string {
 
 export interface WDockConfig {
   width: number;
+  height?: number;
   splitActive: boolean;
   splitDirection: WSplitDirection;
   splitRatio: number; // 0.2 .. 0.8
@@ -195,6 +248,8 @@ export interface WorkspaceEngineState {
   panels: Record<RightPanelTab, WPanelState>;
   leftDock: WDockConfig;
   rightDock: WDockConfig;
+  topDock: WDockConfig;
+  bottomDock: WDockConfig;
 }
 
 export const WORKSPACE_STORAGE_KEY = 'photomaster_workspace_engine_v1';
@@ -218,6 +273,23 @@ export function clampFloatingRect(
   return { x: Math.round(safeX), y: Math.round(safeY), width: Math.round(safeW), height: Math.round(safeH) };
 }
 
+/** Full-screen clamp for floating panels so users can drag freely over the entire viewport. */
+export function clampFullScreenPanelRect(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  viewportW = typeof window !== 'undefined' ? window.innerWidth : 1440,
+  viewportH = typeof window !== 'undefined' ? window.innerHeight : 900
+): { x: number; y: number; width: number; height: number } {
+  const safeW = clampNumber(width, 180, Math.max(220, viewportW - 8));
+  const safeH = clampNumber(height, 110, Math.max(150, viewportH - 8));
+  // Keep at least 64px horizontally and 32px title bar vertically reachable on screen
+  const safeX = clampNumber(x, Math.min(0, -(safeW - 80)), Math.max(0, viewportW - 64));
+  const safeY = clampNumber(y, 0, Math.max(0, viewportH - 36));
+  return { x: Math.round(safeX), y: Math.round(safeY), width: Math.round(safeW), height: Math.round(safeH) };
+}
+
 export function clampToolbarFloatPos(
   x: number,
   y: number,
@@ -227,6 +299,19 @@ export function clampToolbarFloatPos(
   return {
     x: Math.round(clampNumber(x, 8, Math.max(8, viewportW - 72))),
     y: Math.round(clampNumber(y, 44, Math.max(44, viewportH - 72))),
+  };
+}
+
+/** Full-screen clamp for floating toolbars so users can drag freely over the entire viewport. */
+export function clampFullScreenToolbarPos(
+  x: number,
+  y: number,
+  viewportW = typeof window !== 'undefined' ? window.innerWidth : 1440,
+  viewportH = typeof window !== 'undefined' ? window.innerHeight : 900
+): { x: number; y: number } {
+  return {
+    x: Math.round(clampNumber(x, 0, Math.max(0, viewportW - 44))),
+    y: Math.round(clampNumber(y, 0, Math.max(0, viewportH - 36))),
   };
 }
 
@@ -292,6 +377,54 @@ export function createDefaultWorkspaceState(): WorkspaceEngineState {
       track: 1,
       order: 1,
     },
+    options: {
+      id: 'options',
+      visible: true,
+      dock: 'top',
+      orientation: 'horizontal',
+      locked: false,
+      iconSize: 'sm',
+      floatingX: 120,
+      floatingY: 108,
+      track: 1,
+      order: 0,
+    },
+    selection: {
+      id: 'selection',
+      visible: false,
+      dock: 'top',
+      orientation: 'horizontal',
+      locked: false,
+      iconSize: 'sm',
+      floatingX: 140,
+      floatingY: 152,
+      track: 2,
+      order: 0,
+    },
+    layers: {
+      id: 'layers',
+      visible: false,
+      dock: 'right',
+      orientation: 'vertical',
+      locked: false,
+      iconSize: 'sm',
+      floatingX: 980,
+      floatingY: 112,
+      track: 0,
+      order: 0,
+    },
+    'type-vector': {
+      id: 'type-vector',
+      visible: false,
+      dock: 'left',
+      orientation: 'vertical',
+      locked: false,
+      iconSize: 'sm',
+      floatingX: 312,
+      floatingY: 96,
+      track: 1,
+      order: 3,
+    },
   };
 
   const defaultRightPrimary: RightPanelTab[] = ['layers', 'adjustments', 'presets', 'color', 'history'];
@@ -339,6 +472,28 @@ export function createDefaultWorkspaceState(): WorkspaceEngineState {
       activeSecondary: 'properties',
       primaryOrder: defaultRightPrimary,
       secondaryOrder: defaultRightSecondary,
+    },
+    topDock: {
+      width: 320,
+      height: 220,
+      splitActive: false,
+      splitDirection: 'horizontal',
+      splitRatio: 0.5,
+      activePrimary: null,
+      activeSecondary: null,
+      primaryOrder: [],
+      secondaryOrder: [],
+    },
+    bottomDock: {
+      width: 320,
+      height: 220,
+      splitActive: false,
+      splitDirection: 'horizontal',
+      splitRatio: 0.5,
+      activePrimary: null,
+      activeSecondary: null,
+      primaryOrder: [],
+      secondaryOrder: [],
     },
   };
 }
@@ -399,7 +554,11 @@ export function loadWorkspaceState(): WorkspaceEngineState {
           autoHide: typeof saved.autoHide === 'boolean' ? saved.autoHide : !pinned,
           locked: Boolean(saved.locked),
           zone:
-            saved.zone === 'left' || saved.zone === 'right' || saved.zone === 'floating'
+            saved.zone === 'left' ||
+            saved.zone === 'right' ||
+            saved.zone === 'top' ||
+            saved.zone === 'bottom' ||
+            saved.zone === 'floating'
               ? saved.zone
               : fallback.panels[entry.id].zone,
           groupSlot: saved.groupSlot === 'secondary' ? 'secondary' : 'primary',
@@ -419,6 +578,7 @@ export function loadWorkspaceState(): WorkspaceEngineState {
         : undefined;
       return {
         width: typeof saved.width === 'number' ? clampNumber(saved.width, 220, 560) : base.width,
+        height: typeof saved.height === 'number' ? clampNumber(saved.height, 140, 420) : base.height,
         splitActive: typeof saved.splitActive === 'boolean' ? saved.splitActive : base.splitActive,
         splitDirection: saved.splitDirection === 'horizontal' ? 'horizontal' : 'vertical',
         splitRatio: typeof saved.splitRatio === 'number' ? clampNumber(saved.splitRatio, 0.2, 0.8) : base.splitRatio,
@@ -435,6 +595,8 @@ export function loadWorkspaceState(): WorkspaceEngineState {
       panels,
       leftDock: mergeDock(parsed.leftDock, fallback.leftDock),
       rightDock: mergeDock(parsed.rightDock, fallback.rightDock),
+      topDock: mergeDock(parsed.topDock, fallback.topDock),
+      bottomDock: mergeDock(parsed.bottomDock, fallback.bottomDock),
     };
   } catch {
     return fallback;
@@ -459,73 +621,86 @@ function normalizeActive(order: RightPanelTab[], current: RightPanelTab | null):
   return order[0] ?? null;
 }
 
+function getDockKey(side: WPanelDockedZone): 'leftDock' | 'rightDock' | 'topDock' | 'bottomDock' {
+  if (side === 'left') return 'leftDock';
+  if (side === 'right') return 'rightDock';
+  if (side === 'top') return 'topDock';
+  return 'bottomDock';
+}
+
+function stripPanelFromDock(dock: WDockConfig, panelId: RightPanelTab): WDockConfig {
+  const primaryOrder = removeFromOrder(dock.primaryOrder, panelId);
+  const secondaryOrder = removeFromOrder(dock.secondaryOrder, panelId);
+  const stackedPanels = dock.stackedPanels ? removeFromOrder(dock.stackedPanels, panelId) : undefined;
+  return {
+    ...dock,
+    primaryOrder,
+    secondaryOrder,
+    activePrimary: normalizeActive(primaryOrder, dock.activePrimary),
+    activeSecondary: normalizeActive(secondaryOrder, dock.activeSecondary),
+    splitActive: secondaryOrder.length > 0 ? dock.splitActive : false,
+    stackedPanels: stackedPanels && stackedPanels.length > 0 ? stackedPanels : undefined,
+  };
+}
+
 export function movePanelToZone(
   state: WorkspaceEngineState,
   panelId: RightPanelTab,
   targetZone: WPanelZone,
   targetSlot: WPanelGroupSlot = 'primary',
-  allowLocked = false
+  allowLocked = false,
+  floatPos?: { x: number; y: number }
 ): WorkspaceEngineState {
   const panel = state.panels[panelId];
   if (!panel || (panel.locked && !allowLocked)) return state;
 
-  let leftDock: WDockConfig = {
-    ...state.leftDock,
-    primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
-    secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
-    stackedPanels: state.leftDock.stackedPanels
-      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
-      : undefined,
-  };
-  let rightDock: WDockConfig = {
-    ...state.rightDock,
-    primaryOrder: removeFromOrder(state.rightDock.primaryOrder, panelId),
-    secondaryOrder: removeFromOrder(state.rightDock.secondaryOrder, panelId),
-    stackedPanels: state.rightDock.stackedPanels
-      ? removeFromOrder(state.rightDock.stackedPanels, panelId)
-      : undefined,
-  };
+  let leftDock = stripPanelFromDock(state.leftDock, panelId);
+  let rightDock = stripPanelFromDock(state.rightDock, panelId);
+  let topDock = stripPanelFromDock(state.topDock, panelId);
+  let bottomDock = stripPanelFromDock(state.bottomDock, panelId);
 
-  if (targetZone === 'left') {
+  const assignToDock = (dock: WDockConfig): WDockConfig => {
     if (targetSlot === 'secondary') {
-      leftDock.secondaryOrder = [...leftDock.secondaryOrder, panelId];
-      leftDock.activeSecondary = panelId;
-      leftDock.splitActive = true;
-    } else {
-      leftDock.primaryOrder = [...leftDock.primaryOrder, panelId];
-      leftDock.activePrimary = panelId;
+      return {
+        ...dock,
+        secondaryOrder: [...dock.secondaryOrder, panelId],
+        activeSecondary: panelId,
+        splitActive: true,
+      };
     }
-  } else if (targetZone === 'right') {
-    if (targetSlot === 'secondary') {
-      rightDock.secondaryOrder = [...rightDock.secondaryOrder, panelId];
-      rightDock.activeSecondary = panelId;
-      rightDock.splitActive = true;
-    } else {
-      rightDock.primaryOrder = [...rightDock.primaryOrder, panelId];
-      rightDock.activePrimary = panelId;
-    }
-  }
+    return {
+      ...dock,
+      primaryOrder: [...dock.primaryOrder, panelId],
+      activePrimary: panelId,
+    };
+  };
 
-  leftDock.activePrimary = normalizeActive(leftDock.primaryOrder, leftDock.activePrimary);
-  leftDock.activeSecondary = normalizeActive(leftDock.secondaryOrder, leftDock.activeSecondary);
-  if (leftDock.secondaryOrder.length === 0) leftDock.splitActive = false;
-
-  rightDock.activePrimary = normalizeActive(rightDock.primaryOrder, rightDock.activePrimary);
-  rightDock.activeSecondary = normalizeActive(rightDock.secondaryOrder, rightDock.activeSecondary);
-  if (rightDock.secondaryOrder.length === 0) rightDock.splitActive = false;
+  if (targetZone === 'left') leftDock = assignToDock(leftDock);
+  else if (targetZone === 'right') rightDock = assignToDock(rightDock);
+  else if (targetZone === 'top') topDock = assignToDock(topDock);
+  else if (targetZone === 'bottom') bottomDock = assignToDock(bottomDock);
 
   const floatingCount = Object.values(state.panels).filter((p) => p.open && p.zone === 'floating').length;
-  const rect = clampFloatingRect(
-    panel.zone === 'floating' ? panel.floatingX : 180 + (floatingCount % 5) * 28,
-    panel.zone === 'floating' ? panel.floatingY : 100 + (floatingCount % 5) * 26,
-    panel.floatingW,
-    panel.floatingH
-  );
+  const desiredX = floatPos
+    ? floatPos.x
+    : panel.zone === 'floating'
+      ? panel.floatingX
+      : 180 + (floatingCount % 5) * 28;
+  const desiredY = floatPos
+    ? floatPos.y
+    : panel.zone === 'floating'
+      ? panel.floatingY
+      : 100 + (floatingCount % 5) * 26;
+  const rect = floatPos
+    ? clampFullScreenPanelRect(desiredX, desiredY, panel.floatingW, panel.floatingH)
+    : clampFloatingRect(desiredX, desiredY, panel.floatingW, panel.floatingH);
 
   return {
     ...state,
     leftDock,
     rightDock,
+    topDock,
+    bottomDock,
     panels: {
       ...state.panels,
       [panelId]: {
@@ -547,42 +722,52 @@ export function closePanelInState(state: WorkspaceEngineState, panelId: RightPan
   const panel = state.panels[panelId];
   if (!panel) return state;
 
-  const leftPrimary = removeFromOrder(state.leftDock.primaryOrder, panelId);
-  const leftSecondary = removeFromOrder(state.leftDock.secondaryOrder, panelId);
-  const rightPrimary = removeFromOrder(state.rightDock.primaryOrder, panelId);
-  const rightSecondary = removeFromOrder(state.rightDock.secondaryOrder, panelId);
-  const leftStacked = state.leftDock.stackedPanels
-    ? removeFromOrder(state.leftDock.stackedPanels, panelId)
-    : undefined;
-  const rightStacked = state.rightDock.stackedPanels
-    ? removeFromOrder(state.rightDock.stackedPanels, panelId)
-    : undefined;
-
   return {
     ...state,
     panels: {
       ...state.panels,
       [panelId]: { ...panel, open: false },
     },
-    leftDock: {
-      ...state.leftDock,
-      primaryOrder: leftPrimary,
-      secondaryOrder: leftSecondary,
-      activePrimary: normalizeActive(leftPrimary, state.leftDock.activePrimary),
-      activeSecondary: normalizeActive(leftSecondary, state.leftDock.activeSecondary),
-      splitActive: leftSecondary.length > 0 ? state.leftDock.splitActive : false,
-      stackedPanels: leftStacked && leftStacked.length > 0 ? leftStacked : undefined,
-    },
-    rightDock: {
-      ...state.rightDock,
-      primaryOrder: rightPrimary,
-      secondaryOrder: rightSecondary,
-      activePrimary: normalizeActive(rightPrimary, state.rightDock.activePrimary),
-      activeSecondary: normalizeActive(rightSecondary, state.rightDock.activeSecondary),
-      splitActive: rightSecondary.length > 0 ? state.rightDock.splitActive : false,
-      stackedPanels: rightStacked && rightStacked.length > 0 ? rightStacked : undefined,
-    },
+    leftDock: stripPanelFromDock(state.leftDock, panelId),
+    rightDock: stripPanelFromDock(state.rightDock, panelId),
+    topDock: stripPanelFromDock(state.topDock, panelId),
+    bottomDock: stripPanelFromDock(state.bottomDock, panelId),
   };
+}
+
+/** Float every unlocked open panel across the workspace so all panels are freely movable. */
+export function floatAllOpenPanels(state: WorkspaceEngineState): WorkspaceEngineState {
+  let next = state;
+  const openIds = W_PANEL_CATALOG.map((p) => p.id).filter((id) => state.panels[id]?.open && !state.panels[id]?.locked);
+  openIds.forEach((id, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    next = movePanelToZone(next, id, 'floating', 'primary', false, {
+      x: 120 + col * 326,
+      y: 96 + row * 48,
+    });
+  });
+  return next;
+}
+
+/** Float every unlocked visible toolbar across the workspace so all toolbars are freely movable. */
+export function floatAllVisibleToolbars(state: WorkspaceEngineState): WorkspaceEngineState {
+  const nextToolbars = { ...state.toolbars };
+  const visibleIds = W_TOOLBAR_ORDER.filter((id) => nextToolbars[id]?.visible && !nextToolbars[id]?.locked);
+  visibleIds.forEach((id, idx) => {
+    const pos = clampFullScreenToolbarPos(24 + idx * 62, 112);
+    nextToolbars[id] = {
+      ...nextToolbars[id],
+      dock: 'floating',
+      floatingX: pos.x,
+      floatingY: pos.y,
+    };
+  });
+  let compacted = nextToolbars;
+  (['left', 'right', 'top', 'bottom'] as WToolbarDockedZone[]).forEach((dock) => {
+    compacted = compactToolbarDockTracks(compacted, dock);
+  });
+  return { ...state, toolbars: compacted };
 }
 
 /**
@@ -650,22 +835,16 @@ export function expandSinglePanelFromRail(
     }
   }
 
-  const leftDock: WDockConfig = {
-    ...state.leftDock,
-    primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
-    secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
-    stackedPanels: state.leftDock.stackedPanels
-      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
-      : undefined,
-  };
-  leftDock.activePrimary = normalizeActive(leftDock.primaryOrder, leftDock.activePrimary);
-  leftDock.activeSecondary = normalizeActive(leftDock.secondaryOrder, leftDock.activeSecondary);
-  if (leftDock.secondaryOrder.length === 0) leftDock.splitActive = false;
+  const leftDock = stripPanelFromDock(state.leftDock, panelId);
+  const topDock = stripPanelFromDock(state.topDock, panelId);
+  const bottomDock = stripPanelFromDock(state.bottomDock, panelId);
 
   return {
     ...state,
     panels: nextPanels,
     leftDock,
+    topDock,
+    bottomDock,
     rightDock: {
       ...state.rightDock,
       primaryOrder: [panelId],
@@ -730,17 +909,9 @@ export function toggleStackPanelInRail(
     }
   }
 
-  const leftDock: WDockConfig = {
-    ...state.leftDock,
-    primaryOrder: removeFromOrder(state.leftDock.primaryOrder, panelId),
-    secondaryOrder: removeFromOrder(state.leftDock.secondaryOrder, panelId),
-    stackedPanels: state.leftDock.stackedPanels
-      ? removeFromOrder(state.leftDock.stackedPanels, panelId)
-      : undefined,
-  };
-  leftDock.activePrimary = normalizeActive(leftDock.primaryOrder, leftDock.activePrimary);
-  leftDock.activeSecondary = normalizeActive(leftDock.secondaryOrder, leftDock.activeSecondary);
-  if (leftDock.secondaryOrder.length === 0) leftDock.splitActive = false;
+  const leftDock = stripPanelFromDock(state.leftDock, panelId);
+  const topDock = stripPanelFromDock(state.topDock, panelId);
+  const bottomDock = stripPanelFromDock(state.bottomDock, panelId);
 
   const primaryList = nextStack.length > 0 ? [nextStack[0]] : [];
   const secondaryList = nextStack.length > 1 ? nextStack.slice(1) : [];
@@ -749,6 +920,8 @@ export function toggleStackPanelInRail(
     ...state,
     panels: nextPanels,
     leftDock,
+    topDock,
+    bottomDock,
     rightDock: {
       ...state.rightDock,
       primaryOrder: primaryList,
@@ -766,28 +939,14 @@ export function openPanelInState(state: WorkspaceEngineState, panelId: RightPane
   const panel = state.panels[panelId];
   if (!panel) return state;
   if (panel.open) {
-    // Focus it inside its dock
-    if (panel.zone === 'left') {
+    if (panel.zone !== 'floating') {
+      const dockKey = getDockKey(panel.zone);
       return {
         ...state,
-        leftDock: {
-          ...state.leftDock,
-          activePrimary: panel.groupSlot === 'primary' ? panelId : state.leftDock.activePrimary,
-          activeSecondary: panel.groupSlot === 'secondary' ? panelId : state.leftDock.activeSecondary,
-        },
-        panels: {
-          ...state.panels,
-          [panelId]: { ...panel, minimized: false },
-        },
-      };
-    }
-    if (panel.zone === 'right') {
-      return {
-        ...state,
-        rightDock: {
-          ...state.rightDock,
-          activePrimary: panel.groupSlot === 'primary' ? panelId : state.rightDock.activePrimary,
-          activeSecondary: panel.groupSlot === 'secondary' ? panelId : state.rightDock.activeSecondary,
+        [dockKey]: {
+          ...state[dockKey],
+          activePrimary: panel.groupSlot === 'primary' ? panelId : state[dockKey].activePrimary,
+          activeSecondary: panel.groupSlot === 'secondary' ? panelId : state[dockKey].activeSecondary,
         },
         panels: {
           ...state.panels,
@@ -809,10 +968,10 @@ export function openPanelInState(state: WorkspaceEngineState, panelId: RightPane
 
 export function toggleSplitForDock(
   state: WorkspaceEngineState,
-  side: 'left' | 'right',
+  side: WPanelDockedZone,
   panelToPlace?: RightPanelTab
 ): WorkspaceEngineState {
-  const dockKey = side === 'left' ? 'leftDock' : 'rightDock';
+  const dockKey = getDockKey(side);
   const dock = state[dockKey];
 
   if (dock.splitActive && !panelToPlace) {
@@ -850,14 +1009,14 @@ export function toggleSplitForDock(
 
 export function reorderPanelTabOrder(
   state: WorkspaceEngineState,
-  side: 'left' | 'right',
+  side: WPanelDockedZone,
   slot: WPanelGroupSlot,
   fromId: RightPanelTab,
   toId: RightPanelTab
 ): WorkspaceEngineState {
   if (fromId === toId) return state;
   if (state.panels[fromId]?.locked || state.panels[toId]?.locked) return state;
-  const dockKey = side === 'left' ? 'leftDock' : 'rightDock';
+  const dockKey = getDockKey(side);
   const orderKey = slot === 'primary' ? 'primaryOrder' : 'secondaryOrder';
   const order = [...state[dockKey][orderKey]];
   const fromIdx = order.indexOf(fromId);
@@ -1160,6 +1319,22 @@ export function applyWorkspacePreset(
       activeSecondary: null,
       splitActive: false,
     };
+    base.topDock = {
+      ...base.topDock,
+      primaryOrder: [],
+      secondaryOrder: [],
+      activePrimary: null,
+      activeSecondary: null,
+      splitActive: false,
+    };
+    base.bottomDock = {
+      ...base.bottomDock,
+      primaryOrder: [],
+      secondaryOrder: [],
+      activePrimary: null,
+      activeSecondary: null,
+      splitActive: false,
+    };
     base.rightDock = {
       ...base.rightDock,
       primaryOrder: primary,
@@ -1172,36 +1347,56 @@ export function applyWorkspacePreset(
 
   if (presetId === 'photography') {
     base.toolbars.standard.visible = true;
+    base.toolbars.options.visible = true;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = false;
+    base.toolbars.selection.visible = true;
+    base.toolbars.layers.visible = false;
+    base.toolbars['type-vector'].visible = false;
     base.toolbars.annotation.visible = false;
     base.toolbars.colors.visible = true;
     setRight(['adjustments', 'presets', 'layers', 'history'], ['navigator', 'info'], true);
   } else if (presetId === 'graphic-design') {
     base.toolbars.standard.visible = true;
+    base.toolbars.options.visible = true;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = true;
+    base.toolbars.selection.visible = false;
+    base.toolbars.layers.visible = true;
+    base.toolbars['type-vector'].visible = true;
     base.toolbars.annotation.visible = false;
     base.toolbars.colors.visible = true;
     setRight(['layers', 'color', 'paths', 'actions'], ['properties'], true);
   } else if (presetId === 'retouching') {
     base.toolbars.standard.visible = true;
+    base.toolbars.options.visible = true;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = true;
+    base.toolbars.selection.visible = true;
+    base.toolbars.layers.visible = false;
+    base.toolbars['type-vector'].visible = false;
     base.toolbars.annotation.visible = false;
     base.toolbars.colors.visible = true;
     setRight(['layers', 'brush-settings', 'clone-source', 'history'], ['navigator'], true);
   } else if (presetId === 'document-editing') {
     base.toolbars.standard.visible = true;
+    base.toolbars.options.visible = true;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = true;
+    base.toolbars.selection.visible = false;
+    base.toolbars.layers.visible = false;
+    base.toolbars['type-vector'].visible = false;
     base.toolbars.annotation.visible = false;
     base.toolbars.colors.visible = true;
     setRight(['properties', 'layers', 'info', 'actions'], [], false);
   } else if (presetId === 'annotation') {
     base.toolbars.standard.visible = true;
+    base.toolbars.options.visible = true;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = false;
+    base.toolbars.selection.visible = false;
+    base.toolbars.layers.visible = false;
+    base.toolbars['type-vector'].visible = false;
     base.toolbars.annotation.visible = true;
     base.toolbars.annotation.track = 1;
     base.toolbars.annotation.order = 0;
@@ -1209,8 +1404,12 @@ export function applyWorkspacePreset(
     setRight(['notes', 'layers', 'properties'], [], false);
   } else if (presetId === 'minimal') {
     base.toolbars.standard.visible = false;
+    base.toolbars.options.visible = false;
     base.toolbars.tools.visible = true;
     base.toolbars.modify.visible = false;
+    base.toolbars.selection.visible = false;
+    base.toolbars.layers.visible = false;
+    base.toolbars['type-vector'].visible = false;
     base.toolbars.annotation.visible = false;
     base.toolbars.colors.visible = false;
     setRight([], [], false);

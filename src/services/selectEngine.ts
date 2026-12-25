@@ -1,5 +1,11 @@
 import { SelectionAlgebraMode, SelectionRect } from '../types/editor';
 import { isPointInSelection } from './pixelTools';
+import {
+  clusterBackgroundPaletteLab,
+  fastGuidedFilterGray,
+  labDeltaE,
+  srgbToLab,
+} from './highSpeedEngine';
 
 export interface SoftSelectionBuffer {
   width: number;
@@ -758,7 +764,8 @@ export function computeFocusAreaMask(
 }
 
 /**
- * Offline multi-cue Subject segmentation (Lab background contrast + center saliency + edge energy).
+ * Offline multi-cue Subject segmentation (multi-cluster CIE Lab background contrast
+ * + local edge saliency + center prior + Fast Guided Filter edge-snapping refinement).
  */
 export function computeSubjectSegmentationMask(
   rgba: Uint8ClampedArray,
@@ -766,35 +773,15 @@ export function computeSubjectSegmentationMask(
   height: number,
   refineRadius = 4
 ): SoftSelectionBuffer {
-  // Estimate background color model from border strip
-  let br = 0;
-  let bg = 0;
-  let bb = 0;
-  let bCount = 0;
-  for (let x = 0; x < width; x++) {
-    for (const y of [0, 1, height - 2, height - 1]) {
-      const cy = Math.max(0, Math.min(height - 1, y));
-      const p = (cy * width + x) * 4;
-      br += rgba[p];
-      bg += rgba[p + 1];
-      bb += rgba[p + 2];
-      bCount++;
-    }
+  const n = width * height;
+  const palette = clusterBackgroundPaletteLab(rgba, width, height, 5);
+  const guideLum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    guideLum[i] = (0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]) / 255;
   }
-  for (let y = 2; y < height - 2; y++) {
-    for (const x of [0, width - 1]) {
-      const p = (y * width + x) * 4;
-      br += rgba[p];
-      bg += rgba[p + 1];
-      bb += rgba[p + 2];
-      bCount++;
-    }
-  }
-  const avgBr = br / Math.max(1, bCount);
-  const avgBg = bg / Math.max(1, bCount);
-  const avgBb = bb / Math.max(1, bCount);
 
-  const score = makeFloatBuffer(width * height);
+  const score = makeFloatBuffer(n);
   for (let y = 0; y < height; y++) {
     const ny = (y / Math.max(1, height - 1) - 0.52) * 2;
     for (let x = 0; x < width; x++) {
@@ -802,22 +789,32 @@ export function computeSubjectSegmentationMask(
       const centerPrior = Math.exp(-(nx * nx * 1.15 + ny * ny * 0.95));
       const i = y * width + x;
       const p = i * 4;
-      const colorDiff = normalizedColorDistance(
-        rgba[p],
-        rgba[p + 1],
-        rgba[p + 2],
-        avgBr,
-        avgBg,
-        avgBb,
-        'lab'
-      );
-      const raw = colorDiff * 0.95 + centerPrior * 0.42;
-      score[i] = clamp01((raw - 0.42) / 0.24);
+      const lab = srgbToLab(rgba[p], rgba[p + 1], rgba[p + 2]);
+      let minDeltaE = Infinity;
+      for (let c = 0; c < palette.length; c++) {
+        const d = labDeltaE(lab, palette[c]);
+        if (d < minDeltaE) minDeltaE = d;
+      }
+      const colorDiff = Math.min(1, minDeltaE / 55);
+      // Local edge energy boost so sharp foreground silhouettes hold cleanly
+      const grad =
+        x > 0 && y > 0
+          ? Math.abs(guideLum[i] - guideLum[i - 1]) + Math.abs(guideLum[i] - guideLum[i - width])
+          : 0;
+      const raw = colorDiff * 0.92 + centerPrior * 0.4 + Math.min(0.18, grad * 0.65);
+      score[i] = clamp01((raw - 0.40) / 0.24);
     }
   }
-  let mask = modifySmooth({ width, height, alpha: score }, 2);
-  mask = modifyFeather(mask, Math.max(1, Math.min(8, refineRadius)));
-  return mask;
+
+  // Edge-preserving Fast Guided Filter snaps the soft mask onto real contours
+  const gRadius = Math.max(1, Math.min(6, Math.round(refineRadius)));
+  const guided =
+    width >= 6 && height >= 6
+      ? fastGuidedFilterGray(guideLum, score, width, height, gRadius, 0.005)
+      : score;
+  const outAlpha = makeFloatBuffer(n);
+  outAlpha.set(guided);
+  return { width, height, alpha: outAlpha };
 }
 
 /**

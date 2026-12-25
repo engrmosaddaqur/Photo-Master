@@ -1,5 +1,6 @@
 import { SelectionRect } from '../types/editor';
 import { removeObjectInpaintBuffer } from './pixelTools';
+import { fastBilateralDenoiseRgba, separableGaussianBlurRgba } from './highSpeedEngine';
 
 function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
@@ -319,8 +320,8 @@ export function expandCanvasContentAware(
 }
 
 /**
- * Applies Unsharp Mask / Smart Sharpen, Noise Reduction, and/or Film Grain (Add Noise)
- * directly to an RGBA buffer.
+ * Applies separable Gaussian Unsharp Mask / Smart Sharpen, edge-preserving Bilateral
+ * Noise Reduction, and/or Film Grain (Add Noise) directly to an RGBA buffer.
  */
 export function applyNoiseAndSharpenBuffer(
   src: Uint8ClampedArray,
@@ -336,14 +337,24 @@ export function applyNoiseAndSharpenBuffer(
   }
 ): Uint8ClampedArray {
   const out = new Uint8ClampedArray(src.length);
-  const rad = Math.max(1, Math.min(4, Math.round(opts.radius || 1)));
+  const rad = Math.max(1, Math.min(5, Math.round(opts.radius || 1)));
   const sharpAmt = Math.max(0, Math.min(2, opts.amount / 100));
   const denoiseMix = Math.max(0, Math.min(1, opts.denoise / 100));
   const noiseAmp = Math.max(0, Math.min(40, opts.noise)) * 1.6;
 
+  // O(W*H*r) separable Gaussian base for crisp unsharp mask residual
+  const blurRgb = sharpAmt > 0 ? separableGaussianBlurRgba(src, width, height, rad) : null;
+  // Edge-preserving bilateral pass for natural denoising without smearing sharp contours
+  const denoisedRgb =
+    denoiseMix > 0
+      ? fastBilateralDenoiseRgba(src, width, height, Math.min(3, rad), 18 + denoiseMix * 32)
+      : null;
+
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 4;
+      const p = y * width + x;
+      const idx = p * 4;
+      const t3 = p * 3;
       const r0 = src[idx];
       const g0 = src[idx + 1];
       const b0 = src[idx + 2];
@@ -352,41 +363,21 @@ export function applyNoiseAndSharpenBuffer(
       let g = g0;
       let b = b0;
 
-      if (sharpAmt > 0 || denoiseMix > 0) {
-        let sr = 0;
-        let sg = 0;
-        let sb = 0;
-        let cnt = 0;
-        for (let dy = -rad; dy <= rad; dy++) {
-          const sy = Math.max(0, Math.min(height - 1, y + dy));
-          for (let dx = -rad; dx <= rad; dx++) {
-            const sx = Math.max(0, Math.min(width - 1, x + dx));
-            const si = (sy * width + sx) * 4;
-            sr += src[si];
-            sg += src[si + 1];
-            sb += src[si + 2];
-            cnt++;
-          }
-        }
-        const br = sr / cnt;
-        const bg = sg / cnt;
-        const bb = sb / cnt;
+      if (denoisedRgb) {
+        const mix = denoiseMix * 0.78;
+        r = r * (1 - mix) + denoisedRgb[t3] * mix;
+        g = g * (1 - mix) + denoisedRgb[t3 + 1] * mix;
+        b = b * (1 - mix) + denoisedRgb[t3 + 2] * mix;
+      }
 
-        if (denoiseMix > 0) {
-          r = r * (1 - denoiseMix * 0.6) + br * (denoiseMix * 0.6);
-          g = g * (1 - denoiseMix * 0.6) + bg * (denoiseMix * 0.6);
-          b = b * (1 - denoiseMix * 0.6) + bb * (denoiseMix * 0.6);
-        }
-
-        if (sharpAmt > 0) {
-          const dr = r0 - br;
-          const dg = g0 - bg;
-          const db = b0 - bb;
-          if (Math.abs(dr) + Math.abs(dg) + Math.abs(db) >= opts.threshold * 3) {
-            r += dr * sharpAmt;
-            g += dg * sharpAmt;
-            b += db * sharpAmt;
-          }
+      if (blurRgb && sharpAmt > 0) {
+        const dr = r0 - blurRgb[t3];
+        const dg = g0 - blurRgb[t3 + 1];
+        const db = b0 - blurRgb[t3 + 2];
+        if (Math.abs(dr) + Math.abs(dg) + Math.abs(db) >= opts.threshold * 3) {
+          r += dr * sharpAmt;
+          g += dg * sharpAmt;
+          b += db * sharpAmt;
         }
       }
 
