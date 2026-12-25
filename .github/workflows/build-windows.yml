@@ -2,29 +2,58 @@ name: Build Windows Desktop EXE
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, master, 'feature/**' ]
+  workflow_call:
+    inputs:
+      artifact_name:
+        description: 'Uploaded GitHub Actions artifact name'
+        required: false
+        default: 'PHOTO-MASTER-Windows'
+        type: string
+      skip_validation:
+        description: 'Skip duplicate lint/test when caller already validated'
+        required: false
+        default: false
+        type: boolean
   pull_request:
     branches: [ main, master ]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
+      - 'src-tauri/**'
+      - '.github/workflows/build-windows.yml'
 
 concurrency:
-  group: windows-exe-${{ github.ref }}
+  group: windows-exe-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-windows:
+    name: Compile Tauri v2 Windows EXE
     runs-on: windows-latest
-    permissions:
-      contents: read
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -56,9 +85,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: TypeScript typecheck
+        if: ${{ !inputs.skip_validation }}
         run: npm run lint
 
       - name: Run unit & integration tests
+        if: ${{ !inputs.skip_validation }}
         run: npm test -- --testTimeout=30000
 
       - name: Build production frontend
@@ -108,12 +139,15 @@ jobs:
           }
 
           if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
-            [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
-            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($signtool) {
-              & $signtool.FullName sign /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 "PHOTO-MASTER-Setup.exe" "PHOTO-MASTER-Portable.exe"
+            try {
+              [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+              $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($signtool) {
+                & $signtool.FullName sign /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 "PHOTO-MASTER-Setup.exe" "PHOTO-MASTER-Portable.exe"
+              }
+            } finally {
+              Remove-Item "cert.pfx" -Force -ErrorAction SilentlyContinue
             }
-            Remove-Item "cert.pfx" -Force -ErrorAction SilentlyContinue
           }
 
           $setupHash = (Get-FileHash "PHOTO-MASTER-Setup.exe" -Algorithm SHA256).Hash.ToLower()
@@ -126,15 +160,15 @@ jobs:
           Get-Item PHOTO-MASTER-*.exe | Format-Table Name, Length
           @(
             "### Windows Desktop Executables Ready"
-            "- Artifact: ``PHOTO-MASTER-Windows``"
+            "- Artifact: ``${{ inputs.artifact_name || 'PHOTO-MASTER-Windows' }}``"
             "- Installer: ``PHOTO-MASTER-Setup.exe`` ($([math]::Round((Get-Item 'PHOTO-MASTER-Setup.exe').Length / 1MB, 2)) MB) — ``$setupHash``"
             "- Portable: ``PHOTO-MASTER-Portable.exe`` ($([math]::Round((Get-Item 'PHOTO-MASTER-Portable.exe').Length / 1MB, 2)) MB) — ``$portableHash``"
           ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
 
-      - name: Upload PHOTO-MASTER-Setup.exe artifact
+      - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PHOTO-MASTER-Windows
+          name: ${{ inputs.artifact_name || 'PHOTO-MASTER-Windows' }}
           path: |
             PHOTO-MASTER-Setup.exe
             PHOTO-MASTER-Portable.exe

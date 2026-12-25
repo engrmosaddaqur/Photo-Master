@@ -2,31 +2,54 @@ name: PHOTO MASTER CI - Build & Test
 
 on:
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      artifact_name:
+        description: Name of the uploaded production web build artifact
+        value: ${{ jobs.validate-and-build.outputs.artifact_name }}
   push:
     branches: [ main, master, 'feature/**' ]
   pull_request:
     branches: [ main, master ]
 
+concurrency:
+  group: ci-web-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   validate-and-build:
     name: Typecheck, Test & Production Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact_name: PHOTO-MASTER-Web-Dist
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund
           else
-            npm install
+            npm install --no-audit --no-fund
           fi
 
       - name: TypeScript typecheck
@@ -38,11 +61,23 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Verify production bundle output
-        run: test -f dist/index.html
+      - name: Verify production bundle & write summary
+        run: |
+          set -euo pipefail
+          test -f dist/index.html
+          DIST_SIZE=$(du -sh dist | cut -f1)
+          FILE_COUNT=$(find dist -type f | wc -l | tr -d ' ')
+          {
+            echo "### PHOTO MASTER Web CI Passed"
+            echo "- Bundle size: **${DIST_SIZE}** (${FILE_COUNT} files)"
+            echo "- Artifact: \`PHOTO-MASTER-Web-Dist\`"
+            echo "- Node.js: \`$(node -v)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload web build artifact
         uses: actions/upload-artifact@v4
         with:
           name: PHOTO-MASTER-Web-Dist
           path: dist
+          if-no-files-found: error
+          retention-days: 30

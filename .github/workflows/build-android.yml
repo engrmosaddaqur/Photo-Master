@@ -11,29 +11,64 @@ on:
         options:
           - debug
           - release
-  push:
-    branches: [ main, master, 'feature/**' ]
+  workflow_call:
+    inputs:
+      build_type:
+        description: 'APK build variant when keystore secrets are not configured'
+        required: false
+        default: 'debug'
+        type: string
+      artifact_name:
+        description: 'Uploaded GitHub Actions artifact name'
+        required: false
+        default: 'PHOTO-MASTER-Android'
+        type: string
+      skip_validation:
+        description: 'Skip duplicate lint/test when caller already validated'
+        required: false
+        default: false
+        type: boolean
   pull_request:
     branches: [ main, master ]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
+      - 'capacitor.config.json'
+      - 'android/**'
+      - '.github/workflows/build-android.yml'
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-android:
+    name: Compile Capacitor Android APK
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
 
       - name: Install dependencies
         run: |
@@ -44,9 +79,11 @@ jobs:
           fi
 
       - name: TypeScript typecheck
+        if: ${{ !inputs.skip_validation }}
         run: npm run lint
 
       - name: Run unit & integration tests
+        if: ${{ !inputs.skip_validation }}
         run: npm test -- --testTimeout=30000
 
       - name: Build production frontend
@@ -167,6 +204,7 @@ jobs:
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
             APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            VARIANT_LABEL="release (signed)"
           elif [ "${INPUT_BUILD_TYPE:-debug}" = "release" ]; then
             keytool -genkeypair -v -keystore app/ephemeral-release.keystore \
               -alias photomaster -keyalg RSA -keysize 2048 -validity 10000 \
@@ -178,9 +216,11 @@ jobs:
               -Pandroid.injected.signing.key.alias="photomaster" \
               -Pandroid.injected.signing.key.password="photomaster123"
             APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            VARIANT_LABEL="release (ephemeral CI signing)"
           else
             ./gradlew assembleDebug --no-daemon
             APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            VARIANT_LABEL="debug"
           fi
           test -n "$APK_PATH" && test -f "$APK_PATH"
           cp "$APK_PATH" ../PHOTO-MASTER.apk
@@ -189,15 +229,20 @@ jobs:
           ls -lh PHOTO-MASTER.apk
           {
             echo "### Android APK Ready"
-            echo "- Artifact: \`PHOTO-MASTER-Android\`"
+            echo "- Variant: **${VARIANT_LABEL}**"
+            echo "- Artifact: \`${{ inputs.artifact_name || 'PHOTO-MASTER-Android' }}\`"
             echo "- File: \`PHOTO-MASTER.apk\` ($(du -h PHOTO-MASTER.apk | cut -f1))"
             echo "- SHA-256: \`$(cut -d' ' -f1 PHOTO-MASTER.apk.sha256)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Clean up temporary keystores
+        if: always()
+        run: rm -f android/app/release.keystore android/app/ephemeral-release.keystore
+
       - name: Upload PHOTO-MASTER.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PHOTO-MASTER-Android
+          name: ${{ inputs.artifact_name || 'PHOTO-MASTER-Android' }}
           path: |
             PHOTO-MASTER.apk
             PHOTO-MASTER.apk.sha256

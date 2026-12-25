@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag (use "latest" to update rolling download release, or e.g. v1.0.0)'
+        description: 'Release tag (use "latest" to update rolling download release, or e.g. v1.1.0)'
         required: true
         default: 'latest'
       android_build_type:
@@ -15,6 +15,11 @@ on:
         options:
           - debug
           - release
+      prerelease:
+        description: 'Mark release as pre-release'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [ main, master ]
     tags:
@@ -28,273 +33,79 @@ permissions:
   contents: write
 
 jobs:
-  test:
+  ci:
     name: Validate Lint, Tests & Production Web Bundle
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: |
-          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-      - run: npm run lint
-      - run: npm test -- --testTimeout=30000
-      - run: npm run build
+    uses: ./.github/workflows/main.yml
+    permissions:
+      contents: read
 
   android:
     name: Build Android APK
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: |
-          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-          npm run build
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-release-${{ runner.os }}-${{ hashFiles('capacitor.config.json', 'android/app/build.gradle') }}
-          restore-keys: |
-            gradle-release-${{ runner.os }}-
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK Platform 35 & accept licenses
-        run: |
-          set -euo pipefail
-          if command -v sdkmanager >/dev/null 2>&1; then
-            yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
-          fi
-      - name: Prepare Capacitor Android & Build APK
-        env:
-          CI: 'true'
-          CAPACITOR_NO_TELEMETRY: '1'
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          INPUT_BUILD_TYPE: ${{ inputs.android_build_type }}
-        run: |
-          set -euo pipefail
-          npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
-          if [ ! -f android/gradlew ]; then
-            mkdir -p /tmp/pm-android-backup
-            [ -f android/app/proguard-rules.pro ] && cp android/app/proguard-rules.pro /tmp/pm-android-backup/proguard-rules.pro
-            rm -rf android
-            npx --yes cap add android
-            if [ -f /tmp/pm-android-backup/proguard-rules.pro ]; then
-              cp /tmp/pm-android-backup/proguard-rules.pro android/app/proguard-rules.pro
-            fi
-            node -e '
-              const fs = require("fs");
-              const p = "android/app/src/main/AndroidManifest.xml";
-              if (!fs.existsSync(p)) process.exit(0);
-              let xml = fs.readFileSync(p, "utf8");
-              if (!xml.includes("android:largeHeap=\"true\"")) {
-                xml = xml.replace("<application", "<application\n        android:largeHeap=\"true\"");
-              }
-              const perms = [
-                "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />",
-                "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
-                "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"29\" />"
-              ].filter(line => !xml.includes(line));
-              if (perms.length) {
-                xml = xml.replace("</manifest>", "    " + perms.join("\n    ") + "\n</manifest>");
-              }
-              if (!xml.includes("image/*")) {
-                xml = xml.replace("</activity>", "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:mimeType=\"image/*\" />\n            </intent-filter>\n        </activity>");
-              }
-              fs.writeFileSync(p, xml);
-            '
-          fi
-          if ! command -v convert >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
-          fi
-          LOGO_SRC="public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png"
-          if [ -f "$LOGO_SRC" ]; then
-            mkdir -p android/app/src/main/res/values android/app/src/main/res/mipmap-anydpi-v26
-            node -e '
-              const fs = require("fs");
-              fs.writeFileSync(
-                "android/app/src/main/res/values/ic_launcher_background.xml",
-                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#09090B</color>\n</resources>\n"
-              );
-              const adaptiveXml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <background android:drawable=\"@color/ic_launcher_background\"/>\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\"/>\n</adaptive-icon>\n";
-              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", adaptiveXml);
-              fs.writeFileSync("android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", adaptiveXml);
-            '
-            for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
-              DENSITY="${entry%%:*}"
-              REST="${entry#*:}"
-              LEGACY_SIZE="${REST%%:*}"
-              FG_SIZE="${REST##*:}"
-              INNER_SIZE=$((FG_SIZE * 72 / 108))
-              RES_DIR="android/app/src/main/res/mipmap-${DENSITY}"
-              mkdir -p "$RES_DIR"
-              rm -f "$RES_DIR/ic_launcher_background.png"
-              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher.png"
-              convert "$LOGO_SRC" -alpha on -resize "${LEGACY_SIZE}x${LEGACY_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_round.png"
-              convert "$LOGO_SRC" -alpha on -resize "${INNER_SIZE}x${INNER_SIZE}" -background none -gravity center -extent "${FG_SIZE}x${FG_SIZE}" -strip "PNG32:$RES_DIR/ic_launcher_foreground.png"
-            done
-          fi
-          npx --yes cap sync android
-          cd android
-          chmod +x gradlew
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-            ./gradlew assembleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-            APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          elif [ "${INPUT_BUILD_TYPE:-debug}" = "release" ]; then
-            keytool -genkeypair -v -keystore app/ephemeral-release.keystore \
-              -alias photomaster -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass photomaster123 -keypass photomaster123 \
-              -dname "CN=PHOTO MASTER, OU=Studio, O=Mosaddaq, L=Studio, S=Web, C=US"
-            ./gradlew assembleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/ephemeral-release.keystore" \
-              -Pandroid.injected.signing.store.password="photomaster123" \
-              -Pandroid.injected.signing.key.alias="photomaster" \
-              -Pandroid.injected.signing.key.password="photomaster123"
-            APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          else
-            ./gradlew assembleDebug --no-daemon
-            APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          fi
-          test -n "$APK_PATH" && test -f "$APK_PATH"
-          cp "$APK_PATH" ../PHOTO-MASTER.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-android
-          path: PHOTO-MASTER.apk
-          if-no-files-found: error
+    needs: ci
+    uses: ./.github/workflows/build-android.yml
+    permissions:
+      contents: read
+    secrets: inherit
+    with:
+      build_type: ${{ inputs.android_build_type || 'debug' }}
+      artifact_name: release-android
+      skip_validation: true
 
   windows:
     name: Build Windows EXE (Installer + Portable)
-    needs: test
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - name: Cache Rust & Cargo build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            src-tauri/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-      - shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (Test-Path package-lock.json) { npm ci --no-audit --no-fund } else { npm install --no-audit --no-fund }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2.0.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx tauri icon public/assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Stage & Optionally Sign Windows EXE Installers
-        env:
-          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) {
-            $exe = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "bundle\\nsis" } | Select-Object -First 1
-          }
-          if (-not $exe) {
-            Write-Error "NSIS setup EXE not found under src-tauri/target"
-            exit 1
-          }
-          Copy-Item $exe.FullName -Destination "PHOTO-MASTER-Setup.exe" -Force
-          $releaseDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
-          $portable = Get-ChildItem -Path $releaseDir -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
-          if (-not $portable) {
-            $portable = Get-ChildItem -Path "src-tauri/target" -Recurse -Filter "*.exe" -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\release\\" -and $_.FullName -notmatch "\\(bundle|build|deps|examples|incremental)\\" -and $_.Name -match '^(photo[-_ ]?master|PHOTO[-_ ]?MASTER)\.exe$' } | Select-Object -First 1
-          }
-          if ($portable) {
-            Copy-Item $portable.FullName -Destination "PHOTO-MASTER-Portable.exe" -Force
-          } else {
-            Write-Error "Compiled Windows portable EXE not found under $releaseDir"
-            exit 1
-          }
-          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
-            [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
-            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($signtool) {
-              & $signtool.FullName sign /f cert.pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td sha256 /fd sha256 "PHOTO-MASTER-Setup.exe" "PHOTO-MASTER-Portable.exe"
-            }
-            Remove-Item "cert.pfx" -Force -ErrorAction SilentlyContinue
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-windows
-          path: |
-            PHOTO-MASTER-Setup.exe
-            PHOTO-MASTER-Portable.exe
-          if-no-files-found: error
+    needs: ci
+    uses: ./.github/workflows/build-windows.yml
+    permissions:
+      contents: read
+    secrets: inherit
+    with:
+      artifact_name: release-windows
+      skip_validation: true
 
   publish:
     name: Publish Downloadable APK & EXE Package
     needs: [android, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
         with:
           pattern: release-*
           merge-multiple: true
 
       - name: Resolve Release Tag & Generate SHA-256 Checksums
         id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${{ github.ref_name }}"
-            PRERELEASE="false"
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
             REL_TITLE="PHOTO MASTER ${TAG}"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ] && [ "${{ inputs.version }}" != "latest" ]; then
-            TAG="${{ inputs.version }}"
-            PRERELEASE="false"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${INPUT_VERSION}" ] && [ "${INPUT_VERSION}" != "latest" ]; then
+            TAG="${INPUT_VERSION}"
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
             REL_TITLE="PHOTO MASTER ${TAG}"
           else
             TAG="latest"
             PRERELEASE="false"
             REL_TITLE="PHOTO MASTER Latest Build (APK + Windows EXE)"
           fi
+
           if [ "${TAG}" = "latest" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -f latest "${{ github.sha }}"
             git push -f origin refs/tags/latest || true
           fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "title=${REL_TITLE}" >> "$GITHUB_OUTPUT"
@@ -320,10 +131,11 @@ jobs:
           name: ${{ steps.meta.outputs.title }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          make_latest: true
+          make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
+          generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            ## PHOTO MASTER v1.0 — By Mosaddaq
+            ## PHOTO MASTER — By Mosaddaq
             One Photo. One Preset. Professional Results.
 
             ### Direct Downloads

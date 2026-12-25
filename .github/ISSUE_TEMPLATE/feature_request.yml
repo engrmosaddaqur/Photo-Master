@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a new tool, preset, format, or workflow improvement for PHOTO MASTER
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Tools & Toolbars
+        - Layers, Masks & Blending
+        - Presets & Adjustments
+        - File Formats / Export
+        - Windows Desktop / Android UI
+        - CI / Automation
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the feature
+      description: What problem does this solve and how should it work?
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context or screenshots
+    validations:
+      required: false
