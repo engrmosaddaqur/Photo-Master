@@ -342,7 +342,8 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
     expect(androidWf).toContain('ic_launcher_background.xml');
     expect(windowsWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
     expect(windowsWf).toContain('PHOTO-MASTER-Portable.exe');
-    expect(releaseWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(releaseWf).toContain('./.github/workflows/build-android.yml');
+    expect(releaseWf).toContain('./.github/workflows/build-windows.yml');
 
     const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
     expect(indexHtml).toContain('/apple-touch-icon.png');

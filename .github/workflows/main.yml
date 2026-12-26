@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      artifact_name: PHOTO-MASTER-Web-Dist
+      artifact_name: ${{ steps.bundle.outputs.artifact_name }}
 
     steps:
       - name: Checkout repository
@@ -62,9 +62,11 @@ jobs:
         run: npm run build
 
       - name: Verify production bundle & write summary
+        id: bundle
         run: |
           set -euo pipefail
           test -f dist/index.html
+          echo "artifact_name=PHOTO-MASTER-Web-Dist" >> "$GITHUB_OUTPUT"
           DIST_SIZE=$(du -sh dist | cut -f1)
           FILE_COUNT=$(find dist -type f | wc -l | tr -d ' ')
           {

@@ -1,28 +1,79 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { EditorProvider, useEditor } from './state/EditorContext';
 import { DesktopWorkspace } from './components/DesktopWorkspace';
 import { AndroidWorkspace } from './components/AndroidWorkspace';
-import { BeforeAfterModal } from './components/BeforeAfterModal';
-import { ExportModal } from './components/ExportModal';
-import { WorkflowModal } from './components/WorkflowModal';
-import { AboutModal } from './components/AboutModal';
-import { BatchProcessModal } from './components/BatchProcessModal';
-import { ShortcutsModal } from './components/ShortcutsModal';
-import { SettingsModal } from './components/SettingsModal';
-import { CameraCaptureModal } from './components/CameraCaptureModal';
-import { LiquifyModal, NewDocumentModal, CanvasSizeModal, ImageSizeModal } from './components/PhotoshopModals';
-import { ResolutionEnhanceModal } from './components/ResolutionEnhanceModal';
-import { SelectAndMaskModal } from './components/SelectAndMaskModal';
-import { ColorRangeModal, ContentAwareScaleModal, MeshWarpModal } from './components/ColorRangeWarpModals';
-import { RawDevelopModal } from './components/RawDevelopModal';
-import { MultiPhotoMergeModal } from './components/MultiPhotoMergeModal';
-import { VideoExtractModal } from './components/VideoExtractModal';
-import { PrintModal } from './components/PrintModal';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
-import { Mockup3DModal } from './components/Mockup3DModal';
 import { OfflineIndicator } from './components/PWAPrompts';
 import { UniversalDialogManager } from './components/UniversalDialogManager';
 import { UniversalFileDialog } from './components/UniversalFileDialog';
+import { CanvasErrorBoundary } from './components/CanvasErrorBoundary';
+
+const BeforeAfterModal = lazy(() =>
+  import('./components/BeforeAfterModal').then((m) => ({ default: m.BeforeAfterModal }))
+);
+const ExportModal = lazy(() =>
+  import('./components/ExportModal').then((m) => ({ default: m.ExportModal }))
+);
+const WorkflowModal = lazy(() =>
+  import('./components/WorkflowModal').then((m) => ({ default: m.WorkflowModal }))
+);
+const AboutModal = lazy(() =>
+  import('./components/AboutModal').then((m) => ({ default: m.AboutModal }))
+);
+const BatchProcessModal = lazy(() =>
+  import('./components/BatchProcessModal').then((m) => ({ default: m.BatchProcessModal }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const CameraCaptureModal = lazy(() =>
+  import('./components/CameraCaptureModal').then((m) => ({ default: m.CameraCaptureModal }))
+);
+const LiquifyModal = lazy(() =>
+  import('./components/PhotoshopModals').then((m) => ({ default: m.LiquifyModal }))
+);
+const NewDocumentModal = lazy(() =>
+  import('./components/PhotoshopModals').then((m) => ({ default: m.NewDocumentModal }))
+);
+const CanvasSizeModal = lazy(() =>
+  import('./components/PhotoshopModals').then((m) => ({ default: m.CanvasSizeModal }))
+);
+const ImageSizeModal = lazy(() =>
+  import('./components/PhotoshopModals').then((m) => ({ default: m.ImageSizeModal }))
+);
+const ResolutionEnhanceModal = lazy(() =>
+  import('./components/ResolutionEnhanceModal').then((m) => ({ default: m.ResolutionEnhanceModal }))
+);
+const SelectAndMaskModal = lazy(() =>
+  import('./components/SelectAndMaskModal').then((m) => ({ default: m.SelectAndMaskModal }))
+);
+const ColorRangeModal = lazy(() =>
+  import('./components/ColorRangeWarpModals').then((m) => ({ default: m.ColorRangeModal }))
+);
+const ContentAwareScaleModal = lazy(() =>
+  import('./components/ColorRangeWarpModals').then((m) => ({ default: m.ContentAwareScaleModal }))
+);
+const MeshWarpModal = lazy(() =>
+  import('./components/ColorRangeWarpModals').then((m) => ({ default: m.MeshWarpModal }))
+);
+const RawDevelopModal = lazy(() =>
+  import('./components/RawDevelopModal').then((m) => ({ default: m.RawDevelopModal }))
+);
+const MultiPhotoMergeModal = lazy(() =>
+  import('./components/MultiPhotoMergeModal').then((m) => ({ default: m.MultiPhotoMergeModal }))
+);
+const VideoExtractModal = lazy(() =>
+  import('./components/VideoExtractModal').then((m) => ({ default: m.VideoExtractModal }))
+);
+const PrintModal = lazy(() =>
+  import('./components/PrintModal').then((m) => ({ default: m.PrintModal }))
+);
+const Mockup3DModal = lazy(() =>
+  import('./components/Mockup3DModal').then((m) => ({ default: m.Mockup3DModal }))
+);
 
 const WorkspaceRouter: React.FC = () => {
   const { isAndroidLayout, toastMessage, mockup3dModalOpen, setMockup3dModalOpen } = useEditor();
@@ -30,29 +81,44 @@ const WorkspaceRouter: React.FC = () => {
   return (
     <>
       <GlobalShortcuts />
-      {isAndroidLayout ? <AndroidWorkspace /> : <DesktopWorkspace />}
-      <BeforeAfterModal />
-      <ExportModal />
-      <BatchProcessModal />
-      <WorkflowModal />
-      <AboutModal />
-      <ShortcutsModal />
-      <SettingsModal />
-      <CameraCaptureModal />
-      <NewDocumentModal />
-      <ImageSizeModal />
-      <ResolutionEnhanceModal />
-      <CanvasSizeModal />
-      <LiquifyModal />
-      <MeshWarpModal />
-      <ContentAwareScaleModal />
-      <ColorRangeModal />
-      <SelectAndMaskModal />
-      <RawDevelopModal />
-      <MultiPhotoMergeModal />
-      <VideoExtractModal />
-      <PrintModal />
-      <Mockup3DModal open={mockup3dModalOpen} onClose={() => setMockup3dModalOpen(false)} />
+      <CanvasErrorBoundary label={isAndroidLayout ? 'Mobile Workspace' : 'Desktop Workspace'}>
+        {isAndroidLayout ? <AndroidWorkspace /> : <DesktopWorkspace />}
+      </CanvasErrorBoundary>
+      <CanvasErrorBoundary label="Editor Modals" compact>
+        <Suspense fallback={null}>
+          <BeforeAfterModal />
+          <ExportModal />
+          <BatchProcessModal />
+          <WorkflowModal />
+          <AboutModal />
+          <ShortcutsModal />
+          <SettingsModal />
+          <CameraCaptureModal />
+          <NewDocumentModal />
+          <ImageSizeModal />
+          <ResolutionEnhanceModal />
+          <CanvasSizeModal />
+          <LiquifyModal />
+          <MeshWarpModal />
+          <ContentAwareScaleModal />
+          <ColorRangeModal />
+          <SelectAndMaskModal />
+          <RawDevelopModal />
+          <MultiPhotoMergeModal />
+          <VideoExtractModal />
+          <PrintModal />
+        </Suspense>
+      </CanvasErrorBoundary>
+      {mockup3dModalOpen && (
+        <CanvasErrorBoundary
+          label="3D Mockup Studio"
+          onRecover={() => setMockup3dModalOpen(false)}
+        >
+          <Suspense fallback={null}>
+            <Mockup3DModal open={mockup3dModalOpen} onClose={() => setMockup3dModalOpen(false)} />
+          </Suspense>
+        </CanvasErrorBoundary>
+      )}
       <UniversalFileDialog />
       <UniversalDialogManager />
       <OfflineIndicator />

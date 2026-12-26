@@ -43,6 +43,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useEditor } from '../state/EditorContext';
 import { RightPanelTab } from '../types/editor';
 import { CanvasStage } from './CanvasStage';
+import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
 import { FilterGalleryModal } from './FilterGalleryModal';
 import {
@@ -1431,12 +1432,14 @@ export const DesktopWorkspace: React.FC = () => {
                 className="flex-1 min-w-0 min-h-0 relative isolate z-0 overflow-hidden bg-[var(--ws-canvas)] flex flex-col"
               >
                 {activeDoc && (
-                  <CanvasStage
-                    isFullScreen={isPresentation}
-                    onToggleFullScreen={() =>
-                      setLayoutViewMode((m) => (m === 'presentation' ? 'model' : 'presentation'))
-                    }
-                  />
+                  <CanvasErrorBoundary compact label="Canvas Stage">
+                    <CanvasStage
+                      isFullScreen={isPresentation}
+                      onToggleFullScreen={() =>
+                        setLayoutViewMode((m) => (m === 'presentation' ? 'model' : 'presentation'))
+                      }
+                    />
+                  </CanvasErrorBoundary>
                 )}
 
                 {/* SUBTLE 4-EDGE DOCK GUIDES WHILE DRAGGING A TOOLBAR OR PANEL */}

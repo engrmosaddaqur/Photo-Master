@@ -15,6 +15,10 @@ let externalMattingBackend: ExternalMattingBackend | null = null;
 
 export function registerExternalMattingBackend(fn: ExternalMattingBackend | null): void {
   externalMattingBackend = fn;
+  if (!fn) {
+    activeOnnxModelId = null;
+    activeOnnxProvider = 'offline-cpu';
+  }
 }
 
 export function hasExternalMattingBackend(): boolean {
@@ -31,6 +35,121 @@ export async function runExternalMattingIfAvailable(
     return await externalMattingBackend(rgba, width, height);
   } catch {
     return null;
+  }
+}
+
+export interface OnnxRuntimeSessionLike {
+  inputNames: readonly string[];
+  outputNames: readonly string[];
+  run: (
+    feeds: Record<string, unknown>
+  ) => Promise<Record<string, { data: Float32Array | Uint8Array | Uint8ClampedArray }>>;
+}
+
+export interface OnnxRuntimeModuleLike {
+  InferenceSession: {
+    create: (
+      modelUrlOrBuffer: string | ArrayBuffer | Uint8Array,
+      options?: { executionProviders?: string[] }
+    ) => Promise<OnnxRuntimeSessionLike>;
+  };
+  Tensor: new (
+    type: string,
+    data: Float32Array | Uint8Array,
+    dims: number[]
+  ) => unknown;
+}
+
+export interface LocalInferenceStatus {
+  mode: 'onnx-runtime' | 'guided-filter-fallback';
+  activeModelId: LocalNeuralModelId | null;
+  provider: string;
+  hasExternalMattingBackend: boolean;
+}
+
+let activeOnnxModelId: LocalNeuralModelId | null = null;
+let activeOnnxProvider = 'offline-cpu';
+
+/**
+ * Returns the active local inference backend status. Automatically reports
+ * `guided-filter-fallback` when no external ONNX Runtime Web session is loaded.
+ */
+export function getLocalInferenceStatus(): LocalInferenceStatus {
+  return {
+    mode: externalMattingBackend ? 'onnx-runtime' : 'guided-filter-fallback',
+    activeModelId: activeOnnxModelId,
+    provider: externalMattingBackend ? activeOnnxProvider : 'guided-filter-cie-lab',
+    hasExternalMattingBackend: externalMattingBackend !== null,
+  };
+}
+
+/**
+ * Registers an optional caller-supplied ONNX Runtime Web (`onnxruntime-web`) module
+ * and model weights URL/buffer for local on-device matte inference.
+ * Falls back cleanly to the built-in Guided Filter / CIE Lab engine if loading fails
+ * or when no external runtime is installed.
+ */
+export async function tryRegisterOnnxRuntimeSession(
+  modelId: LocalNeuralModelId,
+  ortModule: OnnxRuntimeModuleLike | null | undefined,
+  weightsUrlOrBuffer: string | ArrayBuffer | Uint8Array,
+  options?: { executionProviders?: string[] }
+): Promise<{ ok: boolean; status: LocalInferenceStatus; reason?: string }> {
+  if (!ortModule || !ortModule.InferenceSession || !ortModule.Tensor) {
+    activeOnnxModelId = null;
+    activeOnnxProvider = 'offline-cpu';
+    return {
+      ok: false,
+      status: getLocalInferenceStatus(),
+      reason: 'No ONNX Runtime Web module supplied; using built-in Guided Filter fallback.',
+    };
+  }
+
+  const providers = options?.executionProviders ?? ['webgpu', 'wasm'];
+  try {
+    const session = await ortModule.InferenceSession.create(weightsUrlOrBuffer, {
+      executionProviders: providers,
+    });
+    const inputName = session.inputNames[0];
+    const outputName = session.outputNames[0];
+    if (!inputName || !outputName) {
+      throw new Error('ONNX session is missing expected input/output tensor names.');
+    }
+
+    registerExternalMattingBackend(async (rgba, width, height) => {
+      const planeSize = width * height;
+      const nchw = new Float32Array(3 * planeSize);
+      for (let i = 0; i < planeSize; i++) {
+        const p = i * 4;
+        nchw[i] = rgba[p] / 255;
+        nchw[planeSize + i] = rgba[p + 1] / 255;
+        nchw[2 * planeSize + i] = rgba[p + 2] / 255;
+      }
+      const inputTensor = new ortModule.Tensor('float32', nchw, [1, 3, height, width]);
+      const outputs = await session.run({ [inputName]: inputTensor });
+      const alphaTensor = outputs[outputName];
+      if (!alphaTensor || !alphaTensor.data) return null;
+
+      const out = new Uint8ClampedArray(rgba);
+      for (let i = 0; i < planeSize && i < alphaTensor.data.length; i++) {
+        const val = alphaTensor.data[i];
+        const alphaByte = val <= 1 ? Math.round(val * 255) : Math.round(val);
+        out[i * 4 + 3] = Math.max(0, Math.min(255, alphaByte));
+      }
+      return out;
+    });
+
+    activeOnnxModelId = modelId;
+    activeOnnxProvider = providers[0] || 'wasm';
+    return { ok: true, status: getLocalInferenceStatus() };
+  } catch (err) {
+    activeOnnxModelId = null;
+    activeOnnxProvider = 'offline-cpu';
+    return {
+      ok: false,
+      status: getLocalInferenceStatus(),
+      reason: err instanceof Error ? err.message : 'Failed to initialize ONNX session.',
+    };
   }
 }
 

@@ -22,8 +22,34 @@ permissions:
   id-token: write
 
 jobs:
+  check-pages:
+    name: Check GitHub Pages Availability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - name: Check whether GitHub Pages site is enabled
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          if [ "$STATUS" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is enabled — proceeding with deployment." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is not yet enabled (HTTP ${STATUS}). Enable Settings -> Pages -> Source: GitHub Actions to publish web previews." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build-pages:
     name: Build Static Web Bundle
+    needs: check-pages
+    if: needs.check-pages.outputs.enabled == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

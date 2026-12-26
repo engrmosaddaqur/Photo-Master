@@ -37,6 +37,9 @@ const BRUSH_TOOLS = new Set([
   'magic-eraser',
   'healing',
   'healing-brush',
+  'patch',
+  'content-aware-move',
+  'red-eye',
   'remove-tool',
   'clone-stamp',
   'pattern-stamp',
@@ -717,7 +720,169 @@ export const ToolOptionsBarBody: React.FC<{ isVertical?: boolean }> = ({ isVerti
       );
     }
 
-    // NAVIGATION (ZOOM / HAND / ROTATE VIEW)
+    // SLICE / SLICE SELECT / FRAME TOOLS
+    if (activeTool === 'slice' || activeTool === 'slice-select' || activeTool === 'frame') {
+      return (
+        <>
+          <button
+            type="button"
+            className={chipBtn(false)}
+            disabled={!activeDoc}
+            onClick={() => ed.setShowGrid(!ed.showGrid)}
+          >
+            <span>{ed.showGrid ? 'Hide Grid' : 'Show Grid'}</span>
+          </button>
+          <button
+            type="button"
+            className={chipBtn(false)}
+            disabled={!activeDoc}
+            onClick={() => ed.setExportModalOpen(true)}
+          >
+            <span>Export Slices…</span>
+          </button>
+          {activeTool === 'frame' && (
+            <button
+              type="button"
+              className={chipBtn(false)}
+              disabled={!activeDoc}
+              onClick={() =>
+                ed.addLayer('shape', {
+                  name: 'Placeholder Frame',
+                  shapeKind: 'rectangle',
+                  width: 0.4,
+                  height: 0.4,
+                  fillColor: '#3f3f46',
+                })
+              }
+            >
+              <span>+ Add Frame</span>
+            </button>
+          )}
+          {!isVertical && (
+            <>
+              <Sep />
+              <span className="text-[11px] text-[var(--ws-muted)] whitespace-nowrap">
+                {activeTool === 'frame' ? 'Drag to place clipping frame' : 'Drag to define export slice bounds'}
+              </span>
+            </>
+          )}
+        </>
+      );
+    }
+
+    // RULER / NOTE / COUNT TOOLS
+    if (activeTool === 'ruler' || activeTool === 'note' || activeTool === 'count') {
+      return (
+        <>
+          <label className="flex items-center gap-1.5 text-[11px] text-[var(--ws-muted)] shrink-0">
+            <span>Units:</span>
+            <select
+              aria-label="Document Measurement Unit"
+              value={activeDoc?.displayUnit ?? 'px'}
+              onChange={(e) => ed.setActiveDocumentUnit(e.target.value as 'px' | 'mm' | 'cm' | 'in' | 'pt')}
+              className="h-6 px-1.5 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[11px] text-[var(--ws-text)]"
+            >
+              <option value="px">px</option>
+              <option value="mm">mm</option>
+              <option value="cm">cm</option>
+              <option value="in">in</option>
+              <option value="pt">pt</option>
+            </select>
+          </label>
+          {!isVertical && <Sep />}
+          <button
+            type="button"
+            className={chipBtn(ed.showRulers)}
+            onClick={() => ed.setShowRulers(!ed.showRulers)}
+          >
+            <span>Rulers</span>
+          </button>
+          <button
+            type="button"
+            className={chipBtn(ed.snapToGuides)}
+            onClick={() => ed.setSnapToGuides(!ed.snapToGuides)}
+          >
+            <span>Snap</span>
+          </button>
+          {activeTool === 'note' && (
+            <button
+              type="button"
+              className={chipBtn(false)}
+              onClick={() => ed.setRightPanelTab('notes')}
+            >
+              <span>Open Notes Panel</span>
+            </button>
+          )}
+          {!isVertical && (
+            <>
+              <Sep />
+              <span className="text-[11px] text-[var(--ws-muted)] whitespace-nowrap">
+                {activeTool === 'ruler'
+                  ? 'Drag on canvas to measure distance & angle'
+                  : activeTool === 'note'
+                    ? 'Click canvas to attach review pin'
+                    : 'Click canvas to add numbered marker'}
+              </span>
+            </>
+          )}
+        </>
+      );
+    }
+
+    // ROTATE VIEW TOOL
+    if (activeTool === 'rotate-view') {
+      return (
+        <>
+          <CompactSlider
+            label="Angle"
+            value={activeDoc?.transform?.straighten ?? 0}
+            min={-45}
+            max={45}
+            step={0.5}
+            unit="°"
+            onChange={(val) => ed.updateTransform({ straighten: val })}
+          />
+          {!isVertical && <Sep />}
+          <button
+            type="button"
+            className={chipBtn(false)}
+            disabled={!activeDoc}
+            onClick={() =>
+              ed.updateTransform(
+                { rotation90: ((((activeDoc?.transform?.rotation90 ?? 0) - 90 + 360) % 360) as 0 | 90 | 180 | 270) },
+                'Rotate -90°'
+              )
+            }
+          >
+            <span>-90°</span>
+          </button>
+          <button
+            type="button"
+            className={chipBtn(false)}
+            disabled={!activeDoc}
+            onClick={() =>
+              ed.updateTransform(
+                { rotation90: ((((activeDoc?.transform?.rotation90 ?? 0) + 90) % 360) as 0 | 90 | 180 | 270) },
+                'Rotate +90°'
+              )
+            }
+          >
+            <span>+90°</span>
+          </button>
+          <button
+            type="button"
+            className={chipBtn(false)}
+            disabled={!activeDoc}
+            onClick={() => ed.updateTransform({ straighten: 0, rotation90: 0 }, 'Reset View Angle')}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset View</span>
+          </button>
+        </>
+      );
+    }
+
+    // NAVIGATION (ZOOM / HAND)
     return (
       <>
         <button type="button" className={iconBtn(false, !activeDoc)} title="Zoom Out" onClick={() => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2))))}>
@@ -742,6 +907,14 @@ export const ToolOptionsBarBody: React.FC<{ isVertical?: boolean }> = ({ isVerti
           <FlipHorizontal2 className="w-3 h-3" />
           <span>Reset Angle</span>
         </button>
+        {!isVertical && (
+          <>
+            <Sep />
+            <span className="text-[11px] text-[var(--ws-muted)] whitespace-nowrap">
+              Press mouse wheel anytime to Pan
+            </span>
+          </>
+        )}
       </>
     );
   };

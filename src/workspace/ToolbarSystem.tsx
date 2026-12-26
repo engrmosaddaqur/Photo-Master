@@ -1683,17 +1683,20 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
           const isSlotActive = slot.items.some((i) => isItemActive(i));
           const hasFlyout = slot.items.length > 1;
           const title = hasFlyout
-            ? `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''} — Right-click or click corner for ${slot.items.length} tools`
+            ? `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''} — Right-click, hold, or Shift+Click to switch (${slot.items.length} tools)`
             : `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''}`;
 
           return (
             <React.Fragment key={slot.slotId}>
-              {slot.separatorBefore && !twoCol && (
+              {slot.separatorBefore && (
                 <div
+                  aria-hidden="true"
                   className={
-                    isHoriz
-                      ? 'w-px h-4 bg-[var(--ws-border)] mx-0.5 shrink-0'
-                      : 'h-px w-4 bg-[var(--ws-border)] my-0.5 shrink-0'
+                    twoCol && !isHoriz
+                      ? 'col-span-2 h-px w-[82%] bg-[var(--ws-border)]/80 my-1 shrink-0'
+                      : isHoriz
+                        ? 'w-px h-4 bg-[var(--ws-border)] mx-0.5 shrink-0'
+                        : 'h-px w-4 bg-[var(--ws-border)] my-0.5 shrink-0'
                   }
                 />
               )}
@@ -1704,8 +1707,19 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                   aria-pressed={isSlotActive}
                   aria-haspopup={hasFlyout ? 'menu' : undefined}
                   aria-keyshortcuts={activeSubItem.shortcut}
+                  data-tool-slot={slot.slotId}
                   title={title}
                   onClick={(e) => {
+                    if (e.currentTarget.dataset.didLongPress === '1') {
+                      e.currentTarget.dataset.didLongPress = '0';
+                      return;
+                    }
+                    if (e.shiftKey && hasFlyout) {
+                      const curIdx = slot.items.findIndex((i) => i.id === activeSubItem.id);
+                      const nextItem = slot.items[(curIdx + 1) % slot.items.length];
+                      activateToolItem(slot, nextItem);
+                      return;
+                    }
                     if (isSlotActive && hasFlyout) {
                       openFlyoutForSlot(slot, e.currentTarget);
                     } else {
@@ -1718,10 +1732,12 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                     openFlyoutForSlot(slot, e.currentTarget);
                   }}
                   onPointerDown={(e) => {
+                    e.currentTarget.dataset.didLongPress = '0';
                     if (!hasFlyout || e.button !== 0) return;
                     const el = e.currentTarget;
                     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
                     longPressTimerRef.current = setTimeout(() => {
+                      el.dataset.didLongPress = '1';
                       openFlyoutForSlot(slot, el);
                     }, 380);
                   }}

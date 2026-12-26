@@ -70,6 +70,7 @@ import { PWAInstallButton } from './PWAPrompts';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 import { translate } from '../i18n/translations';
 import { CanvasStage } from './CanvasStage';
+import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { ContextualTaskBar } from './ContextualTaskBar';
 import {
   AdjustmentStudioModal,
@@ -540,7 +541,9 @@ export const AndroidWorkspace: React.FC = () => {
 
         {/* Large Photo Canvas + Contextual Task Bar */}
         <div className="flex-1 flex flex-col min-h-[46vh] relative overflow-hidden">
-          <CanvasStage compact />
+          <CanvasErrorBoundary compact label="Canvas Stage">
+            <CanvasStage compact />
+          </CanvasErrorBoundary>
           <div className="absolute bottom-2 inset-x-0 z-20 flex justify-center pointer-events-none px-2">
             <div className="pointer-events-auto max-w-full overflow-x-auto">
               <ContextualTaskBar
