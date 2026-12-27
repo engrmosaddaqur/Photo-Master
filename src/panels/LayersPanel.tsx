@@ -20,7 +20,6 @@ import {
   Folder,
   FolderPlus,
   Frame,
-  GripVertical,
   Image as ImageIcon,
   ImagePlus,
   Layers,
@@ -41,6 +40,7 @@ import { useEditor } from '../state/EditorContext';
 import { BlendIfConfig, BlendMode, LayerEffects, LayerItem, SmartFilterItem, SmartFilterKind } from '../types/editor';
 import { isBlendIfActive, PHOTOSHOP_BLEND_MODES } from '../services/blendEngine';
 import { PanelMenuButton, PanelMenuItem } from './PanelChrome';
+import { NumericStepperInput } from '../components/NumericStepperInput';
 
 const LAYER_COLOR_TAGS: Array<{
   id: NonNullable<LayerItem['colorTag']>;
@@ -554,23 +554,19 @@ export const LayersPanel: React.FC = () => {
                 </optgroup>
               ))}
             </select>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-[11px] text-zinc-600 dark:text-zinc-200">Opacity:</span>
-              <div className="relative w-14 bg-zinc-100 dark:bg-[#3f3f3f] border border-zinc-300 dark:border-[#626262] rounded-xs px-1.5 pt-0.5 pb-1">
-                <div className="flex items-center justify-between text-[10px] font-mono-nums text-zinc-900 dark:text-zinc-100 leading-none">
-                  <span>{selectedLayer.opacity}%</span>
-                  <ChevronDown className="w-2.5 h-2.5 text-zinc-400" />
-                </div>
-                <input
-                  aria-label="Layer Opacity"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={selectedLayer.opacity}
-                  onChange={(e) => updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) })}
-                  className="absolute inset-x-0 bottom-0 w-full h-1.5 opacity-60 hover:opacity-100 cursor-pointer accent-zinc-200"
-                />
-              </div>
+              <NumericStepperInput
+                ariaLabel="Layer Opacity"
+                value={selectedLayer.opacity}
+                min={0}
+                max={100}
+                step={1}
+                unit="%"
+                widthClass="w-[68px]"
+                onChange={(val) => updateLayerProps(selectedLayer.id, { opacity: val })}
+                onCommit={(val) => updateLayerProps(selectedLayer.id, { opacity: val }, true)}
+              />
             </div>
           </div>
 
@@ -644,25 +640,19 @@ export const LayersPanel: React.FC = () => {
                 <Lock className="w-3 h-3" />
               </button>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-[11px] text-zinc-600 dark:text-zinc-200">Fill:</span>
-              <div className="relative w-14 bg-zinc-100 dark:bg-[#3f3f3f] border border-zinc-300 dark:border-[#626262] rounded-xs px-1.5 pt-0.5 pb-1">
-                <div className="flex items-center justify-between text-[10px] font-mono-nums text-zinc-900 dark:text-zinc-100 leading-none">
-                  <span>{selectedLayer.fillOpacity ?? 100}%</span>
-                  <ChevronDown className="w-2.5 h-2.5 text-zinc-400" />
-                </div>
-                <input
-                  aria-label="Layer Fill Opacity"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={selectedLayer.fillOpacity ?? 100}
-                  onChange={(e) =>
-                    updateLayerProps(selectedLayer.id, { fillOpacity: Number(e.target.value) })
-                  }
-                  className="absolute inset-x-0 bottom-0 w-full h-1.5 opacity-60 hover:opacity-100 cursor-pointer accent-zinc-200"
-                />
-              </div>
+              <NumericStepperInput
+                ariaLabel="Layer Fill Opacity"
+                value={selectedLayer.fillOpacity ?? 100}
+                min={0}
+                max={100}
+                step={1}
+                unit="%"
+                widthClass="w-[68px]"
+                onChange={(val) => updateLayerProps(selectedLayer.id, { fillOpacity: val })}
+                onCommit={(val) => updateLayerProps(selectedLayer.id, { fillOpacity: val }, true)}
+              />
             </div>
           </div>
 
@@ -867,49 +857,45 @@ export const LayersPanel: React.FC = () => {
                 </label>
                 {dropShadow.enabled && (
                   <div className="grid grid-cols-3 gap-1.5 pl-4 text-[10px] text-zinc-500">
-                    <label className="space-y-0.5">
-                      <span>Blur {dropShadow.blur}px</span>
-                      <input
-                        type="range"
+                    <div className="space-y-0.5">
+                      <span className="block">Blur</span>
+                      <NumericStepperInput
+                        ariaLabel="Drop Shadow Blur"
+                        value={dropShadow.blur}
                         min={0}
                         max={48}
-                        value={dropShadow.blur}
-                        onChange={(e) =>
-                          patchFx({ dropShadow: { ...dropShadow, blur: Number(e.target.value) } })
-                        }
-                        className="w-full studio-slider"
+                        unit="px"
+                        compact
+                        widthClass="w-full"
+                        onChange={(val) => patchFx({ dropShadow: { ...dropShadow, blur: val } })}
                       />
-                    </label>
-                    <label className="space-y-0.5">
-                      <span>Dist Y {dropShadow.offsetY}</span>
-                      <input
-                        type="range"
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="block">Dist Y</span>
+                      <NumericStepperInput
+                        ariaLabel="Drop Shadow Distance Y"
+                        value={dropShadow.offsetY}
                         min={-30}
                         max={30}
-                        value={dropShadow.offsetY}
-                        onChange={(e) =>
-                          patchFx({
-                            dropShadow: { ...dropShadow, offsetY: Number(e.target.value) },
-                          })
-                        }
-                        className="w-full studio-slider"
+                        unit="px"
+                        compact
+                        widthClass="w-full"
+                        onChange={(val) => patchFx({ dropShadow: { ...dropShadow, offsetY: val } })}
                       />
-                    </label>
-                    <label className="space-y-0.5">
-                      <span>Alpha {dropShadow.opacity}%</span>
-                      <input
-                        type="range"
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="block">Alpha</span>
+                      <NumericStepperInput
+                        ariaLabel="Drop Shadow Alpha"
+                        value={dropShadow.opacity}
                         min={5}
                         max={100}
-                        value={dropShadow.opacity}
-                        onChange={(e) =>
-                          patchFx({
-                            dropShadow: { ...dropShadow, opacity: Number(e.target.value) },
-                          })
-                        }
-                        className="w-full studio-slider"
+                        unit="%"
+                        compact
+                        widthClass="w-full"
+                        onChange={(val) => patchFx({ dropShadow: { ...dropShadow, opacity: val } })}
                       />
-                    </label>
+                    </div>
                   </div>
                 )}
               </div>
@@ -939,19 +925,19 @@ export const LayersPanel: React.FC = () => {
                   )}
                 </label>
                 {strokeFx.enabled && (
-                  <label className="block pl-4 space-y-0.5 text-[10px] text-zinc-500">
-                    <span>Width {strokeFx.width}px</span>
-                    <input
-                      type="range"
+                  <div className="flex items-center justify-between gap-2 pl-4 text-[10px] text-zinc-500">
+                    <span>Width</span>
+                    <NumericStepperInput
+                      ariaLabel="Stroke Width"
+                      value={strokeFx.width}
                       min={1}
                       max={24}
-                      value={strokeFx.width}
-                      onChange={(e) =>
-                        patchFx({ stroke: { ...strokeFx, width: Number(e.target.value) } })
-                      }
-                      className="w-full studio-slider"
+                      unit="px"
+                      compact
+                      widthClass="w-[72px]"
+                      onChange={(val) => patchFx({ stroke: { ...strokeFx, width: val } })}
                     />
-                  </label>
+                  </div>
                 )}
               </div>
 
@@ -983,32 +969,32 @@ export const LayersPanel: React.FC = () => {
                 </label>
                 {outerGlow.enabled && (
                   <div className="grid grid-cols-2 gap-2 pl-4 text-[10px] text-zinc-500">
-                    <label className="space-y-0.5">
-                      <span>Spread {outerGlow.blur}px</span>
-                      <input
-                        type="range"
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span>Spread</span>
+                      <NumericStepperInput
+                        ariaLabel="Outer Glow Spread"
+                        value={outerGlow.blur}
                         min={2}
                         max={48}
-                        value={outerGlow.blur}
-                        onChange={(e) =>
-                          patchFx({ outerGlow: { ...outerGlow, blur: Number(e.target.value) } })
-                        }
-                        className="w-full studio-slider"
+                        unit="px"
+                        compact
+                        widthClass="w-[64px]"
+                        onChange={(val) => patchFx({ outerGlow: { ...outerGlow, blur: val } })}
                       />
-                    </label>
-                    <label className="space-y-0.5">
-                      <span>Opacity {outerGlow.opacity}%</span>
-                      <input
-                        type="range"
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span>Opacity</span>
+                      <NumericStepperInput
+                        ariaLabel="Outer Glow Opacity"
+                        value={outerGlow.opacity}
                         min={5}
                         max={100}
-                        value={outerGlow.opacity}
-                        onChange={(e) =>
-                          patchFx({ outerGlow: { ...outerGlow, opacity: Number(e.target.value) } })
-                        }
-                        className="w-full studio-slider"
+                        unit="%"
+                        compact
+                        widthClass="w-[64px]"
+                        onChange={(val) => patchFx({ outerGlow: { ...outerGlow, opacity: val } })}
                       />
-                    </label>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1043,21 +1029,19 @@ export const LayersPanel: React.FC = () => {
                   )}
                 </label>
                 {colorOverlay.enabled && (
-                  <label className="block pl-4 space-y-0.5 text-[10px] text-zinc-500">
-                    <span>Tint Opacity {colorOverlay.opacity}%</span>
-                    <input
-                      type="range"
+                  <div className="flex items-center justify-between gap-2 pl-4 text-[10px] text-zinc-500">
+                    <span>Tint Opacity</span>
+                    <NumericStepperInput
+                      ariaLabel="Tint Opacity"
+                      value={colorOverlay.opacity}
                       min={5}
                       max={100}
-                      value={colorOverlay.opacity}
-                      onChange={(e) =>
-                        patchFx({
-                          colorOverlay: { ...colorOverlay, opacity: Number(e.target.value) },
-                        })
-                      }
-                      className="w-full studio-slider"
+                      unit="%"
+                      compact
+                      widthClass="w-[72px]"
+                      onChange={(val) => patchFx({ colorOverlay: { ...colorOverlay, opacity: val } })}
                     />
-                  </label>
+                  </div>
                 )}
               </div>
 
@@ -1087,58 +1071,58 @@ export const LayersPanel: React.FC = () => {
                     updateLayerProps(selectedLayer.id, { blendIf: { ...merged, enabled: active } });
                   };
                   return (
-                    <div className="space-y-1 text-[10px] text-zinc-500">
+                    <div className="space-y-1.5 text-[10px] text-zinc-500">
                       <div className="grid grid-cols-2 gap-1.5">
-                        <label className="space-y-0.5">
-                          <span>This Min ({bif.grayMin})</span>
-                          <input
-                            aria-label="Blend If This Layer Min"
-                            type="range"
+                        <div className="flex items-center justify-between gap-1">
+                          <span>This Min</span>
+                          <NumericStepperInput
+                            ariaLabel="Blend If This Layer Min"
+                            value={bif.grayMin}
                             min={0}
                             max={250}
-                            value={bif.grayMin}
-                            onChange={(e) => patchBif({ grayMin: Math.min(bif.grayMax - 4, Number(e.target.value)) })}
-                            className="w-full studio-slider"
+                            compact
+                            widthClass="w-[58px]"
+                            onChange={(val) => patchBif({ grayMin: Math.min(bif.grayMax - 4, val) })}
                           />
-                        </label>
-                        <label className="space-y-0.5">
-                          <span>This Max ({bif.grayMax})</span>
-                          <input
-                            aria-label="Blend If This Layer Max"
-                            type="range"
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span>This Max</span>
+                          <NumericStepperInput
+                            ariaLabel="Blend If This Layer Max"
+                            value={bif.grayMax}
                             min={5}
                             max={255}
-                            value={bif.grayMax}
-                            onChange={(e) => patchBif({ grayMax: Math.max(bif.grayMin + 4, Number(e.target.value)) })}
-                            className="w-full studio-slider"
+                            compact
+                            widthClass="w-[58px]"
+                            onChange={(val) => patchBif({ grayMax: Math.max(bif.grayMin + 4, val) })}
                           />
-                        </label>
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-1.5">
-                        <label className="space-y-0.5">
-                          <span>Under Min ({bif.underMin})</span>
-                          <input
-                            aria-label="Blend If Underlying Min"
-                            type="range"
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Under Min</span>
+                          <NumericStepperInput
+                            ariaLabel="Blend If Underlying Min"
+                            value={bif.underMin}
                             min={0}
                             max={250}
-                            value={bif.underMin}
-                            onChange={(e) => patchBif({ underMin: Math.min(bif.underMax - 4, Number(e.target.value)) })}
-                            className="w-full studio-slider"
+                            compact
+                            widthClass="w-[58px]"
+                            onChange={(val) => patchBif({ underMin: Math.min(bif.underMax - 4, val) })}
                           />
-                        </label>
-                        <label className="space-y-0.5">
-                          <span>Under Max ({bif.underMax})</span>
-                          <input
-                            aria-label="Blend If Underlying Max"
-                            type="range"
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span>Under Max</span>
+                          <NumericStepperInput
+                            ariaLabel="Blend If Underlying Max"
+                            value={bif.underMax}
                             min={5}
                             max={255}
-                            value={bif.underMax}
-                            onChange={(e) => patchBif({ underMax: Math.max(bif.underMin + 4, Number(e.target.value)) })}
-                            className="w-full studio-slider"
+                            compact
+                            widthClass="w-[58px]"
+                            onChange={(val) => patchBif({ underMax: Math.max(bif.underMin + 4, val) })}
                           />
-                        </label>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1264,28 +1248,31 @@ export const LayersPanel: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                      <input
-                        type="range"
-                        aria-label={`${meta?.label ?? sf.kind} Amount`}
-                        min={1}
-                        max={sf.kind === 'gaussian-blur' ? 35 : 100}
-                        value={sf.amount}
-                        onChange={(e) => updateSf({ amount: Number(e.target.value) })}
-                        className="w-full studio-slider"
-                      />
+                      <div className="flex items-center justify-between gap-2 text-[9px] text-zinc-500">
+                        <span>Amount</span>
+                        <NumericStepperInput
+                          ariaLabel={`${meta?.label ?? sf.kind} Amount`}
+                          value={sf.amount}
+                          min={1}
+                          max={sf.kind === 'gaussian-blur' ? 35 : 100}
+                          compact
+                          widthClass="w-[62px]"
+                          onChange={(val) => updateSf({ amount: val })}
+                        />
+                      </div>
                       {(sf.kind === 'gaussian-blur' || sf.kind === 'unsharp-mask' || sf.kind === 'high-pass') && (
-                        <div className="flex items-center gap-1.5 text-[9px] text-zinc-500">
-                          <span className="w-10">Radius</span>
-                          <input
-                            type="range"
-                            aria-label={`${meta?.label ?? sf.kind} Radius`}
+                        <div className="flex items-center justify-between gap-2 text-[9px] text-zinc-500">
+                          <span>Radius</span>
+                          <NumericStepperInput
+                            ariaLabel={`${meta?.label ?? sf.kind} Radius`}
+                            value={sf.radius ?? 6}
                             min={1}
                             max={30}
-                            value={sf.radius ?? 6}
-                            onChange={(e) => updateSf({ radius: Number(e.target.value) })}
-                            className="flex-1 studio-slider"
+                            unit="px"
+                            compact
+                            widthClass="w-[62px]"
+                            onChange={(val) => updateSf({ radius: val })}
                           />
-                          <span className="font-mono-nums w-6 text-right">{sf.radius ?? 6}px</span>
                         </div>
                       )}
                     </div>

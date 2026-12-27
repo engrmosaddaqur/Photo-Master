@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { GripHorizontal, RotateCcw, X } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 
 export interface UniversalDialogProps {
   open: boolean;
@@ -87,8 +87,14 @@ export const UniversalDialog: React.FC<UniversalDialogProps> = ({
           className="pm-dialog-handle shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-zinc-200 dark:border-[#33333a] bg-zinc-50 dark:bg-[#26262b]"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden="true">
-              <GripHorizontal className="w-4 h-4" />
+            <span
+              className="shrink-0 flex items-center text-zinc-400 dark:text-zinc-500"
+              aria-hidden="true"
+            >
+              <span
+                data-grip-line="true"
+                className="block w-5 h-[2px] rounded-full bg-current"
+              />
             </span>
             {icon && <span className="shrink-0">{icon}</span>}
             <div className="min-w-0">

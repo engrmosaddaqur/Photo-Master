@@ -17,7 +17,7 @@ import {
   applyRedEyeCorrectionRgba,
   computeNormalizedFloodSelection,
   DIRECT_VERTEX_TOOL_IDS,
-  getUniversalToolCursor,
+  getUniversalToolCursorStyle,
   isStrokePaintTool,
   shouldShowBrushCursorRing,
   VECTOR_PATH_TOOL_IDS,
@@ -274,6 +274,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const [isDragFileOver, setIsDragFileOver] = useState(false);
   const [isHoveringSelection, setIsHoveringSelection] = useState(false);
   const [isMiddlePanning, setIsMiddlePanning] = useState(false);
+  const [isAltHeld, setIsAltHeld] = useState(false);
+  const [isSpacePanHeld, setIsSpacePanHeld] = useState(false);
   const middlePanOriginRef = useRef<{
     clientX: number;
     clientY: number;
@@ -966,9 +968,39 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     setContextMenu({ x: e.clientX, y: e.clientY });
   };
 
-  // Global listeners keep middle-mouse wheel panning smooth even outside the canvas element
+  // Track Alt (zoom-out cursor) and Spacebar (temporary Hand pan cursor) cleanly
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') setIsAltHeld(true);
+      if (ev.code === 'Space' && !ev.repeat) {
+        const tag = (ev.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !(ev.target as HTMLElement | null)?.isContentEditable) {
+          setIsSpacePanHeld(true);
+        }
+      }
+    };
+    const onKeyUp = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') setIsAltHeld(false);
+      if (ev.code === 'Space') setIsSpacePanHeld(false);
+    };
+    const onBlur = () => {
+      setIsAltHeld(false);
+      setIsSpacePanHeld(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // Global listeners keep middle-mouse wheel panning smooth + grabbing hand cursor active everywhere
   useEffect(() => {
     if (!isMiddlePanning) return;
+    document.documentElement.classList.add('pm-pan-grabbing');
     const onMove = (ev: PointerEvent) => {
       const origin = middlePanOriginRef.current;
       if (!origin) return;
@@ -980,6 +1012,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const endPan = () => {
       middlePanOriginRef.current = null;
       dragModeRef.current = null;
+      document.documentElement.classList.remove('pm-pan-grabbing');
       setIsMiddlePanning(false);
     };
     window.addEventListener('pointermove', onMove);
@@ -988,6 +1021,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     window.addEventListener('mouseup', endPan);
     window.addEventListener('blur', endPan);
     return () => {
+      document.documentElement.classList.remove('pm-pan-grabbing');
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', endPan);
       window.removeEventListener('pointercancel', endPan);
@@ -2043,7 +2077,17 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       data-testid="canvas-stage-viewport"
       data-tile-lod={tilePlan?.lod.label ?? '1:1 Full'}
       data-tile-saved-pct={tilePlan?.memoryReductionPct ?? 0}
-      style={{ touchAction: 'none' }}
+      style={{
+        touchAction: 'none',
+        cursor: getUniversalToolCursorStyle(activeTool, {
+          isMiddlePanning,
+          isHoveringSelection,
+          isAltHeld,
+          isSpacePanHeld,
+          isDraggingRotate: dragModeRef.current === 'rotate-view',
+          isPaintingMask,
+        }),
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragFileOver(true);
@@ -2072,7 +2116,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             : 'bg-zinc-300/80 dark:bg-[var(--ws-canvas)]'
       } ${showRulers && !compact ? 'pt-5 pl-5' : ''} ${
         isDragFileOver ? 'ring-2 ring-inset ring-sky-500' : ''
-      } ${isMiddlePanning ? 'cursor-grabbing' : activeTool === 'hand' ? 'cursor-grab' : ''}`}
+      }`}
     >
       {isMiddlePanning && (
         <div
@@ -2169,9 +2213,11 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${viewRotationDeg}deg)`,
           transformOrigin: 'center center',
-          cursor: getUniversalToolCursor(activeTool, {
+          cursor: getUniversalToolCursorStyle(activeTool, {
             isMiddlePanning,
             isHoveringSelection,
+            isAltHeld,
+            isSpacePanHeld,
             isDraggingRotate: dragModeRef.current === 'rotate-view',
             isPaintingMask,
           }),

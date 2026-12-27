@@ -40,7 +40,6 @@ import {
   Maximize2,
   MessageSquare,
   Minus,
-  MoreHorizontal,
   MousePointer2,
   Move,
   PaintBucket,
@@ -102,6 +101,7 @@ import {
 import { useEditor } from '../state/EditorContext';
 import { BlendMode, ToolId } from '../types/editor';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from '../components/UniversalFileDialog';
+import { NumericStepperInput } from '../components/NumericStepperInput';
 import {
   ToolbarDropTarget,
   W_TOOLBAR_META,
@@ -732,7 +732,13 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
               : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
           } ${state.locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
         >
-          <MoreHorizontal className="w-2.5 h-2.5" />
+          <span
+            aria-hidden="true"
+            data-grip-line="true"
+            className={`block rounded-full bg-current transition-all ${
+              isHoriz ? 'w-[2px] h-4' : 'w-4 h-[2px]'
+            }`}
+          />
         </button>
       </div>
 
@@ -1489,21 +1495,21 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
             ))}
           </select>
         )}
-        <label
-          title={`Layer Opacity: ${Math.round(selectedLayer.opacity * 100)}%`}
-          className={`flex items-center gap-1 text-[10px] text-[var(--ws-muted)] ${isHoriz ? 'flex-row' : 'flex-col'}`}
-        >
-          <span className="font-mono-nums text-[var(--ws-text)]">{Math.round(selectedLayer.opacity * 100)}%</span>
-          <input
-            type="range"
-            aria-label="Active Layer Opacity"
+        <div className={`flex items-center gap-1 text-[10px] text-[var(--ws-muted)] ${isHoriz ? 'flex-row' : 'flex-col'}`}>
+          {isHoriz && <span>Opacity:</span>}
+          <NumericStepperInput
+            ariaLabel="Active Layer Opacity"
+            value={Math.round(selectedLayer.opacity)}
             min={0}
             max={100}
-            value={Math.round(selectedLayer.opacity * 100)}
-            onChange={(e) => ed.updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) / 100 }, false)}
-            className={isHoriz ? 'w-14 h-1 accent-sky-500 cursor-pointer' : 'w-6 h-1 accent-sky-500 cursor-pointer'}
+            step={1}
+            unit="%"
+            compact
+            widthClass={isHoriz ? 'w-[64px]' : 'w-[54px]'}
+            onChange={(val) => ed.updateLayerProps(selectedLayer.id, { opacity: val }, false)}
+            onCommit={(val) => ed.updateLayerProps(selectedLayer.id, { opacity: val }, true)}
           />
-        </label>
+        </div>
       </div>
     ) : null;
     return <ToolbarFrame {...sharedFrameProps} items={items} customFooter={blendFooter} />;

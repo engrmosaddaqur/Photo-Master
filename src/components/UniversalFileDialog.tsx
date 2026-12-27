@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowUp,
+  ChevronRight,
   Clock,
   FileImage,
+  Folder,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   Image as ImageIcon,
   Layers,
@@ -20,6 +25,17 @@ import {
 } from '../export/exporter';
 import { saveNativeBinaryOrDownload } from '../services/nativeBridge';
 import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
+import {
+  VirtualFsState,
+  checkVirtualFileExists,
+  createVirtualFolder,
+  getFolderBreadcrumbs,
+  listFolderEntries,
+  loadVirtualFs,
+  matchesOpenExtensionFilter,
+  saveVirtualFs,
+  upsertVirtualFile,
+} from '../services/universalFileSystem';
 
 export type UniversalSaveFormat =
   | 'pmd'
@@ -215,6 +231,14 @@ export const UniversalFileDialog: React.FC = () => {
   const [transparentBg, setTransparentBg] = useState(false);
   const [alsoSaveVault, setAlsoSaveVault] = useState(true);
 
+  // Virtual directory browser & overwrite confirmation state
+  const [vfs, setVfs] = useState<VirtualFsState>(() => loadVirtualFs());
+  const [currentFolderId, setCurrentFolderId] = useState<string>('folder-projects');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [overwriteTargetName, setOverwriteTargetName] = useState<string | null>(null);
+
   const browseInputRef = useRef<HTMLInputElement | null>(null);
 
   const releaseStagedPreviews = useCallback((items: StagedFile[]) => {
@@ -227,6 +251,10 @@ export const UniversalFileDialog: React.FC = () => {
     setOpen(false);
     setIsDragOver(false);
     setIsBusy(false);
+    setCreatingFolder(false);
+    setNewFolderName('');
+    setFolderError(null);
+    setOverwriteTargetName(null);
     setStagedFiles((prev) => {
       releaseStagedPreviews(prev);
       return [];
@@ -244,11 +272,17 @@ export const UniversalFileDialog: React.FC = () => {
       }
       setMode(nextMode);
       setOpenTarget(detail?.target ?? 'document');
+      setVfs(loadVirtualFs());
+      setCreatingFolder(false);
+      setNewFolderName('');
+      setFolderError(null);
+      setOverwriteTargetName(null);
       if (nextMode === 'save' && activeDoc) {
         const stem = activeDoc.name.replace(/\.[^.]+$/, '') || 'Untitled';
         setFilenameStem(stem);
         const fmt = detail?.format ?? loadRememberedFormat();
         setSaveFormat(fmt);
+        setCurrentFolderId(fmt === 'pmd' ? 'folder-projects' : 'folder-exports');
       } else {
         setStagedFiles((prev) => {
           releaseStagedPreviews(prev);
@@ -366,70 +400,120 @@ export const UniversalFileDialog: React.FC = () => {
     }
   }, [activeDoc, closeDialog, handleBrowseDevice, importImageFiles, importImagesAsLayers, openTarget, showToast, stagedFiles]);
 
+  const executeSave = useCallback(
+    async (cleanStem: string, targetName: string) => {
+      if (!activeDoc) return;
+      setIsBusy(true);
+      setOverwriteTargetName(null);
+      try {
+        try {
+          window.localStorage.setItem(LAST_FORMAT_KEY, saveFormat);
+        } catch {
+          // ignore storage errors
+        }
+
+        let writtenBytes = 0;
+        if (saveFormat === 'pmd') {
+          const json = exportPmasterFile();
+          if (!json) {
+            throw new Error('Could not serialize project.');
+          }
+          if (alsoSaveVault) {
+            await saveCurrentProject();
+          }
+          const blob = new Blob([json], { type: 'application/json' });
+          writtenBytes = blob.size;
+          const method = await saveNativeBinaryOrDownload(blob, targetName);
+          showToast(
+            method === 'fs-picker' || method === 'tauri-fs'
+              ? `Saved ${targetName} to device`
+              : `Downloaded ${targetName}`
+          );
+        } else {
+          const result = await exportDocumentBlob(activeDoc, activePreset, {
+            format: saveFormat as ExportFormat,
+            quality,
+            transparentBackground: currentSaveMeta.alpha ? transparentBg : false,
+            filenameTemplate: cleanStem,
+            dpi: activeDoc.dpi ?? 300,
+          });
+          writtenBytes = result.blob.size;
+          const method = await saveNativeBinaryOrDownload(result.blob, targetName);
+          showToast(
+            method === 'fs-picker' || method === 'tauri-fs'
+              ? `Saved ${targetName} to device`
+              : `Exported ${targetName}`
+          );
+        }
+
+        const nextVfs = upsertVirtualFile(
+          vfs,
+          currentFolderId,
+          targetName,
+          writtenBytes,
+          saveFormat === 'pmd' ? activeDoc.id : undefined
+        );
+        setVfs(nextVfs);
+        saveVirtualFs(nextVfs);
+        closeDialog();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : `Failed to save ${targetName}.`);
+        setIsBusy(false);
+      }
+    },
+    [
+      activeDoc,
+      activePreset,
+      alsoSaveVault,
+      closeDialog,
+      currentFolderId,
+      currentSaveMeta.alpha,
+      exportPmasterFile,
+      quality,
+      saveCurrentProject,
+      saveFormat,
+      showToast,
+      transparentBg,
+      vfs,
+    ]
+  );
+
   const handleConfirmSave = useCallback(async () => {
     if (!activeDoc) return;
     const cleanStem =
       filenameStem.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\.[^.]+$/, '') || 'Untitled';
     const targetName = `${cleanStem}${currentSaveMeta.ext}`;
 
-    setIsBusy(true);
-    try {
-      try {
-        window.localStorage.setItem(LAST_FORMAT_KEY, saveFormat);
-      } catch {
-        // ignore storage errors
-      }
-
-      if (saveFormat === 'pmd') {
-        const json = exportPmasterFile();
-        if (!json) {
-          throw new Error('Could not serialize project.');
-        }
-        if (alsoSaveVault) {
-          await saveCurrentProject();
-        }
-        const blob = new Blob([json], { type: 'application/json' });
-        const method = await saveNativeBinaryOrDownload(blob, targetName);
-        showToast(
-          method === 'fs-picker' || method === 'tauri-fs'
-            ? `Saved ${targetName} to device`
-            : `Downloaded ${targetName}`
-        );
-      } else {
-        const result = await exportDocumentBlob(activeDoc, activePreset, {
-          format: saveFormat as ExportFormat,
-          quality,
-          transparentBackground: currentSaveMeta.alpha ? transparentBg : false,
-          filenameTemplate: cleanStem,
-          dpi: activeDoc.dpi ?? 300,
-        });
-        const method = await saveNativeBinaryOrDownload(result.blob, targetName);
-        showToast(
-          method === 'fs-picker' || method === 'tauri-fs'
-            ? `Saved ${targetName} to device`
-            : `Exported ${targetName}`
-        );
-      }
-      closeDialog();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : `Failed to save ${targetName}.`);
-      setIsBusy(false);
+    const existing = checkVirtualFileExists(vfs, currentFolderId, targetName);
+    if (existing && overwriteTargetName !== targetName) {
+      setOverwriteTargetName(targetName);
+      return;
     }
+    await executeSave(cleanStem, targetName);
   }, [
     activeDoc,
-    activePreset,
-    alsoSaveVault,
-    closeDialog,
-    currentSaveMeta.alpha,
+    currentFolderId,
     currentSaveMeta.ext,
-    exportPmasterFile,
+    executeSave,
     filenameStem,
-    quality,
-    saveCurrentProject,
-    saveFormat,
-    showToast,
-    transparentBg,
+    overwriteTargetName,
+    vfs,
   ]);
+
+  const handleCreateFolder = useCallback(() => {
+    const result = createVirtualFolder(vfs, currentFolderId, newFolderName);
+    if (result.error || !result.folder) {
+      setFolderError(result.error ?? 'Could not create folder.');
+      return;
+    }
+    setVfs(result.nextState);
+    saveVirtualFs(result.nextState);
+    setCurrentFolderId(result.folder.id);
+    setNewFolderName('');
+    setFolderError(null);
+    setCreatingFolder(false);
+    showToast(`Created folder "${result.folder.name}"`);
+  }, [currentFolderId, newFolderName, showToast, vfs]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
@@ -445,6 +529,18 @@ export const UniversalFileDialog: React.FC = () => {
   const recentList = useMemo(() => savedProjects.slice(0, 6), [savedProjects]);
   const saveGroups: Array<SaveFormatMeta['group']> = ['Project', 'Image', 'Document & Vector'];
   const fullSaveFilename = `${filenameStem.trim().replace(/\.[^.]+$/, '') || 'Untitled'}${currentSaveMeta.ext}`;
+  const breadcrumbs = useMemo(() => getFolderBreadcrumbs(vfs, currentFolderId), [currentFolderId, vfs]);
+  const currentEntries = useMemo(() => {
+    const raw = listFolderEntries(vfs, currentFolderId);
+    if (mode === 'open') {
+      return {
+        folders: raw.folders,
+        files: raw.files.filter((f) => matchesOpenExtensionFilter(f.name, openFilter)),
+      };
+    }
+    return raw;
+  }, [currentFolderId, mode, openFilter, vfs]);
+  const currentParentId = breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2].id : null;
 
   return (
     <UniversalDialog
@@ -554,6 +650,202 @@ export const UniversalFileDialog: React.FC = () => {
       }
     >
       <div className="p-4 sm:p-5 space-y-4" onKeyDown={handleKeyDown}>
+        {/* Shared Virtual Directory Navigation, Breadcrumb Bar & Folder Browser */}
+        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-800/60">
+            <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto" aria-label="Directory Breadcrumbs">
+              <button
+                type="button"
+                aria-label="Go to parent folder"
+                disabled={!currentParentId}
+                onClick={() => {
+                  if (currentParentId) setCurrentFolderId(currentParentId);
+                  setOverwriteTargetName(null);
+                }}
+                className="p-1 rounded-md hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 disabled:opacity-30 shrink-0"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              {breadcrumbs.map((crumb, idx) => (
+                <React.Fragment key={crumb.id}>
+                  {idx > 0 && <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentFolderId(crumb.id);
+                      setOverwriteTargetName(null);
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      idx === breadcrumbs.length - 1
+                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+                    }`}
+                  >
+                    {crumb.name}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingFolder((prev) => !prev);
+                setFolderError(null);
+              }}
+              className="px-2 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1 shrink-0"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-amber-500" />
+              <span>New Folder</span>
+            </button>
+          </div>
+
+          {creatingFolder && (
+            <div className="px-2.5 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-1">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => {
+                    setNewFolderName(e.target.value);
+                    setFolderError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleCreateFolder();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCreatingFolder(false);
+                      setFolderError(null);
+                    }
+                  }}
+                  placeholder="Folder name..."
+                  aria-label="New folder name"
+                  className="flex-1 min-w-0 px-2.5 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-sky-500/50"
+                />
+                <button
+                  type="button"
+                  onClick={handleCreateFolder}
+                  className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium"
+                >
+                  Create
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingFolder(false);
+                    setNewFolderName('');
+                    setFolderError(null);
+                  }}
+                  className="px-2 py-1 rounded-md text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                >
+                  Cancel
+                </button>
+              </div>
+              {folderError && <p className="text-[11px] text-rose-500">{folderError}</p>}
+            </div>
+          )}
+
+          <div className="p-2 max-h-28 overflow-y-auto">
+            {currentEntries.folders.length === 0 && currentEntries.files.length === 0 ? (
+              <div className="py-2 text-center text-[11px] text-zinc-500 dark:text-zinc-400">
+                No {mode === 'open' ? 'matching ' : ''}items in {breadcrumbs[breadcrumbs.length - 1]?.name ?? 'Workspace'}.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {currentEntries.folders.map((folder) => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentFolderId(folder.id);
+                      setOverwriteTargetName(null);
+                    }}
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent hover:border-amber-500/40 hover:bg-amber-500/10 text-left transition-colors"
+                  >
+                    <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span className="text-[11px] font-medium truncate text-zinc-800 dark:text-zinc-100">
+                      {folder.name}
+                    </span>
+                  </button>
+                ))}
+                {currentEntries.files.map((file) => (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() => {
+                      if (mode === 'save') {
+                        const dot = file.name.lastIndexOf('.');
+                        setFilenameStem(dot > 0 ? file.name.slice(0, dot) : file.name);
+                        setOverwriteTargetName(null);
+                      } else if (file.projectId) {
+                        const match = savedProjects.find((p) => p.id === file.projectId);
+                        if (match) {
+                          openProjectRecord(match);
+                          closeDialog();
+                          return;
+                        }
+                        showToast(`Selected ${file.name} — browse device to open external file.`);
+                      } else {
+                        showToast(`Selected ${file.name} — browse device to open external copy.`);
+                      }
+                    }}
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700/70 bg-white dark:bg-zinc-800/70 hover:border-sky-500/60 text-left transition-colors"
+                  >
+                    <FileImage className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-medium truncate text-zinc-800 dark:text-zinc-100">
+                        {file.name}
+                      </div>
+                      <div className="text-[9px] font-mono-nums text-zinc-500 dark:text-zinc-400">
+                        {formatBytes(file.sizeBytes)}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* In-app Overwrite Confirmation (zero window.confirm) */}
+        {mode === 'save' && overwriteTargetName && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm File Overwrite"
+            className="rounded-xl border border-amber-500/60 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>
+                <strong>{overwriteTargetName}</strong> already exists in this folder. Replace it?
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOverwriteTargetName(null)}
+                className="px-2.5 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanStem =
+                    filenameStem.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\.[^.]+$/, '') || 'Untitled';
+                  void executeSave(cleanStem, overwriteTargetName);
+                }}
+                className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+              >
+                Overwrite
+              </button>
+            </div>
+          </div>
+        )}
+
         {mode === 'open' ? (
           <>
             {/* Filter Tabs */}

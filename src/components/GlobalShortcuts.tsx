@@ -129,7 +129,6 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { id: 'toolbar-modify', keys: ['Alt', 'Shift', '6'], action: 'Toggle Modify Toolbar', description: 'Show or hide the Modify Toolbar', category: 'Toolbars & Layout' },
   { id: 'toolbar-annotation', keys: ['Alt', 'Shift', '7'], action: 'Toggle Annotation Toolbar', description: 'Show or hide the Annotation Markup Toolbar', category: 'Toolbars & Layout' },
   { id: 'toolbar-standard', keys: ['Alt', 'Shift', '8'], action: 'Toggle Standard Toolbar', description: 'Show or hide the Standard Horizontal Toolbar', category: 'Toolbars & Layout' },
-  { id: 'toolbar-ribbon', keys: ['Alt', 'Shift', '9'], action: 'Toggle Ribbon Toolbar', description: 'Show or hide the 11-tab Ribbon Toolbar', category: 'Toolbars & Layout' },
   { id: 'command-bar-focus', keys: ['Ctrl / Cmd', 'K'], action: 'Focus Command / Search Bar', description: 'Jump to universal command and tool search bar', category: 'Toolbars & Layout' },
   { id: 'toolbar-lock-all', keys: ['Alt', 'Shift', 'L'], action: 'Lock / Unlock All Toolbars', description: 'Toggle lock state for all toolbars to prevent accidental movement', category: 'Toolbars & Layout' },
   { id: 'toolbar-reset-all', keys: ['Alt', 'Shift', '0'], action: 'Reset All Toolbars', description: 'Restore all toolbars to their default dock, orientation, and icon size', category: 'Toolbars & Layout' },

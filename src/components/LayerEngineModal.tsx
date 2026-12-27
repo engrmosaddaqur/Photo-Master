@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { NumericStepperInput } from './NumericStepperInput';
 import {
   BlendMode,
   FillGeneratorConfig,
@@ -230,48 +231,44 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
             <div className="space-y-4">
               {/* Opacity vs Fill & Global Light */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-zinc-900/70 border border-zinc-800">
-                <label className="space-y-1">
-                  <div className="flex justify-between">
-                    <span>Opacity (Content + FX)</span>
-                    <span className="font-mono text-sky-400">{selectedLayer.opacity}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
+                <div className="flex items-center justify-between gap-2">
+                  <span>Opacity (Content + FX)</span>
+                  <NumericStepperInput
+                    ariaLabel="Layer Opacity (Content + FX)"
                     value={selectedLayer.opacity}
-                    onChange={(e) => updateLayerProps(selectedLayer.id, { opacity: Number(e.target.value) })}
-                    className="w-full accent-sky-500"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <div className="flex justify-between">
-                    <span>Fill (Content only, keeps FX)</span>
-                    <span className="font-mono text-emerald-400">{selectedLayer.fillOpacity ?? 100}%</span>
-                  </div>
-                  <input
-                    type="range"
                     min={0}
                     max={100}
-                    value={selectedLayer.fillOpacity ?? 100}
-                    onChange={(e) => updateLayerProps(selectedLayer.id, { fillOpacity: Number(e.target.value) })}
-                    className="w-full accent-emerald-500"
+                    unit="%"
+                    widthClass="w-[74px]"
+                    onChange={(val) => updateLayerProps(selectedLayer.id, { opacity: val })}
+                    onCommit={(val) => updateLayerProps(selectedLayer.id, { opacity: val }, true)}
                   />
-                </label>
-                <label className="space-y-1">
-                  <div className="flex justify-between">
-                    <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-400" /> Global Light Angle</span>
-                    <span className="font-mono text-amber-400">{globalLight}°</span>
-                  </div>
-                  <input
-                    type="range"
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Fill (Content only)</span>
+                  <NumericStepperInput
+                    ariaLabel="Layer Fill (Content only)"
+                    value={selectedLayer.fillOpacity ?? 100}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    widthClass="w-[74px]"
+                    onChange={(val) => updateLayerProps(selectedLayer.id, { fillOpacity: val })}
+                    onCommit={(val) => updateLayerProps(selectedLayer.id, { fillOpacity: val }, true)}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-400" /> Global Light</span>
+                  <NumericStepperInput
+                    ariaLabel="Global Light Angle"
+                    value={globalLight}
                     min={0}
                     max={360}
-                    value={globalLight}
-                    onChange={(e) => patchFx({ globalLightAngle: Number(e.target.value) })}
-                    className="w-full accent-amber-500"
+                    unit="°"
+                    widthClass="w-[74px]"
+                    onChange={(val) => patchFx({ globalLightAngle: val })}
                   />
-                </label>
+                </div>
               </div>
 
               {/* Blend Mode quick matrix */}

@@ -5,7 +5,6 @@ import {
   ExternalLink,
   EyeOff,
   FolderPlus,
-  GripVertical,
   Lock,
   Minus,
   MoreHorizontal,
@@ -1322,7 +1321,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
         }`}
       >
         <div className="flex items-center gap-1 min-w-0">
-          <GripVertical className="w-3 h-3 text-[var(--ws-muted)] shrink-0" />
+          <span
+            aria-hidden="true"
+            data-grip-line="true"
+            className="block w-[2px] h-3.5 rounded-full bg-[var(--ws-muted)] shrink-0"
+          />
           <span className="text-[11px] font-semibold truncate">{label}</span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">

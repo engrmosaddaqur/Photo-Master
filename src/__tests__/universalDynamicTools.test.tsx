@@ -34,6 +34,10 @@ import {
   cycleActiveToolInSlot,
   getAllCatalogToolIds,
   getUniversalToolCursor,
+  getUniversalToolCursorStyle,
+  installGlobalMiddlePanCursor,
+  PAN_CURSOR_GRABBING,
+  PAN_CURSOR_OPEN,
   shouldShowBrushCursorRing,
 } from '../workspace/universalToolSystem';
 
@@ -390,6 +394,50 @@ describe('Universal Dynamic Tools, Error Recovery & Pro Engines', () => {
     expect(cycleActiveToolInSlot('dodge-burn', 'sponge')?.dodgeBurnMode).toBe('dodge');
     expect(cycleActiveToolInSlot('marquee', 'dodge')?.toolId).toBe('elliptical-marquee');
     expect(cycleActiveToolInSlot('zoom', 'dodge')).toBeNull();
+
+    // Distinct custom SVG cursors across major tool categories
+    const distinctCursors = new Set([
+      getUniversalToolCursorStyle('move'),
+      getUniversalToolCursorStyle('brush'),
+      getUniversalToolCursorStyle('pencil'),
+      getUniversalToolCursorStyle('eraser'),
+      getUniversalToolCursorStyle('magic-eraser'),
+      getUniversalToolCursorStyle('eyedropper'),
+      getUniversalToolCursorStyle('paint-bucket'),
+      getUniversalToolCursorStyle('gradient'),
+      getUniversalToolCursorStyle('crop'),
+      getUniversalToolCursorStyle('pen'),
+      getUniversalToolCursorStyle('add-anchor'),
+      getUniversalToolCursorStyle('delete-anchor'),
+      getUniversalToolCursorStyle('path-select'),
+      getUniversalToolCursorStyle('direct-select'),
+      getUniversalToolCursorStyle('magic-wand'),
+      getUniversalToolCursorStyle('clone-stamp'),
+      getUniversalToolCursorStyle('healing'),
+      getUniversalToolCursorStyle('retouch'),
+      getUniversalToolCursorStyle('sharpen'),
+      getUniversalToolCursorStyle('smudge'),
+      getUniversalToolCursorStyle('dodge-burn'),
+      getUniversalToolCursorStyle('zoom'),
+      getUniversalToolCursorStyle('zoom', { isAltHeld: true }),
+      getUniversalToolCursorStyle('rotate-view'),
+      getUniversalToolCursorStyle('hand'),
+      getUniversalToolCursorStyle('note'),
+      getUniversalToolCursorStyle('ruler'),
+    ]);
+    expect(distinctCursors.size).toBe(27);
+
+    // Open hand / grabbing hand pan cursors + global middle-mouse wheel listener
+    expect(getUniversalToolCursorStyle('hand')).toBe(PAN_CURSOR_OPEN);
+    expect(getUniversalToolCursorStyle('brush', { isSpacePanHeld: true })).toBe(PAN_CURSOR_OPEN);
+    expect(getUniversalToolCursorStyle('brush', { isMiddlePanning: true })).toBe(PAN_CURSOR_GRABBING);
+
+    const cleanup = installGlobalMiddlePanCursor();
+    window.dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true }));
+    expect(document.documentElement.classList.contains('pm-pan-grabbing')).toBe(true);
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 1, bubbles: true }));
+    expect(document.documentElement.classList.contains('pm-pan-grabbing')).toBe(false);
+    cleanup();
   });
 
   it('runs real flood selection bounds and red-eye pixel neutralization accurately', () => {

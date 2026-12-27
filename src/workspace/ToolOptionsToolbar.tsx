@@ -23,6 +23,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { NumericStepperInput } from '../components/NumericStepperInput';
 import { BlendMode, GradientColorMode, PatternStampPreset } from '../types/editor';
 import { findToolSlotMatch } from './photoshopToolCatalog';
 
@@ -112,23 +113,21 @@ const CompactSlider: React.FC<{
   unit?: string;
   onChange: (v: number) => void;
   widthClass?: string;
-}> = ({ label, value, min, max, step = 1, unit = '', onChange, widthClass = 'w-16' }) => (
-  <label className="flex items-center gap-1.5 text-[11px] text-[var(--ws-muted)] shrink-0">
+}> = ({ label, value, min, max, step = 1, unit = '', onChange }) => (
+  <div className="flex items-center gap-1 text-[11px] text-[var(--ws-muted)] shrink-0">
     <span className="whitespace-nowrap">{label}:</span>
-    <input
-      type="range"
-      aria-label={label}
+    <NumericStepperInput
+      ariaLabel={label}
+      value={value}
       min={min}
       max={max}
       step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className={`${widthClass} h-1 accent-sky-500 cursor-pointer`}
+      unit={unit}
+      compact
+      widthClass={unit ? 'w-[68px]' : 'w-[58px]'}
+      onChange={onChange}
     />
-    <span className="font-mono-nums text-[var(--ws-text)] w-9 text-right">
-      {value}{unit}
-    </span>
-  </label>
+  </div>
 );
 
 const Sep: React.FC = () => <div className="w-px h-4 bg-[var(--ws-border)] shrink-0 mx-0.5" />;

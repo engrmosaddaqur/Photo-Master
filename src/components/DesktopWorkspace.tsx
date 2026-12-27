@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Clock,
   Columns2,
@@ -11,6 +12,7 @@ import {
   Layers,
   Lock,
   MessageSquare,
+  Monitor,
   Moon,
   Palette,
   PenTool,
@@ -45,6 +47,10 @@ import { RightPanelTab } from '../types/editor';
 import { CanvasStage } from './CanvasStage';
 import { CanvasErrorBoundary } from './CanvasErrorBoundary';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
+import { UniversalDialog } from './UniversalDialog';
+import { SearchableSelect } from './SearchableSelect';
+import { QuickAccessActionId, QuickAccessToolbar } from '../workspace/QuickAccessToolbar';
+import { installGlobalMiddlePanCursor } from '../workspace/universalToolSystem';
 import { FilterGalleryModal } from './FilterGalleryModal';
 import {
   AdjustmentStudioModal,
@@ -100,8 +106,8 @@ import {
 import { ActiveToolbarDrag, StudioToolbarRenderer } from '../workspace/ToolbarSystem';
 import { ActivePanelDrag, DockPanelRegion, FloatingPanelWindow } from '../workspace/PanelSystem';
 import { WorkspaceManager } from '../workspace/WorkspaceManager';
-import { PdfRibbonBar, RibbonStudioCallbacks } from '../workspace/PdfRibbonBar';
 import { CommandBar, WorkspaceCommandEntry } from '../workspace/CommandBar';
+import { FloatingPanelRail } from '../workspace/FloatingPanelRail';
 
 type TopMenuKey =
   | 'file'
@@ -119,7 +125,7 @@ type TopMenuKey =
 type LayoutViewMode = 'model' | 'layout-01' | 'layout-02' | 'presentation';
 
 const ACTIVE_PRESET_KEY = 'photomaster_active_preset_v1';
-const RIBBON_PREFS_KEY = 'photomaster_ribbon_prefs_v1';
+const UI_PREFS_KEY = 'photomaster_ribbon_prefs_v1';
 
 const PANEL_RAIL_ICONS: Array<{ id: RightPanelTab; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'layers', label: 'Layers (F7)', icon: Layers },
@@ -158,33 +164,9 @@ export const DesktopWorkspace: React.FC = () => {
       return 'graphic-design';
     }
   });
-  const [ribbonVisible, setRibbonVisible] = useState<boolean>(() => {
-    try {
-      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { visible?: boolean };
-        if (typeof parsed.visible === 'boolean') return parsed.visible;
-      }
-    } catch {
-      // ignore
-    }
-    return true;
-  });
-  const [ribbonCollapsed, setRibbonCollapsed] = useState<boolean>(() => {
-    try {
-      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { collapsed?: boolean };
-        if (typeof parsed.collapsed === 'boolean') return parsed.collapsed;
-      }
-    } catch {
-      // ignore
-    }
-    return false;
-  });
   const [commandBarVisible, setCommandBarVisible] = useState<boolean>(() => {
     try {
-      const raw = window.localStorage.getItem(RIBBON_PREFS_KEY);
+      const raw = window.localStorage.getItem(UI_PREFS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { commandBar?: boolean };
         if (typeof parsed.commandBar === 'boolean') return parsed.commandBar;
@@ -218,16 +200,34 @@ export const DesktopWorkspace: React.FC = () => {
     open: false,
     tab: 'code',
   });
+  const [pendingCloseDocId, setPendingCloseDocId] = useState<string | null>(null);
+  const [displayModalOpen, setDisplayModalOpen] = useState(false);
+  const [screenInfo, setScreenInfo] = useState<{
+    viewportW: number;
+    viewportH: number;
+    availW: number;
+    availH: number;
+    dpr: number;
+    isExtended: boolean;
+  }>(() => ({
+    viewportW: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    viewportH: typeof window !== 'undefined' ? window.innerHeight : 720,
+    availW: typeof window !== 'undefined' ? window.screen?.availWidth ?? 1280 : 1280,
+    availH: typeof window !== 'undefined' ? window.screen?.availHeight ?? 720 : 720,
+    dpr: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    isExtended:
+      typeof window !== 'undefined'
+        ? Boolean((window.screen as unknown as { isExtended?: boolean })?.isExtended)
+        : false,
+  }));
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const commandInputRef = useRef<HTMLInputElement | null>(null);
-  const railClickTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const cleanupMiddlePan = installGlobalMiddlePanCursor();
     return () => {
-      if (railClickTimerRef.current !== null) {
-        window.clearTimeout(railClickTimerRef.current);
-      }
+      cleanupMiddlePan();
     };
   }, []);
 
@@ -247,18 +247,47 @@ export const DesktopWorkspace: React.FC = () => {
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        RIBBON_PREFS_KEY,
-        JSON.stringify({ visible: ribbonVisible, collapsed: ribbonCollapsed, commandBar: commandBarVisible })
+        UI_PREFS_KEY,
+        JSON.stringify({ commandBar: commandBarVisible })
       );
     } catch {
       // ignore
     }
-  }, [ribbonVisible, ribbonCollapsed, commandBarVisible]);
+  }, [commandBarVisible]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onResize = () => {
+      const next = {
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        availW: window.screen?.availWidth ?? window.innerWidth,
+        availH: window.screen?.availHeight ?? window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+        isExtended: Boolean((window.screen as unknown as { isExtended?: boolean })?.isExtended),
+      };
+      setScreenInfo(next);
+      try {
+        window.localStorage.setItem(
+          'photomaster_window_state_v1',
+          JSON.stringify({
+            ...next,
+            screenX: window.screenX,
+            screenY: window.screenY,
+            savedAt: Date.now(),
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    };
+    onResize();
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   // Close top menus on outside click or Escape
@@ -480,11 +509,18 @@ export const DesktopWorkspace: React.FC = () => {
   }, []);
 
   const handleRailPanelDoubleClick = useCallback((id: RightPanelTab) => {
-    if (railClickTimerRef.current !== null) {
-      window.clearTimeout(railClickTimerRef.current);
-      railClickTimerRef.current = null;
-    }
     setWs((prev) => toggleStackPanelInRail(prev, id, PANEL_RAIL_ORDER));
+  }, []);
+
+  const collapseAllRightPanels = useCallback(() => {
+    setWs((prev) => {
+      const visible = getVisibleRightColumnPanels(prev);
+      return visible.reduce((acc, id) => closePanelInState(acc, id), prev);
+    });
+  }, []);
+
+  const expandRightPanelFromRail = useCallback((id: RightPanelTab) => {
+    setWs((prev) => openPanelInState(prev, id));
   }, []);
 
   const visibleRightColumnIds = useMemo(() => getVisibleRightColumnPanels(ws), [ws]);
@@ -533,8 +569,6 @@ export const DesktopWorkspace: React.FC = () => {
     setWs(fresh);
     saveWorkspaceState(fresh);
     setActivePreset('graphic-design');
-    setRibbonVisible(true);
-    setRibbonCollapsed(false);
     setCommandBarVisible(true);
     setLayoutViewMode('model');
     ed.showToast('Default workspace layout restored');
@@ -671,22 +705,6 @@ export const DesktopWorkspace: React.FC = () => {
     return (rawBytes / (1024 * 1024)).toFixed(1);
   }, [activeDoc]);
 
-  const ribbonCallbacks = useMemo<RibbonStudioCallbacks>(
-    () => ({
-      openFilterGallery: () => setFilterGalleryOpen(true),
-      openAdjustmentStudio: (tab) => setAdjStudio({ open: true, tab }),
-      openFilterStudio: (tab) => setFilterStudio({ open: true, tab }),
-      openSelectStudio: (tab) => setSelectStudio({ open: true, tab }),
-      openLayerEngine: (tab) => setLayerEngine({ open: true, tab }),
-      openDevPipeline: (tab) => setDevPipeline({ open: true, tab }),
-      openWorkspaceManager: () => setManagerOpen(true),
-      openPanel: (id) => openOrTogglePanel(id),
-      toggleFullscreen,
-      isFullscreen,
-    }),
-    [openOrTogglePanel, toggleFullscreen, isFullscreen]
-  );
-
   const commandEntries = useMemo<WorkspaceCommandEntry[]>(() => {
     const cmds: WorkspaceCommandEntry[] = [
       { id: 'cmd-open', command: 'OPEN IMAGE', label: 'Open Image / PSD / PSB / RAW', category: 'Command', shortcut: 'Ctrl+O', run: () => openUniversalOpenDialog() },
@@ -711,7 +729,6 @@ export const DesktopWorkspace: React.FC = () => {
       { id: 'cmd-grid', command: 'TOGGLE GRID', label: 'Show / Hide Grid', category: 'View', shortcut: "Ctrl+'", run: () => ed.setShowGrid(!ed.showGrid) },
       { id: 'cmd-rulers', command: 'TOGGLE RULERS', label: 'Show / Hide Rulers', category: 'View', shortcut: 'Ctrl+R', run: () => ed.setShowRulers(!ed.showRulers) },
       { id: 'cmd-snap', command: 'TOGGLE SNAP', label: 'Enable / Disable Snap', category: 'View', run: () => ed.setSnapToGuides(!ed.snapToGuides) },
-      { id: 'cmd-ribbon', command: 'TOGGLE RIBBON', label: 'Show / Hide Ribbon Bar', category: 'View', run: () => setRibbonVisible((v) => !v) },
       { id: 'cmd-fs', command: 'FULL SCREEN', label: 'Toggle Full Screen Editing', category: 'View', run: () => toggleFullscreen() },
       { id: 'cmd-model', command: 'MODEL VIEW', label: 'Switch to Model Canvas Tab', category: 'View', run: () => setLayoutViewMode('model') },
       { id: 'cmd-l1', command: 'LAYOUT 01', label: 'Switch to Portrait Print Layout', category: 'View', run: () => setLayoutViewMode('layout-01') },
@@ -820,20 +837,76 @@ export const DesktopWorkspace: React.FC = () => {
             )}
           </div>
 
+          {/* Quick Access Toolbar (customizable, localStorage-persisted) */}
+          <QuickAccessToolbar
+            className="hidden md:flex border-l border-[var(--ws-border)] pl-1.5 mr-1"
+            disabledActions={{
+              save: !activeDoc,
+              'save-as': !activeDoc,
+              undo: !ed.canUndo,
+              redo: !ed.canRedo,
+              export: !activeDoc,
+              print: !activeDoc,
+              'fit-screen': !activeDoc,
+            }}
+            onAction={(actionId: QuickAccessActionId) => {
+              switch (actionId) {
+                case 'new':
+                  ed.setNewDocModalOpen(true);
+                  break;
+                case 'open':
+                  openUniversalOpenDialog();
+                  break;
+                case 'save':
+                  if (activeDoc) void ed.saveCurrentProject();
+                  break;
+                case 'save-as':
+                  if (activeDoc) openUniversalSaveDialog('pmd');
+                  break;
+                case 'undo':
+                  ed.undo();
+                  break;
+                case 'redo':
+                  ed.redo();
+                  break;
+                case 'export':
+                  if (activeDoc) ed.setExportModalOpen(true);
+                  break;
+                case 'print':
+                  if (activeDoc) ed.openPrintModal();
+                  break;
+                case 'command-palette':
+                  setCommandBarVisible(true);
+                  window.setTimeout(() => commandInputRef.current?.focus(), 0);
+                  break;
+                case 'fit-screen':
+                  if (activeDoc) {
+                    ed.setZoom(1);
+                    ed.setPan({ x: 0, y: 0 });
+                  }
+                  break;
+                case 'toggle-theme':
+                  cycleTheme();
+                  break;
+              }
+            }}
+          />
+
           {/* Right: Workspace Selector, User Profile, Quick Settings, Window Controls, Export */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <select
-              aria-label="Workspace Preset"
+            <SearchableSelect<WWorkspacePresetId>
+              ariaLabel="Workspace Preset"
+              searchPlaceholder="Filter presets..."
               value={activePreset}
-              onChange={(e) => handleApplyPreset(e.target.value as WWorkspacePresetId)}
-              className="hidden sm:block h-6 px-1.5 max-w-[132px] lg:max-w-none rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[11px] text-[var(--ws-text)] outline-none hover:border-sky-500/60"
-            >
-              {W_WORKSPACE_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.label}
-                </option>
-              ))}
-            </select>
+              options={W_WORKSPACE_PRESETS.map((preset) => ({
+                value: preset.id,
+                label: preset.label,
+                description: preset.description,
+              }))}
+              onChange={(presetId) => handleApplyPreset(presetId)}
+              className="hidden sm:block"
+              dropdownWidthClass="w-60"
+            />
             <button
               type="button"
               aria-label="Developer Profile"
@@ -1142,9 +1215,6 @@ export const DesktopWorkspace: React.FC = () => {
 
                 {openMenu === 'window' && (
                   <>
-                    <button type="button" role="menuitem" onClick={() => { setRibbonVisible((v) => !v); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                      {ribbonVisible ? <Check className="w-3 h-3" /> : <span className="w-3" />}Ribbon Toolbar
-                    </button>
                     <button type="button" role="menuitem" onClick={() => { setCommandBarVisible((v) => !v); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
                       <span className="flex items-center gap-2">{commandBarVisible ? <Check className="w-3 h-3" /> : <span className="w-3" />}Command Bar</span>
                       <span className="text-[10px] opacity-70 font-mono-nums">Ctrl+K</span>
@@ -1211,6 +1281,9 @@ export const DesktopWorkspace: React.FC = () => {
                     <button type="button" role="menuitem" onClick={() => { setManagerOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
                       <SlidersHorizontal className="w-3 h-3" /><span>Workspace Manager...</span>
                     </button>
+                    <button type="button" role="menuitem" onClick={() => { setDisplayModalOpen(true); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
+                      <Monitor className="w-3 h-3 text-sky-400" /><span>Displays & Window Layout...</span>
+                    </button>
                     <button type="button" role="menuitem" onClick={() => { resetDefaultLayout(); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
                       <span className="flex items-center gap-2"><RotateCcw className="w-3 h-3" />Reset Default Layout</span>
                       <span className="text-[10px] opacity-70 font-mono-nums">Alt+Shift+0</span>
@@ -1268,13 +1341,41 @@ export const DesktopWorkspace: React.FC = () => {
         </nav>
       )}
 
-      {/* 3. CATEGORY-BASED RIBBON TAB & RIBBON TOOLBAR (11 PDF Tabs) */}
-      <PdfRibbonBar
-        callbacks={ribbonCallbacks}
-        visible={!isPresentation && !showStartup && ribbonVisible}
-        collapsed={ribbonCollapsed}
-        onToggleCollapsed={() => setRibbonCollapsed((c) => !c)}
-      />
+      {/* 3. PROJECT RECOVERY BANNER (shown when OPFS / localStorage holds an unsaved snapshot) */}
+      {!isPresentation && ed.crashRecoverySnapshot && (
+        <div
+          role="region"
+          aria-label="Project Recovery"
+          className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/40 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-2 text-amber-200 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">
+              Unsaved recovery snapshot found for{' '}
+              <strong className="text-amber-100">{ed.crashRecoverySnapshot.docName}</strong>{' '}
+              <span className="opacity-75 font-mono-nums">
+                ({new Date(ed.crashRecoverySnapshot.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => ed.restoreCrashRecovery()}
+              className="px-2.5 py-0.5 rounded-xs bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold transition-colors"
+            >
+              Recover Session
+            </button>
+            <button
+              type="button"
+              onClick={() => ed.dismissCrashRecovery()}
+              className="px-2 py-0.5 rounded-xs border border-amber-500/40 text-amber-200 hover:bg-amber-500/20 transition-colors"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 4. MAIN WORKSPACE AREA — Startup Screen when no doc is open, else locked Canvas + overlay docks */}
       {showStartup ? (
@@ -1305,12 +1406,23 @@ export const DesktopWorkspace: React.FC = () => {
                       }`}
                     >
                       <span className="max-w-44 truncate">{doc.name}</span>
+                      {(doc.isDraft || doc.historyIndex > 0) && (
+                        <span
+                          aria-label="Unsaved changes"
+                          className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                        />
+                      )}
                       <button
                         type="button"
                         aria-label={`Close ${doc.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          ed.closeDocument(doc.id);
+                          if (doc.isDraft || doc.historyIndex > 0) {
+                            ed.setActiveDocId(doc.id);
+                            setPendingCloseDocId(doc.id);
+                          } else {
+                            ed.closeDocument(doc.id);
+                          }
                         }}
                         className="p-0.5 rounded-xs hover:bg-rose-500/20 hover:text-rose-400"
                       >
@@ -1667,69 +1779,16 @@ export const DesktopWorkspace: React.FC = () => {
                 )}
               </AnimatePresence>
             )}
-            {/* RIGHT SLIM PANEL ICON RAIL (aligned to exact same top & bottom level as left side toolbar) */}
+            {/* RIGHT PANEL ICON RAIL (single solid-line grip, floats anywhere with linked expand/collapse) */}
             {!isPresentation && (
-              <aside
-                aria-label="Panel Quick Access Rail"
-                className="w-9 border-l border-[var(--ws-border)] bg-[var(--ws-header)] py-0.5 flex flex-col items-center gap-0.5 overflow-y-auto shrink-0 relative z-20"
-              >
-                {PANEL_RAIL_ICONS.map(({ id, label, icon: Icon }) => {
-                  const isExpandedInColumn = visibleRightColumnIds.includes(id);
-                  const isStackedMulti = isExpandedInColumn && visibleRightColumnIds.length > 1;
-                  return (
-                    <motion.button
-                      key={id}
-                      type="button"
-                      whileTap={{ scale: 0.88 }}
-                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                      aria-label={`Toggle ${label}`}
-                      aria-pressed={isExpandedInColumn}
-                      title={`${label} — Click: expand single · Double-click: stack in column`}
-                      onClick={(e) => {
-                        if (railClickTimerRef.current !== null) {
-                          window.clearTimeout(railClickTimerRef.current);
-                          railClickTimerRef.current = null;
-                        }
-                        // Keyboard activation (Enter/Space) fires with detail === 0 -> run immediately
-                        if (e.detail === 0) {
-                          handleRailPanelSingleClick(id);
-                          return;
-                        }
-                        // Ignore second click of a double-click sequence
-                        if (e.detail >= 2) return;
-                        railClickTimerRef.current = window.setTimeout(() => {
-                          railClickTimerRef.current = null;
-                          handleRailPanelSingleClick(id);
-                        }, 220);
-                      }}
-                      onDoubleClick={(e) => {
-                        e.preventDefault();
-                        handleRailPanelDoubleClick(id);
-                      }}
-                      className={`relative w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
-                        isExpandedInColumn
-                          ? 'bg-sky-500/20 text-sky-400'
-                          : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <AnimatePresence>
-                        {isStackedMulti && (
-                          <motion.span
-                            key="stacked-dot"
-                            aria-hidden="true"
-                            initial={{ scale: 0, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0, opacity: 0 }}
-                            transition={{ type: 'spring', stiffness: 540, damping: 28 }}
-                            className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
-                          />
-                        )}
-                      </AnimatePresence>
-                    </motion.button>
-                  );
-                })}
-              </aside>
+              <FloatingPanelRail
+                icons={PANEL_RAIL_ICONS}
+                visibleRightColumnIds={visibleRightColumnIds}
+                onSingleClick={handleRailPanelSingleClick}
+                onDoubleClick={handleRailPanelDoubleClick}
+                onCollapseAllRightPanels={collapseAllRightPanels}
+                onExpandRightPanel={expandRightPanelFromRail}
+              />
             )}
           </div>
 
@@ -1906,6 +1965,172 @@ export const DesktopWorkspace: React.FC = () => {
         onFloatAllPanels={handleFloatAllPanels}
         onResetDefaultLayout={resetDefaultLayout}
       />
+
+      {/* 7A. UNSAVED CHANGES CONFIRMATION (in-app dialog — zero window.confirm) */}
+      {(() => {
+        const pendingDoc = pendingCloseDocId
+          ? ed.documents.find((d) => d.id === pendingCloseDocId) ?? null
+          : null;
+        return (
+          <UniversalDialog
+            open={Boolean(pendingDoc)}
+            onClose={() => setPendingCloseDocId(null)}
+            title="Unsaved Changes"
+            subtitle={pendingDoc ? pendingDoc.name : undefined}
+            icon={<AlertTriangle className="w-4 h-4 text-amber-500" />}
+            maxWidthClass="max-w-md"
+            testId="unsaved-changes-dialog"
+            footer={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingCloseDocId(null)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingDoc) ed.closeDocument(pendingDoc.id);
+                    setPendingCloseDocId(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-rose-500/50 text-xs font-medium text-rose-500 hover:bg-rose-500/15"
+                >
+                  Discard Changes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingDoc) {
+                      ed.setActiveDocId(pendingDoc.id);
+                      void ed.saveCurrentProject().then(() => {
+                        ed.closeDocument(pendingDoc.id);
+                        setPendingCloseDocId(null);
+                      });
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                >
+                  Save &amp; Close
+                </button>
+              </div>
+            }
+          >
+            <div className="p-4 text-xs text-zinc-600 dark:text-zinc-300 space-y-2">
+              <p>
+                <strong>{pendingDoc?.name}</strong> has unsaved edits. Save to Local Vault before closing?
+              </p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Discarding will permanently remove unsaved changes from this session tab.
+              </p>
+            </div>
+          </UniversalDialog>
+        );
+      })()}
+
+      {/* 7A-2. DISPLAYS & MULTI-MONITOR WINDOW LAYOUT MANAGER */}
+      <UniversalDialog
+        open={displayModalOpen}
+        onClose={() => setDisplayModalOpen(false)}
+        title="Displays & Window Layout"
+        subtitle="Viewport metrics, High-DPI scale, and window arrangement"
+        icon={<Monitor className="w-4 h-4 text-sky-500" />}
+        maxWidthClass="max-w-md"
+        testId="display-layout-dialog"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDisplayModalOpen(false)}
+              className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+            >
+              Done
+            </button>
+          </div>
+        }
+      >
+        <div className="p-4 space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+              <div className="text-[10px] uppercase tracking-wide text-zinc-500">Viewport</div>
+              <div className="font-mono-nums font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5">
+                {screenInfo.viewportW} × {screenInfo.viewportH} px
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+              <div className="text-[10px] uppercase tracking-wide text-zinc-500">Display Area</div>
+              <div className="font-mono-nums font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5">
+                {screenInfo.availW} × {screenInfo.availH} px
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+              <div className="text-[10px] uppercase tracking-wide text-zinc-500">DPI Scale</div>
+              <div className="font-mono-nums font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5">
+                {screenInfo.dpr}× ({Math.round(screenInfo.dpr * 100)}%)
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+              <div className="text-[10px] uppercase tracking-wide text-zinc-500">Monitors</div>
+              <div className="font-semibold text-zinc-900 dark:text-zinc-100 mt-0.5">
+                {screenInfo.isExtended ? 'Extended Display' : 'Single / Primary'}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+              Quick Window Actions
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  handleFloatAllPanels();
+                  setDisplayModalOpen(false);
+                }}
+                className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left font-medium"
+              >
+                Float All Panels
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetDefaultLayout();
+                  setDisplayModalOpen(false);
+                }}
+                className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left font-medium"
+              >
+                Dock Default Layout
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  toggleFullscreen();
+                  setDisplayModalOpen(false);
+                }}
+                className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left font-medium"
+              >
+                {isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCommandBarVisible((v) => !v);
+                  setDisplayModalOpen(false);
+                }}
+                className="px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left font-medium"
+              >
+                {commandBarVisible ? 'Hide Command Bar' : 'Show Command Bar'}
+              </button>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Detached OS windows across multiple monitors are supported natively in the Tauri v2 desktop build. In browser mode, floating panels stay inside this workspace safely.
+          </p>
+        </div>
+      </UniversalDialog>
 
       {/* 7B. STUDIO MODALS (Filters, Adjustments, Selection, Layers, Dev Pipeline) */}
       <FilterGalleryModal open={filterGalleryOpen} onClose={() => setFilterGalleryOpen(false)} />

@@ -17,6 +17,7 @@ import {
 } from '../services/selectEngine';
 import { applyOfflineGenerativeFill } from '../services/generativeOffline';
 import { loadImageElement } from '../services/samplePhotos';
+import { NumericStepperInput } from './NumericStepperInput';
 
 export const ContextualTaskBar: React.FC<{
   onOpenGenerativeFill: (mode: 'fill' | 'expand') => void;
@@ -172,19 +173,20 @@ export const ContextualTaskBar: React.FC<{
             {String(label)}
           </button>
         ))}
-        <label className="flex items-center gap-1.5 pl-1 border-l border-[#3f3f46] text-[10px] text-zinc-300">
+        <div className="flex items-center gap-1.5 pl-1 border-l border-[#3f3f46] text-[10px] text-zinc-300">
           <span>Straighten</span>
-          <input
-            type="range"
+          <NumericStepperInput
+            ariaLabel="Straighten Angle"
+            value={straighten}
             min={-15}
             max={15}
             step={0.5}
-            value={straighten}
-            onChange={(e) => updateTransform({ straighten: Number(e.target.value) })}
-            className="w-16 accent-[#1473e6]"
+            unit="°"
+            compact
+            widthClass="w-[68px]"
+            onChange={(val) => updateTransform({ straighten: val })}
           />
-          <span className="font-mono-nums w-8 text-right">{straighten}°</span>
-        </label>
+        </div>
         <button
           type="button"
           onClick={() => onOpenGenerativeFill('expand')}

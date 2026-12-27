@@ -3,8 +3,6 @@ import {
   Columns2,
   ExternalLink,
   EyeOff,
-  GripHorizontal,
-  GripVertical,
   Lock,
   MoreHorizontal,
   MoreVertical,
@@ -197,10 +195,13 @@ export const ToolbarHandle: React.FC<ToolbarHandleProps> = ({
         >
           {config.locked ? (
             <Lock className="w-2.5 h-2.5 text-amber-500" />
-          ) : isHorizontal ? (
-            <GripVertical className="w-2.5 h-2.5" />
           ) : (
-            <GripHorizontal className="w-2.5 h-2.5" />
+            <span
+              data-grip-line="true"
+              className={`block rounded-full bg-current ${
+                isHorizontal ? 'w-[2px] h-4' : 'w-4 h-[2px]'
+              }`}
+            />
           )}
         </span>
 
