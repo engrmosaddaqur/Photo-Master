@@ -126,7 +126,7 @@ export const NewDocumentModal: React.FC = () => {
       >
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <FilePlus2 className="w-4 h-4" />
             </div>
             <div>
@@ -161,7 +161,7 @@ export const NewDocumentModal: React.FC = () => {
                     onClick={() => setCategory(cat.id)}
                     className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
                       category === cat.id
-                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        ? 'bg-sky-600 text-white font-semibold'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
@@ -181,7 +181,7 @@ export const NewDocumentModal: React.FC = () => {
                     onClick={() => applyPreset(p.id)}
                     className={`p-2 rounded-xl border text-left transition-colors ${
                       active
-                        ? 'border-amber-500 bg-amber-500/10'
+                        ? 'border-sky-500 bg-sky-500/10'
                         : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                     }`}
                   >
@@ -201,7 +201,7 @@ export const NewDocumentModal: React.FC = () => {
                 aria-label="Document Name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-sky-500"
               />
             </div>
             <div className="space-y-1">
@@ -210,7 +210,7 @@ export const NewDocumentModal: React.FC = () => {
                 aria-label="Document Unit"
                 value={unit}
                 onChange={(e) => handleUnitChange(e.target.value as DocumentUnit)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:outline-none focus:border-sky-500"
               >
                 {UNIT_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -237,7 +237,7 @@ export const NewDocumentModal: React.FC = () => {
                   setSelectedPresetId('');
                   setWidthVal(Number(e.target.value));
                 }}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
 
@@ -247,7 +247,7 @@ export const NewDocumentModal: React.FC = () => {
                 aria-label="Swap Orientation"
                 title="Swap Portrait / Landscape"
                 onClick={handleSwapOrientation}
-                className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 hover:border-amber-500 text-zinc-600 dark:text-zinc-300"
+                className="p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 hover:border-sky-500 text-zinc-600 dark:text-zinc-300"
               >
                 <ArrowLeftRight className="w-4 h-4" />
               </button>
@@ -268,7 +268,7 @@ export const NewDocumentModal: React.FC = () => {
                   setSelectedPresetId('');
                   setHeightVal(Number(e.target.value));
                 }}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
           </div>
@@ -296,7 +296,7 @@ export const NewDocumentModal: React.FC = () => {
                     onClick={() => setDpi(d)}
                     className={`flex-1 py-1 rounded text-[10px] font-mono-nums ${
                       safeDpi === d
-                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        ? 'bg-sky-600 text-white font-semibold'
                         : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500'
                     }`}
                   >
@@ -310,7 +310,7 @@ export const NewDocumentModal: React.FC = () => {
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-sans">
                 Canvas Pixel Output (Max 20,000 × 20,000)
               </div>
-              <div className="text-sm font-semibold text-amber-500" data-testid="new-doc-pixel-summary">
+              <div className="text-sm font-semibold text-sky-500" data-testid="new-doc-pixel-summary">
                 {pixelWidth.toLocaleString()} × {pixelHeight.toLocaleString()} px
               </div>
               <div className="text-[11px] text-zinc-500">
@@ -329,7 +329,7 @@ export const NewDocumentModal: React.FC = () => {
                   onClick={() => setFillMode(mode)}
                   className={`py-1.5 px-2 rounded-lg border capitalize font-medium ${
                     fillMode === mode
-                      ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                      ? 'bg-sky-600 text-white border-sky-500 font-semibold'
                       : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
                   }`}
                 >
@@ -361,7 +361,7 @@ export const NewDocumentModal: React.FC = () => {
           </button>
           <button
             type="submit"
-            className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+            className="px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <Check className="w-3.5 h-3.5" /> Create Document
           </button>
@@ -431,7 +431,7 @@ export const ImageSizeModal: React.FC = () => {
       >
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Maximize2 className="w-4 h-4" />
             </div>
             <div>
@@ -461,7 +461,7 @@ export const ImageSizeModal: React.FC = () => {
                 max={MAX_DOCUMENT_DIM}
                 value={width}
                 onChange={(e) => handleWidthChange(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
             <button
@@ -470,7 +470,7 @@ export const ImageSizeModal: React.FC = () => {
               title={lockRatio ? 'Aspect Ratio Locked' : 'Aspect Ratio Unlocked'}
               className={`p-2.5 rounded-xl border ${
                 lockRatio
-                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-500'
+                  ? 'bg-sky-500/15 border-sky-500/40 text-sky-500'
                   : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-500'
               }`}
             >
@@ -485,7 +485,7 @@ export const ImageSizeModal: React.FC = () => {
                 max={MAX_DOCUMENT_DIM}
                 value={height}
                 onChange={(e) => handleHeightChange(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
           </div>
@@ -513,7 +513,7 @@ export const ImageSizeModal: React.FC = () => {
               setImageSizeModalOpen(false);
               setResolutionModalOpen(true);
             }}
-            className="w-full py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-amber-500 text-[11px] font-semibold flex items-center justify-between"
+            className="w-full py-2 px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 text-sky-500 text-[11px] font-semibold flex items-center justify-between"
           >
             <span>Need sharper upscaling &amp; detail recovery?</span>
             <span className="underline">Open AI Resolution Studio →</span>
@@ -531,7 +531,7 @@ export const ImageSizeModal: React.FC = () => {
           <button
             type="submit"
             disabled={isResizing}
-            className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold disabled:opacity-50"
+            className="px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-50"
           >
             {isResizing ? 'Resampling...' : 'Apply Image Size'}
           </button>
@@ -604,7 +604,7 @@ export const CanvasSizeModal: React.FC = () => {
       >
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Expand className="w-4 h-4" />
             </div>
             <div>
@@ -634,7 +634,7 @@ export const CanvasSizeModal: React.FC = () => {
                 max={MAX_DOCUMENT_DIM}
                 value={width}
                 onChange={(e) => setWidth(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
             <div className="space-y-1">
@@ -646,7 +646,7 @@ export const CanvasSizeModal: React.FC = () => {
                 max={MAX_DOCUMENT_DIM}
                 value={height}
                 onChange={(e) => setHeight(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-amber-500"
+                className="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 font-mono-nums focus:outline-none focus:border-sky-500"
               />
             </div>
           </div>
@@ -666,7 +666,7 @@ export const CanvasSizeModal: React.FC = () => {
                       onClick={() => setAnchor(cell.id)}
                       className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors ${
                         active
-                          ? 'bg-amber-500 text-zinc-950 font-bold'
+                          ? 'bg-sky-600 text-white font-bold'
                           : 'bg-white dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-500'
                       }`}
                     >
@@ -692,7 +692,7 @@ export const CanvasSizeModal: React.FC = () => {
                     onClick={() => setFillMode(opt.id as typeof fillMode)}
                     className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium ${
                       fillMode === opt.id
-                        ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                        ? 'bg-sky-600 text-white border-sky-500 font-semibold'
                         : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
                     }`}
                   >
@@ -726,7 +726,7 @@ export const CanvasSizeModal: React.FC = () => {
           <button
             type="submit"
             disabled={isApplying}
-            className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold disabled:opacity-50"
+            className="px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-50"
           >
             {isApplying ? 'Resizing...' : 'Apply Canvas Size'}
           </button>
@@ -955,7 +955,7 @@ export const LiquifyModal: React.FC = () => {
       >
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Waves className="w-4 h-4" />
             </div>
             <div>
@@ -988,7 +988,7 @@ export const LiquifyModal: React.FC = () => {
               />
               {hoverPos && (
                 <div
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-amber-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
                   style={{
                     left: `${hoverPos.x * 100}%`,
                     top: `${hoverPos.y * 100}%`,
@@ -1020,7 +1020,7 @@ export const LiquifyModal: React.FC = () => {
                     onClick={() => setMode(id)}
                     className={`py-1.5 px-1.5 rounded-lg border text-[11px] font-medium ${
                       mode === id
-                        ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                        ? 'bg-sky-600 text-white border-sky-500 font-semibold'
                         : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
                     }`}
                   >
@@ -1033,7 +1033,7 @@ export const LiquifyModal: React.FC = () => {
             <label className="block space-y-1">
               <div className="flex justify-between text-[11px]">
                 <span className="text-zinc-500">Brush Radius</span>
-                <span className="font-mono-nums text-amber-500">{Math.round(radius * 100)}%</span>
+                <span className="font-mono-nums text-sky-500">{Math.round(radius * 100)}%</span>
               </div>
               <input
                 type="range"
@@ -1049,7 +1049,7 @@ export const LiquifyModal: React.FC = () => {
             <label className="block space-y-1">
               <div className="flex justify-between text-[11px]">
                 <span className="text-zinc-500">Strength</span>
-                <span className="font-mono-nums text-amber-500">{Math.round(strength * 100)}%</span>
+                <span className="font-mono-nums text-sky-500">{Math.round(strength * 100)}%</span>
               </div>
               <input
                 type="range"
@@ -1070,7 +1070,7 @@ export const LiquifyModal: React.FC = () => {
               <label className="block space-y-0.5">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-zinc-500">Eye Size</span>
-                  <span className="font-mono-nums text-amber-500">{eyeSize}</span>
+                  <span className="font-mono-nums text-sky-500">{eyeSize}</span>
                 </div>
                 <input
                   aria-label="Face Eye Size"
@@ -1085,7 +1085,7 @@ export const LiquifyModal: React.FC = () => {
               <label className="block space-y-0.5">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-zinc-500">Smile</span>
-                  <span className="font-mono-nums text-amber-500">{smile}</span>
+                  <span className="font-mono-nums text-sky-500">{smile}</span>
                 </div>
                 <input
                   aria-label="Face Smile"
@@ -1100,7 +1100,7 @@ export const LiquifyModal: React.FC = () => {
               <label className="block space-y-0.5">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-zinc-500">Jawline</span>
-                  <span className="font-mono-nums text-amber-500">{jawline}</span>
+                  <span className="font-mono-nums text-sky-500">{jawline}</span>
                 </div>
                 <input
                   aria-label="Face Jawline"
@@ -1115,7 +1115,7 @@ export const LiquifyModal: React.FC = () => {
             </div>
 
             <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
-              Recorded strokes: <strong className="text-amber-500">{opsCount}</strong>
+              Recorded strokes: <strong className="text-sky-500">{opsCount}</strong>
             </div>
 
             <button
@@ -1141,7 +1141,7 @@ export const LiquifyModal: React.FC = () => {
             type="button"
             onClick={handleApplyFinal}
             disabled={isApplying}
-            className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="px-4 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
             {isApplying ? 'Warping High-Res...' : 'Apply Liquify'}

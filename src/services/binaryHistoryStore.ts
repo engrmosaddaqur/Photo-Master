@@ -203,3 +203,129 @@ export function listBinaryHistorySnapshots(docId?: string): BinarySnapshotMeta[]
     (a, b) => a.createdAt - b.createdAt
   );
 }
+
+export interface BinaryDirtyPatch {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fullWidth: number;
+  fullHeight: number;
+  /** Tightly packed RGBA bytes for the modified bounding rectangle only. */
+  patchBytes: Uint8ClampedArray;
+  /** Byte ratio compared to storing a full RGBA frame (0..1). */
+  compressionRatio: number;
+}
+
+/**
+ * Computes the minimal axis-aligned RGBA rectangle that differs between
+ * `prevRgba` and `nextRgba`. Returns null when buffers are byte-identical.
+ */
+export function computeRgbaDirtyPatch(
+  prevRgba: Uint8ClampedArray | Uint8Array,
+  nextRgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number
+): BinaryDirtyPatch | null {
+  const safeW = Math.max(0, Math.round(width));
+  const safeH = Math.max(0, Math.round(height));
+  const expectedLen = safeW * safeH * 4;
+  if (expectedLen === 0 || prevRgba.byteLength !== expectedLen || nextRgba.byteLength !== expectedLen) {
+    return null;
+  }
+
+  let minX = safeW;
+  let minY = safeH;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < safeH; y++) {
+    const rowStart = y * safeW * 4;
+    for (let x = 0; x < safeW; x++) {
+      const i = rowStart + x * 4;
+      if (
+        prevRgba[i] !== nextRgba[i] ||
+        prevRgba[i + 1] !== nextRgba[i + 1] ||
+        prevRgba[i + 2] !== nextRgba[i + 2] ||
+        prevRgba[i + 3] !== nextRgba[i + 3]
+      ) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null;
+
+  const patchW = maxX - minX + 1;
+  const patchH = maxY - minY + 1;
+  const patchBytes = new Uint8ClampedArray(patchW * patchH * 4);
+  for (let row = 0; row < patchH; row++) {
+    const srcOffset = ((minY + row) * safeW + minX) * 4;
+    const dstOffset = row * patchW * 4;
+    patchBytes.set(nextRgba.subarray(srcOffset, srcOffset + patchW * 4), dstOffset);
+  }
+
+  return {
+    x: minX,
+    y: minY,
+    width: patchW,
+    height: patchH,
+    fullWidth: safeW,
+    fullHeight: safeH,
+    patchBytes,
+    compressionRatio: patchBytes.byteLength / expectedLen,
+  };
+}
+
+/**
+ * Applies a dirty-rect patch onto a copy of `baseRgba`, producing the exact
+ * reconstructed frame without mutating the source buffer.
+ */
+export function reconstructBinarySnapshot(
+  baseRgba: Uint8ClampedArray | Uint8Array,
+  patch: BinaryDirtyPatch
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(baseRgba.byteLength);
+  out.set(baseRgba);
+  const { x, y, width, height, fullWidth, patchBytes } = patch;
+  for (let row = 0; row < height; row++) {
+    const dstOffset = ((y + row) * fullWidth + x) * 4;
+    const srcOffset = row * width * 4;
+    out.set(patchBytes.subarray(srcOffset, srcOffset + width * 4), dstOffset);
+  }
+  return out;
+}
+
+/**
+ * Stores only the changed bounding rectangle in OPFS/memory when smaller than
+ * 85% of the full frame, drastically reducing RAM/disk usage for brush, clone,
+ * dodge/burn, and local retouch history steps.
+ */
+export async function putBinaryHistoryDelta(
+  id: string,
+  docId: string,
+  label: string,
+  width: number,
+  height: number,
+  prevRgba: Uint8ClampedArray | Uint8Array,
+  nextRgba: Uint8ClampedArray | Uint8Array
+): Promise<{ meta: BinarySnapshotMeta; patch: BinaryDirtyPatch | null; storedAsDelta: boolean }> {
+  const patch = computeRgbaDirtyPatch(prevRgba, nextRgba, width, height);
+  if (patch && patch.compressionRatio < 0.85) {
+    const meta = await putBinaryHistorySnapshot(
+      id,
+      docId,
+      `${label} (delta)`,
+      patch.width,
+      patch.height,
+      patch.patchBytes
+    );
+    return { meta, patch, storedAsDelta: true };
+  }
+  const meta = await putBinaryHistorySnapshot(id, docId, label, width, height, nextRgba);
+  return { meta, patch, storedAsDelta: false };
+}
+

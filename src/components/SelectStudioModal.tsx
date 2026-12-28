@@ -940,7 +940,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
 
             {tab === 'matting' && (
               <div className="space-y-3">
-                <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-[11px] text-sky-200">
                   3-Stage Hair &amp; Edge Pipeline: <strong>Trimap</strong> (FG/BG/Unknown) → <strong>Color-Line Alpha Matting</strong> → <strong>Color Decontamination</strong>.
                 </div>
                 {[

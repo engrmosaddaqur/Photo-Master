@@ -258,7 +258,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-400" /> Global Light</span>
+                  <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-sky-400" /> Global Light</span>
                   <NumericStepperInput
                     ariaLabel="Global Light Angle"
                     value={globalLight}
@@ -637,7 +637,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
                       type="checkbox"
                       checked={Boolean(selectedLayer.lockFlags?.[k] || (k === 'all' && selectedLayer.locked))}
                       onChange={(e) => patchLock(k, e.target.checked)}
-                      className="accent-amber-500"
+                      className="accent-sky-500"
                     />
                   </label>
                 ))}
@@ -792,7 +792,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
                   {lastTileReport ? (
                     <div className="space-y-1 text-[11px] font-mono text-zinc-300">
                       <div>Tile Grid: {lastTileReport.tilesX} × {lastTileReport.tilesY} ({lastTileReport.tileSize}px)</div>
-                      <div>Invalidated Tiles: <span className="text-amber-400">{lastTileReport.invalidatedTiles.length}</span> / {lastTileReport.totalTiles} ({lastTileReport.coveragePct}%)</div>
+                      <div>Invalidated Tiles: <span className="text-sky-400">{lastTileReport.invalidatedTiles.length}</span> / {lastTileReport.totalTiles} ({lastTileReport.coveragePct}%)</div>
                       <div>Dirty Nodes: {lastTileReport.changedLayerIds.length}</div>
                     </div>
                   ) : (

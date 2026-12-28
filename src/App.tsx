@@ -7,6 +7,7 @@ import { OfflineIndicator } from './components/PWAPrompts';
 import { UniversalDialogManager } from './components/UniversalDialogManager';
 import { UniversalFileDialog } from './components/UniversalFileDialog';
 import { CanvasErrorBoundary } from './components/CanvasErrorBoundary';
+import { DetachedPanelView } from './workspace/DetachedPanelView';
 
 const BeforeAfterModal = lazy(() =>
   import('./components/BeforeAfterModal').then((m) => ({ default: m.BeforeAfterModal }))
@@ -133,9 +134,18 @@ const WorkspaceRouter: React.FC = () => {
 };
 
 export default function App() {
+  const detachedPanelId =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('detachedPanel')
+      : null;
+
   return (
     <EditorProvider>
-      <WorkspaceRouter />
+      {detachedPanelId ? (
+        <DetachedPanelView panelId={detachedPanelId} />
+      ) : (
+        <WorkspaceRouter />
+      )}
     </EditorProvider>
   );
 }

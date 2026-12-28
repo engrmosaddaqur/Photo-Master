@@ -33,13 +33,18 @@ import {
   isolateCmykPlateBuffer,
 } from '../services/colorManagement';
 import {
-  applySmartFiltersBuffer,
   isBlendIfActive,
   isNativeCanvas2dBlendMode,
   toCanvas2dBlendMode,
 } from '../services/blendEngine';
 import { applyMeshWarpBuffer, isMeshWarpIdentity } from '../services/warpEngine';
 import { compositeLayerPairGpu } from '../preset-engine/gpuCompositor';
+import {
+  applySmartFiltersInWorkerAsync,
+  compositeTileBatchAsync,
+} from './compositorWorkerClient';
+
+export { compositeTileBatchAsync };
 
 export interface RenderOptions {
   originalDataUrl: string;
@@ -659,24 +664,32 @@ function renderTextLayerToContext(
   });
 }
 
-function applyLayerSmartFiltersAndWarp(
+
+/**
+ * Off-main-thread smart-filter + warp pipeline backed by `compositor.worker.ts`
+ * (falling back transparently to CPU when Web Workers are unavailable).
+ */
+export async function applyLayerSmartFiltersOffMainThread(
   layerCanvas: HTMLCanvasElement,
   layer: LayerItem,
   renderW: number,
   renderH: number
-): void {
+): Promise<'offscreen-worker' | 'cpu' | 'skipped'> {
   const hasFilters = Boolean(layer.smartFilters?.some((f) => f.enabled && f.amount > 0));
   const hasMesh = Boolean(layer.meshWarp && !isMeshWarpIdentity(layer.meshWarp));
-  if (!hasFilters && !hasMesh) return;
+  if (!hasFilters && !hasMesh) return 'skipped';
 
   const ctx = layerCanvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return;
+  if (!ctx) return 'skipped';
   const imgData = ctx.getImageData(0, 0, renderW, renderH);
   let buf: Uint8ClampedArray = new Uint8ClampedArray(imgData.data);
+  let backend: 'offscreen-worker' | 'cpu' = 'cpu';
+
   if (hasFilters && layer.smartFilters) {
-    const filtered = applySmartFiltersBuffer(buf, renderW, renderH, layer.smartFilters);
+    const res = await applySmartFiltersInWorkerAsync(buf, renderW, renderH, layer.smartFilters);
+    backend = res.backend;
+    const filtered = res.buffer;
     if (layer.filterMaskInverted) {
-      // Invert filter region to outer vignette/edge halo when filter mask is inverted
       const cx = renderW * 0.5;
       const cy = renderH * 0.5;
       const maxR = Math.max(1, Math.hypot(cx, cy) * 0.65);
@@ -698,9 +711,10 @@ function applyLayerSmartFiltersAndWarp(
     buf = applyMeshWarpBuffer(buf, renderW, renderH, layer.meshWarp);
   }
   ctx.putImageData(new ImageData(new Uint8ClampedArray(buf), renderW, renderH), 0, 0);
+  return backend;
 }
 
-function blendLayerCanvasOntoWorkCanvas(
+async function blendLayerCanvasOntoWorkCanvasAsync(
   workCtx: CanvasRenderingContext2D,
   topCanvas: HTMLCanvasElement,
   renderW: number,
@@ -708,7 +722,7 @@ function blendLayerCanvasOntoWorkCanvas(
   blendMode: BlendMode,
   opacity01: number,
   blendIf?: BlendIfConfig
-): void {
+): Promise<void> {
   const alpha = Math.max(0, Math.min(1, opacity01));
   if (alpha <= 0.0005) return;
 
@@ -733,6 +747,36 @@ function blendLayerCanvasOntoWorkCanvas(
 
   const bottomData = workCtx.getImageData(0, 0, renderW, renderH);
   const topData = topCtx.getImageData(0, 0, renderW, renderH);
+
+  // Use off-main-thread batched strip tiles for larger non-native / Blend-If composites
+  if (renderW * renderH >= 256 * 256) {
+    const stripHeight = Math.max(64, Math.ceil(renderH / 4));
+    const jobs = [];
+    for (let y = 0; y < renderH; y += stripHeight) {
+      const h = Math.min(stripHeight, renderH - y);
+      const startByte = y * renderW * 4;
+      const endByte = (y + h) * renderW * 4;
+      jobs.push({
+        id: `${y}-${h}`,
+        baseRgba: bottomData.data.subarray(startByte, endByte),
+        topRgba: topData.data.subarray(startByte, endByte),
+        width: renderW,
+        height: h,
+        blendMode,
+        opacity01: alpha,
+        blendIf,
+      });
+    }
+    const batch = await compositeTileBatchAsync(jobs);
+    const out = new Uint8ClampedArray(bottomData.data.length);
+    for (let i = 0; i < batch.results.length; i++) {
+      const y = i * stripHeight;
+      out.set(batch.results[i].buffer, y * renderW * 4);
+    }
+    workCtx.putImageData(new ImageData(out, renderW, renderH), 0, 0);
+    return;
+  }
+
   const { pixels: blended } = compositeLayerPairGpu({
     baseRgba: bottomData.data,
     topRgba: topData.data,
@@ -881,7 +925,7 @@ export async function renderDocumentToCanvas(
             workCtx.clearRect(0, 0, renderW, renderH);
             workCtx.drawImage(adjCanvas, 0, 0);
           } else {
-            blendLayerCanvasOntoWorkCanvas(
+            await blendLayerCanvasOntoWorkCanvasAsync(
               workCtx,
               adjCanvas,
               renderW,
@@ -1059,8 +1103,8 @@ export async function renderDocumentToCanvas(
         }
       }
 
-      // Apply non-destructive Smart Filters & Envelope Mesh Warp
-      applyLayerSmartFiltersAndWarp(layerCanvas, layer, renderW, renderH);
+      // Apply non-destructive Smart Filters & Envelope Mesh Warp (worker-backed when available)
+      await applyLayerSmartFiltersOffMainThread(layerCanvas, layer, renderW, renderH);
 
       // Apply optional Artboard child clipping bounds
       if (layer.artboardId && options.artboards?.length) {
@@ -1117,7 +1161,7 @@ export async function renderDocumentToCanvas(
       // Apply Layer Effects (fx) + Fill Opacity
       const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
 
-      blendLayerCanvasOntoWorkCanvas(
+      await blendLayerCanvasOntoWorkCanvasAsync(
         workCtx,
         styledCanvas,
         renderW,
@@ -1636,7 +1680,7 @@ export async function renderLayerOrGroupToCanvas(
           renderTextLayerToContext(lCtx, layer, renderW, renderH, scale, drawRotated, options.savedPaths);
         }
 
-        applyLayerSmartFiltersAndWarp(layerCanvas, layer, renderW, renderH);
+        await applyLayerSmartFiltersOffMainThread(layerCanvas, layer, renderW, renderH);
 
         if (layer.hasMask && layer.maskEnabled !== false && layer.maskDataUrl) {
           await applyMaskToLayerCanvas(
@@ -1652,7 +1696,7 @@ export async function renderLayerOrGroupToCanvas(
 
         const styledCanvas = applyLayerEffectsToCanvas(layerCanvas, layer.effects, layer.fillOpacity ?? 100, scale);
         const groupScale = target.type === 'group' ? Math.max(0, Math.min(1, target.opacity / 100)) : 1;
-        blendLayerCanvasOntoWorkCanvas(
+        await blendLayerCanvasOntoWorkCanvasAsync(
           workCtx,
           styledCanvas,
           renderW,

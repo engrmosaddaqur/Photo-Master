@@ -3,8 +3,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', 'Inter', 'Noto Sans Bengali', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -62,30 +62,141 @@ html:not(.dark):not(.midnight) {
   --ws-muted: #5b6677;
 }
 
-/* Midnight Blue Professional Theme */
-html.midnight {
-  --ps-panel-bg: #131b2b;
-  --ps-panel-surface: #182236;
-  --ps-panel-tabbar: #0e1524;
-  --ps-panel-tab-active: #1a2842;
-  --ps-panel-border: #253452;
-  --ps-panel-border-strong: #0a101c;
-  --ps-panel-row-active: #1f3a60;
-  --ps-panel-row-hover: #1b2d4a;
-  --ps-panel-input: #0b1220;
-  --ps-panel-text: #eaf1ff;
-  --ps-panel-muted: #93a7c7;
-  --ps-panel-well: #0f1728;
+/* CAD Blueprint Navy Theme (matches deep midnight-slate & electric cyan drafting aesthetic) */
+html.midnight,
+html.midnight body {
+  background-color: #050b12;
+  color: #e2ecf7;
+}
 
-  --ws-canvas: #0b111d;
-  --ws-surface: #121a2a;
-  --ws-header: #0e1523;
-  --ws-menu: #151f33;
-  --ws-hover: rgba(148, 163, 184, 0.14);
-  --ws-border: #22304a;
-  --ws-border-strong: #32466a;
-  --ws-text: #eaf1ff;
-  --ws-muted: #8ea4c6;
+html.midnight {
+  --ps-panel-bg: #0b1623;
+  --ps-panel-surface: #0e1c2c;
+  --ps-panel-tabbar: #08121d;
+  --ps-panel-tab-active: #102033;
+  --ps-panel-border: #1c334c;
+  --ps-panel-border-strong: #2a4968;
+  --ps-panel-row-active: #12314e;
+  --ps-panel-row-hover: #132539;
+  --ps-panel-input: #071019;
+  --ps-panel-text: #e2ecf7;
+  --ps-panel-muted: #94adc7;
+  --ps-panel-well: #0a1522;
+
+  --ws-canvas: #050b12;
+  --ws-surface: #0b1623;
+  --ws-header: #09131e;
+  --ws-menu: #0d1a2a;
+  --ws-hover: rgba(41, 182, 246, 0.13);
+  --ws-border: #1c334c;
+  --ws-border-strong: #2a4968;
+  --ws-text: #e2ecf7;
+  --ws-muted: #94adc7;
+  --ws-accent: #0ea5e9;
+  --ws-accent-text: #29b6f6;
+  --ws-accent-soft: rgba(14, 165, 233, 0.18);
+  --ws-accent-border: #2a97d6;
+  --ws-scrollbar-thumb: #2f5e88;
+}
+
+/* Precision drafting grid behind canvas in CAD Blueprint theme (major + minor hairlines) */
+html.midnight div[data-testid="canvas-stage-viewport"] {
+  background-color: #040910;
+  background-image:
+    linear-gradient(to right, rgba(46, 118, 178, 0.18) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(46, 118, 178, 0.18) 1px, transparent 1px),
+    linear-gradient(to right, rgba(46, 118, 178, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(46, 118, 178, 0.08) 1px, transparent 1px);
+  background-size: 260px 260px, 260px 260px, 52px 52px, 52px 52px;
+}
+
+/* Precision deep-navy toolbars & active button chrome */
+html.midnight .pm-toolbar {
+  background-color: #09131e;
+  border-color: #1c334c;
+}
+
+/* Precision steel-blue scrollbars matching reference screenshot */
+html.midnight ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+html.midnight ::-webkit-scrollbar-track {
+  background: #071019;
+}
+
+html.midnight ::-webkit-scrollbar-thumb {
+  background: var(--ws-scrollbar-thumb, #2f5e88);
+  border-radius: 9999px;
+}
+
+html.midnight ::-webkit-scrollbar-thumb:hover {
+  background: #3d7cb3;
+}
+
+html.midnight .ps-menu {
+  background-color: #0d1a2a;
+  color: #e2ecf7;
+  border: 1px solid #254361;
+  box-shadow: 0 14px 36px rgba(2, 8, 18, 0.78);
+}
+
+html.midnight .ps-menu button:hover:not(:disabled) {
+  background-color: #0284c7;
+  color: #ffffff;
+}
+
+/* Crisp blueprint input wells & focus rings */
+html.midnight .ps-panel :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea
+) {
+  background-color: #071019;
+  border-color: #233e59;
+  color: #e2ecf7;
+  border-radius: 5px;
+}
+
+html.midnight .ps-panel :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea
+):focus {
+  border-color: #29b6f6;
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(41, 182, 246, 0.32);
+}
+
+html.midnight :is(button, a, [role="button"], [tabindex]):focus-visible {
+  outline: 1px solid #38bdf8;
+  outline-offset: 1px;
+}
+
+/* Cohesive cyan accents inside CAD Blueprint panels & sliders */
+html.midnight input[type="range"].studio-slider {
+  background: #1a3149;
+}
+
+html.midnight input[type="range"].studio-slider::-webkit-slider-thumb {
+  background: #e2ecf7;
+  border: 2px solid #29b6f6;
+}
+
+html.midnight .ps-panel .bg-amber-500 {
+  background-color: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+html.midnight .ps-panel .text-amber-500,
+html.midnight .ps-panel .text-amber-400 {
+  color: #29b6f6;
+}
+
+html.midnight .ps-panel .border-amber-500 {
+  border-color: #29b6f6;
 }
 
 .ps-panel {

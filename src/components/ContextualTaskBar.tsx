@@ -305,7 +305,7 @@ export const ContextualTaskBar: React.FC<{
           <button
             type="button"
             onClick={() => void performObjectRemoval()}
-            className="px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1 whitespace-nowrap"
+            className="px-2.5 py-1 rounded-full bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 flex items-center gap-1 whitespace-nowrap"
           >
             <Eraser className="w-3 h-3" /> Remove Object
           </button>

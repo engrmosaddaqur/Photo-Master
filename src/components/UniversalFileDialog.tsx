@@ -694,7 +694,7 @@ export const UniversalFileDialog: React.FC = () => {
               }}
               className="px-2 py-1 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1 shrink-0"
             >
-              <FolderPlus className="w-3.5 h-3.5 text-amber-500" />
+              <FolderPlus className="w-3.5 h-3.5 text-sky-500" />
               <span>New Folder</span>
             </button>
           </div>
@@ -763,9 +763,9 @@ export const UniversalFileDialog: React.FC = () => {
                       setCurrentFolderId(folder.id);
                       setOverwriteTargetName(null);
                     }}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent hover:border-amber-500/40 hover:bg-amber-500/10 text-left transition-colors"
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-transparent hover:border-sky-500/40 hover:bg-sky-500/10 text-left transition-colors"
                   >
-                    <Folder className="w-4 h-4 text-amber-500 shrink-0" />
+                    <Folder className="w-4 h-4 text-sky-500 shrink-0" />
                     <span className="text-[11px] font-medium truncate text-zinc-800 dark:text-zinc-100">
                       {folder.name}
                     </span>
@@ -815,10 +815,10 @@ export const UniversalFileDialog: React.FC = () => {
           <div
             role="alertdialog"
             aria-label="Confirm File Overwrite"
-            className="rounded-xl border border-amber-500/60 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2"
+            className="rounded-xl border border-sky-500/60 bg-sky-500/10 p-3 flex flex-wrap items-center justify-between gap-2"
           >
-            <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
-              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+            <div className="flex items-center gap-2 text-xs text-sky-800 dark:text-sky-200">
+              <AlertTriangle className="w-4 h-4 text-sky-500 shrink-0" />
               <span>
                 <strong>{overwriteTargetName}</strong> already exists in this folder. Replace it?
               </span>
@@ -838,7 +838,7 @@ export const UniversalFileDialog: React.FC = () => {
                     filenameStem.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/\.[^.]+$/, '') || 'Untitled';
                   void executeSave(cleanStem, overwriteTargetName);
                 }}
-                className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
               >
                 Overwrite
               </button>

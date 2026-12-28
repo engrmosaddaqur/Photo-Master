@@ -262,7 +262,7 @@ export const AdjustmentsPanel: React.FC = () => {
         <button
           onClick={resetAllEdits}
           title="Revert all adjustments to the original image state without clearing history"
-          className="text-[11px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+          className="text-[11px] text-zinc-500 hover:text-sky-400 flex items-center gap-1"
         >
           <RotateCcw className="w-3 h-3" /> Reset All
         </button>
@@ -272,14 +272,14 @@ export const AdjustmentsPanel: React.FC = () => {
       <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
-            <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>AI Denoise</span>
           </div>
           <button
             type="button"
             onClick={handleRunAiDenoise}
             disabled={!activeDoc || isProcessingAi}
-            className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            className="px-2 py-1 rounded bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-zinc-950 font-medium text-[11px] flex items-center gap-1 transition-colors"
             title="Analyze low-light sensor noise and edge detail using Gemini AI"
           >
             {isProcessingAi ? (
@@ -325,7 +325,7 @@ export const AdjustmentsPanel: React.FC = () => {
                   updateManualAdjustment('denoise', localNoiseProfile.suggestedDenoise);
                   commitAdjustmentHistory(`Denoise Sensor Match (${localNoiseProfile.suggestedDenoise}%)`);
                 }}
-                className="text-amber-600 dark:text-amber-400 hover:underline font-medium"
+                className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
                 title="Apply measured shadow-noise match locally"
               >
                 Suggested: {localNoiseProfile.suggestedDenoise}%
@@ -335,8 +335,8 @@ export const AdjustmentsPanel: React.FC = () => {
         </div>
 
         {aiDenoiseInfo && (
-          <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] space-y-1 text-zinc-700 dark:text-zinc-300">
-            <div className="flex items-center justify-between font-medium text-amber-700 dark:text-amber-300">
+          <div className="rounded border border-sky-400/30 bg-sky-500/10 p-2 text-[11px] space-y-1 text-zinc-700 dark:text-zinc-300">
+            <div className="flex items-center justify-between font-medium text-sky-700 dark:text-sky-300">
               <span>{aiDenoiseInfo.noiseSeverity}</span>
               <span className="font-mono-nums">{aiDenoiseInfo.lightingCondition}</span>
             </div>
@@ -368,16 +368,16 @@ export const AdjustmentsPanel: React.FC = () => {
                 updateLensCorrection({ enabled: e.target.checked }, false);
                 commitAdjustmentHistory(e.target.checked ? 'Enable Lens Correction' : 'Disable Lens Correction');
               }}
-              className="accent-amber-500"
+              className="accent-sky-400"
             />
-            <Aperture className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Aperture className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>Lens Correction</span>
           </label>
           <button
             type="button"
             onClick={handleAutoLensFix}
             disabled={!activeDoc}
-            className="px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 dark:hover:bg-amber-500 disabled:opacity-50 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            className="px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white dark:hover:bg-sky-500 disabled:opacity-50 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] flex items-center gap-1 transition-colors"
             title="Automatically calibrate distortion, chromatic aberration, and vignette recovery from EXIF camera data"
           >
             <Camera className="w-3 h-3" /> Auto-Fix EXIF
@@ -393,7 +393,7 @@ export const AdjustmentsPanel: React.FC = () => {
         </div>
 
         {lensSummary && (
-          <div className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded px-2 py-1 leading-snug">
+          <div className="text-[10px] text-sky-700 dark:text-sky-300 bg-sky-500/10 border border-sky-400/25 rounded px-2 py-1 leading-snug">
             {lensSummary}
           </div>
         )}
@@ -469,7 +469,7 @@ export const AdjustmentsPanel: React.FC = () => {
       {/* Interactive Parametric RGB Tone Curve */}
       <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-2.5 space-y-2">
         <div className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
           <span>Tone Curve</span>
         </div>
         <ToneCurveEditor
@@ -493,7 +493,7 @@ export const AdjustmentsPanel: React.FC = () => {
               updateHslChannel(selectedHslChannel, { hue: 0, saturation: 0, luminance: 0 });
               commitAdjustmentHistory(`Reset ${selectedHslChannel} HSL`);
             }}
-            className="text-[10px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+            className="text-[10px] text-zinc-500 hover:text-sky-400 flex items-center gap-1"
           >
             <RotateCcw className="w-2.5 h-2.5" /> Reset Band
           </button>
@@ -510,7 +510,7 @@ export const AdjustmentsPanel: React.FC = () => {
                 title={c.label}
                 className={`py-1 px-1 rounded border text-[10px] flex flex-col items-center gap-1 transition-colors ${
                   active
-                    ? 'border-amber-500 bg-amber-500/15 text-zinc-900 dark:text-zinc-100 font-semibold'
+                    ? 'border-sky-400 bg-sky-500/15 text-zinc-900 dark:text-zinc-100 font-semibold'
                     : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:border-zinc-400'
                 }`}
               >
@@ -570,7 +570,7 @@ export const AdjustmentsPanel: React.FC = () => {
               updateManualAdjustment('splitToning', { ...DEFAULT_PARAMETERS.splitToning });
               commitAdjustmentHistory('Reset Split Toning');
             }}
-            className="text-[10px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+            className="text-[10px] text-zinc-500 hover:text-sky-400 flex items-center gap-1"
           >
             <RotateCcw className="w-2.5 h-2.5" /> Reset
           </button>
@@ -706,7 +706,7 @@ export const AdjustmentsPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => handleAddLocalMask('radial')}
-              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center gap-0.5 transition-colors"
+              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[10px] font-medium flex items-center gap-0.5 transition-colors"
             >
               <Plus className="w-3 h-3" />
               <Circle className="w-2.5 h-2.5" /> Radial
@@ -714,7 +714,7 @@ export const AdjustmentsPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => handleAddLocalMask('linear')}
-              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium flex items-center gap-0.5 transition-colors"
+              className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[10px] font-medium flex items-center gap-0.5 transition-colors"
             >
               <Plus className="w-3 h-3" />
               <Minus className="w-2.5 h-2.5" /> Linear
@@ -737,7 +737,7 @@ export const AdjustmentsPanel: React.FC = () => {
                     onClick={() => setActiveLocalMaskId(mask.id)}
                     className={`flex items-center justify-between px-2 py-1 rounded border text-[11px] cursor-pointer ${
                       isSelected
-                        ? 'border-amber-500 bg-amber-500/10'
+                        ? 'border-sky-400 bg-sky-500/10'
                         : 'border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
                     }`}
                   >
@@ -749,7 +749,7 @@ export const AdjustmentsPanel: React.FC = () => {
                           updateLocalMask(mask.id, { enabled: !mask.enabled });
                           commitAdjustmentHistory(`${mask.enabled ? 'Disable' : 'Enable'} ${mask.name}`);
                         }}
-                        className="text-zinc-500 hover:text-amber-500"
+                        className="text-zinc-500 hover:text-sky-400"
                         title={mask.enabled ? 'Hide mask' : 'Show mask'}
                       >
                         {mask.enabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 opacity-50" />}
@@ -764,7 +764,7 @@ export const AdjustmentsPanel: React.FC = () => {
                           commitAdjustmentHistory(`Invert ${mask.name}`);
                         }}
                         className={`px-1.5 py-0.5 rounded text-[9px] ${
-                          mask.invert ? 'bg-amber-500 text-zinc-950 font-semibold' : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500'
+                          mask.invert ? 'bg-sky-500 text-white font-semibold' : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500'
                         }`}
                       >
                         Invert
@@ -785,7 +785,7 @@ export const AdjustmentsPanel: React.FC = () => {
 
             {activeMask && (
               <div className="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-zinc-800">
-                <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                <div className="text-[10px] text-sky-600 dark:text-sky-400">
                   Drag ring handle directly on the canvas to reposition {activeMask.name}
                 </div>
                 {(
@@ -1041,7 +1041,7 @@ export const AdjustmentsPanel: React.FC = () => {
                 updateCreative({ duotone: e.target.checked });
                 commitAdjustmentHistory(e.target.checked ? 'Enable Duotone Filter' : 'Disable Duotone Filter');
               }}
-              className="accent-amber-500"
+              className="accent-sky-400"
             />
           </label>
           {creative.duotone && (

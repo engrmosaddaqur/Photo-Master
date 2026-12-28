@@ -28,7 +28,7 @@ export const AboutModal: React.FC = () => {
           />
           <div>
             <h2 className="text-xl font-display font-bold tracking-tight">PHOTO MASTER</h2>
-            <p className="text-xs text-amber-500 font-medium mt-0.5">
+            <p className="text-xs text-sky-500 font-medium mt-0.5">
               One Photo. One Preset. Professional Results.
             </p>
           </div>

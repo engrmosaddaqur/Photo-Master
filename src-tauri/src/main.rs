@@ -185,13 +185,66 @@ fn get_launch_file_paths() -> Vec<String> {
         .collect()
 }
 
+fn sanitize_panel_window_label(panel_id: &str) -> Result<String, String> {
+    let cleaned: String = panel_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if cleaned.is_empty() || cleaned.len() > 48 {
+        return Err("Invalid detached panel identifier.".to_string());
+    }
+    Ok(format!("pm-panel-{}", cleaned))
+}
+
+#[tauri::command]
+fn open_detached_panel_window(
+    app: tauri::AppHandle,
+    panel_id: String,
+    title: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<bool, String> {
+    use tauri::Manager;
+    let label = sanitize_panel_window_label(&panel_id)?;
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(true);
+    }
+    let url = tauri::WebviewUrl::App(format!("/?detachedPanel={}", panel_id).into());
+    tauri::WebviewWindowBuilder::new(&app, label, url)
+        .title(if title.trim().is_empty() { "Studio Panel" } else { title.trim() })
+        .position(x.max(0.0), y.max(0.0))
+        .inner_size(width.clamp(240.0, 1920.0), height.clamp(240.0, 1440.0))
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("Failed to open detached panel window: {}", e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn close_detached_panel_window(app: tauri::AppHandle, panel_id: String) -> Result<bool, String> {
+    use tauri::Manager;
+    let label = sanitize_panel_window_label(&panel_id)?;
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing
+            .close()
+            .map_err(|e| format!("Failed to close detached panel window: {}", e))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             inspect_native_image_file,
             stream_read_binary_chunk,
             save_native_binary_file,
-            get_launch_file_paths
+            get_launch_file_paths,
+            open_detached_panel_window,
+            close_detached_panel_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running PHOTO MASTER desktop application");

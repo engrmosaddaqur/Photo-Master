@@ -243,7 +243,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
               <Maximize2 className="w-4 h-4" />
             </div>
             <div>
@@ -269,7 +269,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
           <div className="lg:col-span-5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium text-zinc-500 flex items-center gap-1.5">
-                <ZoomIn className="w-3.5 h-3.5 text-amber-500" />
+                <ZoomIn className="w-3.5 h-3.5 text-sky-500" />
                 Live 1:1 Detail Preview
               </span>
               <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-lg">
@@ -280,7 +280,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
                     onClick={() => setPreviewMode(m)}
                     className={`px-2 py-1 rounded-md text-[10px] font-medium capitalize transition-colors ${
                       previewMode === m
-                        ? 'bg-amber-500 text-zinc-950 font-semibold'
+                        ? 'bg-sky-600 text-white font-semibold'
                         : 'text-zinc-600 dark:text-zinc-300'
                     }`}
                   >
@@ -297,7 +297,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
                   <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono-nums text-zinc-200">
                     Original
                   </span>
-                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-amber-500/90 text-[10px] font-mono-nums font-semibold text-zinc-950">
+                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-sky-500/90 text-[10px] font-mono-nums font-semibold text-zinc-950">
                     {scale.toUpperCase()} Enhanced
                   </span>
                 </>
@@ -314,10 +314,10 @@ export const ResolutionEnhanceModal: React.FC = () => {
                 <div className="font-mono-nums text-[10px] text-zinc-500">{srcMp} MP</div>
               </div>
               <div className="border-l border-zinc-200 dark:border-zinc-800 pl-3">
-                <div className="text-[10px] uppercase tracking-wider text-amber-500 font-semibold">
+                <div className="text-[10px] uppercase tracking-wider text-sky-500 font-semibold">
                   Target Output
                 </div>
-                <div className="font-mono-nums text-sm font-semibold text-amber-500 mt-0.5">
+                <div className="font-mono-nums text-sm font-semibold text-sky-500 mt-0.5">
                   {targetDims.width} × {targetDims.height}
                 </div>
                 <div className="font-mono-nums text-[10px] text-zinc-500">{dstMp} MP</div>
@@ -328,14 +328,14 @@ export const ResolutionEnhanceModal: React.FC = () => {
             <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-semibold flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <Sparkles className="w-3.5 h-3.5 text-sky-500" />
                   <span>AI Acuity &amp; Noise Analyzer</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleAiAnalyze}
                   disabled={isProcessingAi || isApplying}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                 >
                   {isProcessingAi ? (
                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -351,7 +351,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-zinc-700 dark:text-zinc-200">
                       Acuity Score:{' '}
-                      <span className="font-mono-nums font-bold text-amber-500">
+                      <span className="font-mono-nums font-bold text-sky-500">
                         {aiDiagnosis.sharpnessScore}/100
                       </span>
                     </span>
@@ -390,7 +390,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
                     onClick={() => setScale(opt.id)}
                     className={`p-2 rounded-xl border text-left transition-colors ${
                       scale === opt.id
-                        ? 'bg-amber-500/15 border-amber-500 text-amber-500 font-semibold'
+                        ? 'bg-sky-500/15 border-sky-500 text-sky-500 font-semibold'
                         : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                     }`}
                   >
@@ -416,12 +416,12 @@ export const ResolutionEnhanceModal: React.FC = () => {
                       onClick={() => handleSelectPreset(p.id)}
                       className={`p-2.5 rounded-xl border text-left transition-colors ${
                         selected
-                          ? 'bg-amber-500/15 border-amber-500'
+                          ? 'bg-sky-500/15 border-sky-500'
                           : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`font-semibold text-xs ${selected ? 'text-amber-500' : ''}`}>
+                        <span className={`font-semibold text-xs ${selected ? 'text-sky-500' : ''}`}>
                           {p.name}
                         </span>
                         <span className="font-mono-nums text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 uppercase">
@@ -438,7 +438,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
             {/* Fine-Tune Engine Sliders */}
             <div className="space-y-3 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-amber-500" />
+                <Sliders className="w-3.5 h-3.5 text-sky-500" />
                 3. Super-Resolution Tuning Controls
               </div>
 
@@ -473,7 +473,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
                 <div key={slider.label} className="space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-zinc-700 dark:text-zinc-200">{slider.label}</span>
-                    <span className="font-mono-nums text-amber-500 font-semibold">{slider.value}%</span>
+                    <span className="font-mono-nums text-sky-500 font-semibold">{slider.value}%</span>
                   </div>
                   <input
                     type="range"
@@ -508,7 +508,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
               type="button"
               disabled={isApplying || isProcessingAi}
               onClick={handleApply}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
               {isApplying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
               Apply Resolution Enhancement

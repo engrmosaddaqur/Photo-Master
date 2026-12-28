@@ -183,7 +183,7 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                   onClick={() => onLockAllToolbars(!allToolbarsLocked)}
                   className="px-2.5 py-1 rounded-xs border border-[var(--ws-border)] text-[11px] font-medium flex items-center gap-1.5 hover:bg-[var(--ws-hover)] whitespace-nowrap"
                 >
-                  {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
+                  {allToolbarsLocked ? <Unlock className="w-3 h-3 text-sky-400" /> : <Lock className="w-3 h-3" />}
                   <span>{allToolbarsLocked ? 'Unlock All' : 'Lock All'}</span>
                 </button>
               </>
@@ -289,7 +289,7 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                         onClick={() => onUpdateToolbar(id, { locked: !tb.locked })}
                         className={`p-1 rounded-xs border transition-colors ${
                           tb.locked
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-400'
+                            ? 'border-sky-400/50 bg-sky-500/15 text-sky-400'
                             : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
                         }`}
                         title={tb.locked ? 'Unlock Toolbar' : 'Lock Toolbar'}
@@ -531,7 +531,7 @@ export const WorkspaceManager: React.FC<WorkspaceManagerProps> = ({
                           onClick={() => onUpdatePanel(entry.id, { locked: !p.locked })}
                           className={`p-1 rounded-xs border ${
                             p.locked
-                              ? 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+                              ? 'border-sky-400/40 text-sky-400 bg-sky-500/10'
                               : 'border-[var(--ws-border)] text-[var(--ws-muted)] hover:bg-[var(--ws-hover)]'
                           }`}
                         >

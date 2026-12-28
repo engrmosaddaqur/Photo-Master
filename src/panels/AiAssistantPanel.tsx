@@ -120,7 +120,7 @@ export const AiAssistantPanel: React.FC = () => {
     <div className="ps-panel flex flex-col h-full overflow-y-auto p-3 space-y-4 text-xs">
       {/* Processing / Error State */}
       {isProcessingAi && aiStatusMessage && (
-        <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 font-medium">
+        <div className="p-2.5 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-400 font-medium">
           {aiStatusMessage}
         </div>
       )}
@@ -148,7 +148,7 @@ export const AiAssistantPanel: React.FC = () => {
             disabled={!activeDoc || isProcessingAi}
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
-            <Layers className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>Remove Background</span>
           </button>
           <button
@@ -156,23 +156,23 @@ export const AiAssistantPanel: React.FC = () => {
             disabled={!activeDoc || isProcessingAi}
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
-            <Eraser className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Eraser className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>Remove Object</span>
           </button>
           <button
             onClick={() => setResolutionModalOpen(true)}
             disabled={!activeDoc || isProcessingAi}
-            className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-left flex items-center gap-2 disabled:opacity-40"
+            className="p-2 rounded-lg bg-sky-500/15 border border-sky-400/30 hover:bg-sky-500/25 text-left flex items-center gap-2 disabled:opacity-40"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span className="font-semibold text-amber-500">AI Resolution Studio…</span>
+            <Maximize2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="font-semibold text-sky-400">AI Resolution Studio…</span>
           </button>
           <button
             onClick={() => runAutoEnhance('balanced')}
             disabled={!activeDoc || isProcessingAi}
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
-            <Wand2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Wand2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>AI Color Balance</span>
           </button>
         </div>
@@ -310,7 +310,7 @@ export const AiAssistantPanel: React.FC = () => {
                   glareReduce,
                 })
               }
-              className="py-1.5 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] disabled:opacity-40 whitespace-nowrap"
+              className="py-1.5 px-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[11px] disabled:opacity-40 whitespace-nowrap"
             >
               Portrait Retouch
             </button>
@@ -342,7 +342,7 @@ export const AiAssistantPanel: React.FC = () => {
               type="button"
               disabled={!activeDoc || isProcessingAi}
               onClick={() => void runGenerativePatchFill(genPrompt)}
-              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
             >
               Fill Selection
             </button>
@@ -350,7 +350,7 @@ export const AiAssistantPanel: React.FC = () => {
               type="button"
               disabled={!activeDoc || isProcessingAi}
               onClick={() => void runGenerativeCanvasExpand(15, genPrompt)}
-              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white font-medium text-[11px] disabled:opacity-40 whitespace-nowrap"
             >
               Expand Canvas +15%
             </button>
@@ -360,7 +360,7 @@ export const AiAssistantPanel: React.FC = () => {
         {/* Depth Map Bokeh & Hair-Edge Matting */}
         <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
           <div className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-            <Aperture className="w-3.5 h-3.5 text-amber-500" />
+            <Aperture className="w-3.5 h-3.5 text-sky-400" />
             <span>Depth Lens Blur &amp; Hair-Edge Matting</span>
           </div>
           <label className="block text-[11px] text-zinc-500">
@@ -380,7 +380,7 @@ export const AiAssistantPanel: React.FC = () => {
               type="button"
               disabled={!activeDoc || isProcessingAi}
               onClick={() => void runDepthPortraitBokeh({ apertureStrength: bokehAperture })}
-              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
             >
               <Aperture className="w-3 h-3" /> Depth Bokeh
             </button>
@@ -388,7 +388,7 @@ export const AiAssistantPanel: React.FC = () => {
               type="button"
               disabled={!activeDoc || isProcessingAi}
               onClick={() => void runHairEdgeMatting(0.5, 75)}
-              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+              className="py-1.5 px-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white font-medium text-[11px] flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
             >
               <Scissors className="w-3 h-3" /> Refine Hair Edge
             </button>
@@ -399,7 +399,7 @@ export const AiAssistantPanel: React.FC = () => {
         <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-amber-500" /> On-Device Model Weights
+              <Cpu className="w-3.5 h-3.5 text-sky-400" /> On-Device Model Weights
             </span>
             <span className="text-[10px] font-mono-nums text-zinc-500">
               {installedModels.length}/{LOCAL_NEURAL_MODELS.length} Cached
@@ -441,7 +441,7 @@ export const AiAssistantPanel: React.FC = () => {
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleInstallModel(model.id)}
-                      className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] flex items-center gap-1 shrink-0 disabled:opacity-50"
+                      className="px-2 py-1 rounded bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[10px] flex items-center gap-1 shrink-0 disabled:opacity-50"
                     >
                       <Download className="w-3 h-3" /> {isBusy ? 'Caching…' : 'Cache'}
                     </button>
@@ -457,7 +457,7 @@ export const AiAssistantPanel: React.FC = () => {
       <div className="space-y-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
         <div className="flex items-center justify-between">
           <span className="font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" /> AI Studio Prompts
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" /> AI Studio Prompts
           </span>
           <span className="text-[10px] text-zinc-500">Requires Internet</span>
         </div>
@@ -468,7 +468,7 @@ export const AiAssistantPanel: React.FC = () => {
               key={q}
               onClick={() => handleInstruction(q)}
               disabled={!activeDoc || isProcessingAi}
-              className="px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500/20 hover:text-amber-400 text-[11px] transition-colors text-left"
+              className="px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500/20 hover:text-sky-400 text-[11px] transition-colors text-left"
             >
               {q}
             </button>
@@ -486,7 +486,7 @@ export const AiAssistantPanel: React.FC = () => {
           <button
             onClick={() => handleInstruction(instruction)}
             disabled={!activeDoc || isProcessingAi || !instruction.trim()}
-            className="px-3 py-1.5 rounded-lg bg-amber-500 text-zinc-950 font-semibold disabled:opacity-40"
+            className="px-3 py-1.5 rounded-lg bg-sky-500 text-white font-semibold disabled:opacity-40"
           >
             Apply
           </button>
@@ -512,7 +512,7 @@ export const AiAssistantPanel: React.FC = () => {
             onClick={() => performAiVisionSubjectMask(instruction)}
             disabled={!activeDoc || isProcessingAi}
             data-testid="ai-vision-subject-mask-btn"
-            className="col-span-2 py-1.5 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-amber-500 font-medium text-[11px] disabled:opacity-40"
+            className="col-span-2 py-1.5 px-2 rounded-lg bg-sky-500/15 border border-sky-400/30 hover:bg-sky-500/25 text-sky-400 font-medium text-[11px] disabled:opacity-40"
           >
             AI Vision Subject Mask
           </button>
@@ -528,9 +528,9 @@ export const AiAssistantPanel: React.FC = () => {
                 <button
                   key={s.title}
                   onClick={() => handleInstruction(s.instruction)}
-                  className="w-full text-left px-2 py-1.5 rounded bg-white dark:bg-zinc-900 hover:border-amber-500 border border-transparent text-[11px]"
+                  className="w-full text-left px-2 py-1.5 rounded bg-white dark:bg-zinc-900 hover:border-sky-400 border border-transparent text-[11px]"
                 >
-                  <span className="font-medium text-amber-500">{s.title}: </span>
+                  <span className="font-medium text-sky-400">{s.title}: </span>
                   <span className="text-zinc-500">{s.instruction}</span>
                 </button>
               ))}
@@ -549,7 +549,7 @@ export const AiAssistantPanel: React.FC = () => {
                 key={idx}
                 className={`p-2 rounded-md text-[11px] ${
                   m.role === 'user'
-                    ? 'bg-amber-500/15 text-zinc-900 dark:text-zinc-100 ml-4'
+                    ? 'bg-sky-500/15 text-zinc-900 dark:text-zinc-100 ml-4'
                     : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 mr-4'
                 }`}
               >
@@ -569,7 +569,7 @@ export const AiAssistantPanel: React.FC = () => {
           <button
             type="submit"
             disabled={isProcessingAi || !chatInput.trim()}
-            className="p-2 rounded-lg bg-amber-500 text-zinc-950 disabled:opacity-40"
+            className="p-2 rounded-lg bg-sky-500 text-white disabled:opacity-40"
           >
             <Send className="w-3.5 h-3.5" />
           </button>

@@ -108,6 +108,9 @@ import { ActivePanelDrag, DockPanelRegion, FloatingPanelWindow } from '../worksp
 import { WorkspaceManager } from '../workspace/WorkspaceManager';
 import { CommandBar, WorkspaceCommandEntry } from '../workspace/CommandBar';
 import { FloatingPanelRail } from '../workspace/FloatingPanelRail';
+import { DraftingStatusBar } from './DraftingStatusBar';
+import { RecoveryBanner } from './RecoveryBanner';
+import { listRecoveryCheckpoints, RecoveryCheckpoint } from '../services/recoveryStore';
 
 type TopMenuKey =
   | 'file'
@@ -235,6 +238,11 @@ export const DesktopWorkspace: React.FC = () => {
   useEffect(() => {
     saveWorkspaceState(ws);
   }, [ws]);
+
+  const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
+  const [pendingCheckpoints, setPendingCheckpoints] = useState<RecoveryCheckpoint[]>(() =>
+    listRecoveryCheckpoints()
+  );
 
   useEffect(() => {
     try {
@@ -829,16 +837,16 @@ export const DesktopWorkspace: React.FC = () => {
               <>
                 <span aria-hidden="true" className="hidden md:inline text-[var(--ws-border-strong)] shrink-0">|</span>
                 <span className="hidden md:inline text-[11px] font-medium truncate min-w-0 max-w-52">{activeDoc.name}</span>
-                <span className="hidden lg:inline-flex px-1.5 py-0.5 rounded-xs bg-sky-500/15 text-sky-400 text-[9px] font-semibold font-mono-nums shrink-0">
+                <span className="hidden lg:inline-flex px-1.5 py-0.5 rounded-[5px] border border-sky-400/50 bg-sky-500/16 text-[#29b6f6] text-[9px] font-semibold font-mono-nums shrink-0">
                   {activeDocFormat}
                 </span>
                 <span
                   title={activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved changes' : 'Saved'}
                   className={`hidden md:inline-flex items-center gap-1 text-[10px] whitespace-nowrap shrink-0 ${
-                    activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'text-amber-400' : 'text-emerald-400'
+                    activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'text-sky-400' : 'text-emerald-400'
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'bg-sky-400' : 'bg-emerald-400'}`} />
                   <span className="hidden xl:inline">
                     {activeDoc.isDraft || activeDoc.historyIndex > 0 ? 'Unsaved' : 'Saved'}
                   </span>
@@ -917,12 +925,42 @@ export const DesktopWorkspace: React.FC = () => {
               className="hidden sm:block"
               dropdownWidthClass="w-60"
             />
+            {activeDoc && !ed.showHomeScreen && (
+              <div className="hidden lg:flex items-center gap-1 mr-0.5">
+                <button
+                  type="button"
+                  aria-pressed={ed.showGrid}
+                  aria-label="Toggle Drafting Grid"
+                  title="Toggle Drafting Grid"
+                  onClick={() => ed.setShowGrid(!ed.showGrid)}
+                  className={`h-6 px-2 rounded-[5px] border text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    ed.showGrid
+                      ? 'border-sky-400/75 bg-sky-500/18 text-[#29b6f6]'
+                      : 'border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+                  }`}
+                >
+                  Grid
+                </button>
+                <button
+                  type="button"
+                  aria-label="Fit Canvas to Screen"
+                  title="Fit Canvas (Ctrl+0)"
+                  onClick={() => {
+                    ed.setZoom(1);
+                    ed.setPan({ x: 0, y: 0 });
+                  }}
+                  className="h-6 px-2 rounded-[5px] border border-[var(--ws-border)] hover:border-sky-400/60 hover:bg-[var(--ws-hover)] text-[10px] font-medium text-[var(--ws-muted)] hover:text-[var(--ws-text)] whitespace-nowrap shrink-0 transition-colors"
+                >
+                  Fit
+                </button>
+              </div>
+            )}
             <button
               type="button"
               aria-label="Developer Profile"
               title="Developer Profile: Mosaddaq"
               onClick={() => ed.setAboutModalOpen(true)}
-              className="hidden sm:flex h-6 px-1.5 xl:px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] text-[var(--ws-muted)] hover:text-[var(--ws-text)] items-center gap-1 whitespace-nowrap shrink-0"
+              className="hidden sm:flex h-6 px-1.5 xl:px-2 rounded-[5px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] text-[var(--ws-muted)] hover:text-[var(--ws-text)] items-center gap-1 whitespace-nowrap shrink-0"
             >
               <User className="w-3 h-3 text-sky-400" />
               <span className="hidden xl:inline">Mosaddaq</span>
@@ -932,7 +970,7 @@ export const DesktopWorkspace: React.FC = () => {
               title="Quick Settings & Preferences"
               aria-label="Quick Settings"
               onClick={() => ed.setSettingsModalOpen(true)}
-              className="h-6 w-6 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
+              className="h-6 w-6 rounded-[5px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -941,17 +979,17 @@ export const DesktopWorkspace: React.FC = () => {
               title="Customize Toolbars & Panels"
               aria-label="Customize Workspace"
               onClick={() => setManagerOpen(true)}
-              className="h-6 px-1.5 lg:px-2 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="h-6 px-1.5 lg:px-2 rounded-[5px] border border-sky-400/50 bg-sky-500/12 hover:bg-sky-500/22 text-[#29b6f6] text-[10px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
               <SlidersHorizontal className="w-3 h-3" />
-              <span className="hidden lg:inline">Workspace</span>
+              <span className="hidden lg:inline">Palettes</span>
             </button>
             <button
               type="button"
               aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
               title={isFullscreen ? 'Restore Window' : 'Maximize / Full Screen'}
               onClick={toggleFullscreen}
-              className="h-6 w-6 rounded-xs border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
+              className="h-6 w-6 rounded-[5px] border border-[var(--ws-border)] hover:bg-[var(--ws-hover)] text-[var(--ws-muted)] hover:text-[var(--ws-text)] flex items-center justify-center shrink-0"
             >
               {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
             </button>
@@ -961,13 +999,29 @@ export const DesktopWorkspace: React.FC = () => {
               title="Export Image (Ctrl+E)"
               disabled={!activeDoc}
               onClick={() => ed.setExportModalOpen(true)}
-              className="h-6 px-1.5 md:px-2.5 rounded-xs bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
+              className="h-6 px-1.5 md:px-2.5 rounded-[5px] bg-[#0284c7] hover:bg-[#0ea5e9] border border-[#38bdf8]/70 text-white text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 transition-colors"
             >
               <Download className="w-3 h-3" />
               <span className="hidden md:inline">Export</span>
             </button>
           </div>
         </header>
+      )}
+
+      {!isPresentation && !showStartup && !recoveryBannerDismissed && pendingCheckpoints.length > 0 && (
+        <RecoveryBanner
+          checkpoint={pendingCheckpoints[0]}
+          totalCount={pendingCheckpoints.length}
+          onRestore={(cp) => {
+            const ok = ed.restoreRecoveryCheckpoint(cp);
+            if (ok) {
+              setPendingCheckpoints(listRecoveryCheckpoints());
+              setRecoveryBannerDismissed(true);
+            }
+          }}
+          onOpenBackups={() => ed.setSettingsModalOpen(true)}
+          onDismiss={() => setRecoveryBannerDismissed(true)}
+        />
       )}
 
       {/* 2. MAIN MENU BAR (10 PDF Menus — horizontally scrollable inside screen without clipping dropdowns) */}
@@ -1215,7 +1269,7 @@ export const DesktopWorkspace: React.FC = () => {
                       {ed.theme === 'dark' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Dark Professional
                     </button>
                     <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('midnight'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
-                      {ed.theme === 'midnight' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Midnight Blue
+                      {ed.theme === 'midnight' ? <Check className="w-3 h-3" /> : <span className="w-3" />}CAD Blueprint
                     </button>
                     <button type="button" role="menuitem" onClick={() => { ed.setThemeMode('light'); setOpenMenu(null); }} className="w-full px-2.5 py-1.5 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white">
                       {ed.theme === 'light' ? <Check className="w-3 h-3" /> : <span className="w-3" />}Light Professional
@@ -1284,7 +1338,7 @@ export const DesktopWorkspace: React.FC = () => {
                     </button>
                     <button type="button" role="menuitem" onClick={() => { lockAllToolbars(!allToolbarsLocked); setOpenMenu(null); }} className="w-full px-2.5 py-1 rounded-xs flex items-center justify-between hover:bg-sky-500 hover:text-white">
                       <span className="flex items-center gap-2">
-                        {allToolbarsLocked ? <Unlock className="w-3 h-3 text-amber-400" /> : <Lock className="w-3 h-3" />}
+                        {allToolbarsLocked ? <Unlock className="w-3 h-3 text-sky-400" /> : <Lock className="w-3 h-3" />}
                         <span>{allToolbarsLocked ? 'Unlock All Toolbars' : 'Lock All Toolbars'}</span>
                       </span>
                     </button>
@@ -1356,13 +1410,13 @@ export const DesktopWorkspace: React.FC = () => {
         <div
           role="region"
           aria-label="Project Recovery"
-          className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/40 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="px-3 py-1.5 bg-sky-500/15 border-b border-sky-500/40 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex items-center gap-2 text-amber-200 min-w-0">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <div className="flex items-center gap-2 text-sky-200 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="truncate">
               Unsaved recovery snapshot found for{' '}
-              <strong className="text-amber-100">{ed.crashRecoverySnapshot.docName}</strong>{' '}
+              <strong className="text-sky-100">{ed.crashRecoverySnapshot.docName}</strong>{' '}
               <span className="opacity-75 font-mono-nums">
                 ({new Date(ed.crashRecoverySnapshot.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
               </span>
@@ -1372,14 +1426,14 @@ export const DesktopWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => ed.restoreCrashRecovery()}
-              className="px-2.5 py-0.5 rounded-xs bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold transition-colors"
+              className="px-2.5 py-0.5 rounded-xs bg-sky-600 hover:bg-sky-500 text-white font-semibold transition-colors"
             >
               Recover Session
             </button>
             <button
               type="button"
               onClick={() => ed.dismissCrashRecovery()}
-              className="px-2 py-0.5 rounded-xs border border-amber-500/40 text-amber-200 hover:bg-amber-500/20 transition-colors"
+              className="px-2 py-0.5 rounded-xs border border-sky-500/40 text-sky-200 hover:bg-sky-500/20 transition-colors"
             >
               Dismiss
             </button>
@@ -1419,7 +1473,7 @@ export const DesktopWorkspace: React.FC = () => {
                       {(doc.isDraft || doc.historyIndex > 0) && (
                         <span
                           aria-label="Unsaved changes"
-                          className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                          className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0"
                         />
                       )}
                       <button
@@ -1992,7 +2046,7 @@ export const DesktopWorkspace: React.FC = () => {
             onClose={() => setPendingCloseDocId(null)}
             title="Unsaved Changes"
             subtitle={pendingDoc ? pendingDoc.name : undefined}
-            icon={<AlertTriangle className="w-4 h-4 text-amber-500" />}
+            icon={<AlertTriangle className="w-4 h-4 text-sky-500" />}
             maxWidthClass="max-w-md"
             testId="unsaved-changes-dialog"
             footer={
@@ -2233,112 +2287,36 @@ export const DesktopWorkspace: React.FC = () => {
         inputRef={commandInputRef}
       />
 
-      {/* 10. COMPLETE STATUS BAR (PDF Section 13 — fit-to-screen, zero overlap, icon-only controls on small screens) */}
+      {/* 10. MODULAR DRAFTING STATUS BAR */}
       {!isPresentation && !showStartup && (
-        <footer className="h-7 px-2 sm:px-3 border-t border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 text-[10px] text-[var(--ws-muted)] shrink-0 overflow-hidden">
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 font-mono-nums whitespace-nowrap overflow-hidden">
-            <span className="text-[var(--ws-text)] capitalize font-medium truncate">{ed.activeTool.replace(/-/g, ' ')}</span>
-            {activeDoc && (
-              <>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline shrink-0">{activeDoc.width}×{activeDoc.height}</span>
-              </>
-            )}
-            <span aria-hidden="true" className="hidden md:inline">·</span>
-            <span className="hidden md:inline shrink-0">X:{cursorCoords ? cursorCoords.x : '—'} Y:{cursorCoords ? cursorCoords.y : '—'}</span>
-            {activeDoc && (
-              <>
-                <span aria-hidden="true" className="hidden lg:inline">·</span>
-                <span className="hidden lg:inline shrink-0">{activeDoc.dpi ?? 300} DPI</span>
-                <span aria-hidden="true" className="hidden lg:inline">·</span>
-                <span className="hidden lg:inline shrink-0">RGB/{activeDoc.bitDepth ?? 8}</span>
-                <span aria-hidden="true" className="hidden xl:inline">·</span>
-                <span className="hidden xl:inline shrink-0">{estDocSizeMb} MB</span>
-                <span aria-hidden="true" className="hidden xl:inline">·</span>
-                <span className="hidden xl:inline shrink-0">{activeDoc.layers.length} layers</span>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
-            <button
-              type="button"
-              aria-label="Toggle Rulers"
-              onClick={() => ed.setShowRulers(!ed.showRulers)}
-              title="Toggle Rulers (Ctrl+R)"
-              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
-                ed.showRulers ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
-              }`}
-            >
-              <Ruler className="w-3 h-3" />
-              <span className="hidden lg:inline">Rulers</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Toggle Grid"
-              onClick={() => ed.setShowGrid(!ed.showGrid)}
-              title="Toggle Grid (Ctrl+')"
-              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
-                ed.showGrid ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
-              }`}
-            >
-              <Grid3x3 className="w-3 h-3" />
-              <span className="hidden lg:inline">Grid</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Toggle Snap"
-              onClick={() => ed.setSnapToGuides(!ed.snapToGuides)}
-              title="Toggle Snap to Grid & Guides"
-              className={`p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 transition-colors shrink-0 ${
-                ed.snapToGuides ? 'bg-sky-500/20 text-sky-400' : 'hover:bg-[var(--ws-hover)]'
-              }`}
-            >
-              <Magnet className="w-3 h-3" />
-              <span className="hidden lg:inline">Snap</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Switch Theme"
-              onClick={cycleTheme}
-              title={`Theme: ${ed.theme} (click to cycle)`}
-              className="p-1 lg:px-1.5 lg:py-0.5 rounded-xs flex items-center gap-1 hover:bg-[var(--ws-hover)] capitalize shrink-0"
-            >
-              {ed.theme === 'light' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-              <span className="hidden lg:inline">{ed.theme}</span>
-            </button>
-            <span aria-hidden="true" className="hidden sm:inline text-[var(--ws-border-strong)]">|</span>
-            <div className="flex items-center gap-0.5 font-mono-nums shrink-0">
-              <button
-                type="button"
-                aria-label="Zoom Out"
-                disabled={!activeDoc}
-                onClick={() => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2))))}
-                className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
-              >
-                -
-              </button>
-              <button
-                type="button"
-                title="Reset zoom to 100% (Ctrl+0)"
-                disabled={!activeDoc}
-                onClick={() => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); }}
-                className="w-9 text-center text-[var(--ws-text)] hover:text-sky-400 disabled:opacity-40"
-              >
-                {Math.round(ed.zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                aria-label="Zoom In"
-                disabled={!activeDoc}
-                onClick={() => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2))))}
-                className="px-1 rounded-xs hover:bg-[var(--ws-hover)] disabled:opacity-35"
-              >
-                +
-              </button>
-            </div>
-          </div>
-        </footer>
+        <DraftingStatusBar
+          activeTool={ed.activeTool}
+          docWidth={activeDoc?.width ?? null}
+          docHeight={activeDoc?.height ?? null}
+          dpi={activeDoc?.dpi ?? 300}
+          bitDepth={activeDoc?.bitDepth ?? 8}
+          layerCount={activeDoc?.layers.length ?? 0}
+          estDocSizeMb={estDocSizeMb}
+          cursorCoords={cursorCoords}
+          showRulers={ed.showRulers}
+          onToggleRulers={() => ed.setShowRulers(!ed.showRulers)}
+          showGrid={ed.showGrid}
+          onToggleGrid={() => ed.setShowGrid(!ed.showGrid)}
+          snapToGuides={ed.snapToGuides}
+          onToggleSnapToGuides={() => ed.setSnapToGuides(!ed.snapToGuides)}
+          snapModes={ed.snapModes}
+          onTogglePolar={() => ed.toggleSnapModeFlag('polar')}
+          onToggleOsnap={() => ed.toggleSnapModeFlag('endpoint')}
+          theme={ed.theme}
+          onCycleTheme={cycleTheme}
+          zoom={ed.zoom}
+          hasActiveDoc={Boolean(activeDoc)}
+          onZoomChange={(nextZoom) => ed.setZoom(nextZoom)}
+          onResetZoom={() => {
+            ed.setZoom(1);
+            ed.setPan({ x: 0, y: 0 });
+          }}
+        />
       )}
     </div>
     </MotionConfig>

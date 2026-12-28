@@ -193,7 +193,7 @@ export const ExportModal: React.FC = () => {
                   onClick={() => setFormat(f)}
                   className={`py-2 rounded-lg text-[11px] font-medium uppercase transition-colors ${
                     format === f
-                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      ? 'bg-sky-600 text-white font-semibold'
                       : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                   }`}
                 >
@@ -261,7 +261,7 @@ export const ExportModal: React.FC = () => {
                     onClick={() =>
                       setFilenameTemplate((prev) => (prev ? `${prev}-${tok}` : tok))
                     }
-                    className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-mono-nums text-zinc-500"
+                    className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 text-[10px] font-mono-nums text-zinc-500"
                   >
                     {tok}
                   </button>
@@ -276,7 +276,7 @@ export const ExportModal: React.FC = () => {
               className="w-full px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-mono-nums"
             />
             <div className="text-[11px] text-zinc-500 truncate">
-              Output: <span className="font-mono-nums text-amber-500">{resolvedFilename}</span>
+              Output: <span className="font-mono-nums text-sky-500">{resolvedFilename}</span>
             </div>
           </div>
 
@@ -341,7 +341,7 @@ export const ExportModal: React.FC = () => {
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-zinc-600 dark:text-zinc-400">Quality</span>
-                <span className="font-mono-nums text-amber-500">{quality}%</span>
+                <span className="font-mono-nums text-sky-500">{quality}%</span>
               </div>
               <input
                 type="range"
@@ -362,7 +362,7 @@ export const ExportModal: React.FC = () => {
                 type="checkbox"
                 checked={outputSharpen}
                 onChange={(e) => setOutputSharpen(e.target.checked)}
-                className="accent-amber-500 w-4 h-4"
+                className="accent-sky-500 w-4 h-4"
               />
             </label>
 
@@ -373,7 +373,7 @@ export const ExportModal: React.FC = () => {
                   type="checkbox"
                   checked={transparentBg}
                   onChange={(e) => setTransparentBg(e.target.checked)}
-                  className="accent-amber-500 w-4 h-4"
+                  className="accent-sky-500 w-4 h-4"
                 />
               </label>
             )}
@@ -386,14 +386,14 @@ export const ExportModal: React.FC = () => {
                   aria-label="Preserve Camera EXIF Metadata"
                   checked={preserveExif}
                   onChange={(e) => setPreserveExif(e.target.checked)}
-                  className="accent-amber-500 w-4 h-4"
+                  className="accent-sky-500 w-4 h-4"
                 />
               </label>
             )}
             {isAnimatedFormat && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+              <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-500">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-500">
                     <Film className="w-3.5 h-3.5" />
                     <span>
                       {format === 'apng'
@@ -445,7 +445,7 @@ export const ExportModal: React.FC = () => {
                       aria-label="Loop GIF Forever"
                       checked={gifLoop}
                       onChange={(e) => setGifLoop(e.target.checked)}
-                      className="accent-amber-500 w-3.5 h-3.5"
+                      className="accent-sky-500 w-3.5 h-3.5"
                     />
                   </label>
                 </div>
@@ -458,7 +458,7 @@ export const ExportModal: React.FC = () => {
                         activeDoc.layers[0];
                       if (target) applyLayerMotionPreset(target.id, 'ken-burns');
                     }}
-                    className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Add Ken Burns Motion to Active Layer
                   </button>
@@ -510,7 +510,7 @@ export const ExportModal: React.FC = () => {
                   type="checkbox"
                   checked={cropMarks}
                   onChange={(e) => setCropMarks(e.target.checked)}
-                  className="accent-amber-500 w-4 h-4"
+                  className="accent-sky-500 w-4 h-4"
                 />
               </label>
             </div>
@@ -524,7 +524,7 @@ export const ExportModal: React.FC = () => {
                 type="checkbox"
                 checked={watermarkEnabled}
                 onChange={(e) => setWatermarkEnabled(e.target.checked)}
-                className="accent-amber-500 w-4 h-4"
+                className="accent-sky-500 w-4 h-4"
               />
             </label>
             {watermarkEnabled && (
@@ -603,14 +603,14 @@ export const ExportModal: React.FC = () => {
               }}
               className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <Printer className="w-3.5 h-3.5 text-amber-500" /> Print Studio...
+              <Printer className="w-3.5 h-3.5 text-sky-500" /> Print Studio...
             </button>
           </div>
           <button
             type="button"
             onClick={handleExport}
             disabled={isExporting}
-            className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
             {isExporting ? 'Rendering...' : 'Export Image'}

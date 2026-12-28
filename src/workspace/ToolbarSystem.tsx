@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import {
   AlignCenterHorizontal,
   AlignLeft,
@@ -690,7 +691,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
       : isHoriz
         ? 'overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
         : 'overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-    state.locked ? 'ring-1 ring-inset ring-amber-500/35' : '',
+    state.locked ? 'ring-1 ring-inset ring-sky-500/35' : '',
     isDraggingThis && !isFloating ? 'opacity-35 ring-1 ring-sky-400' : '',
     isDraggingThis && isFloating ? 'ring-2 ring-sky-400/80' : '',
   ]
@@ -757,7 +758,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
           }}
           className={`w-4 h-4 flex items-center justify-center rounded-xs transition-colors ${
             state.locked
-              ? 'text-amber-400/90 hover:bg-amber-500/15'
+              ? 'text-sky-400/90 hover:bg-sky-500/15'
               : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
           } ${state.locked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
         >
@@ -839,7 +840,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
               <div className="text-[11px] text-[var(--ws-muted)] font-mono-nums">{meta.shortcut}</div>
             </div>
             {state.locked && (
-              <span className="text-[10px] font-medium text-amber-400 shrink-0">Locked</span>
+              <span className="text-[10px] font-medium text-sky-400 shrink-0">Locked</span>
             )}
           </div>
 
@@ -1055,7 +1056,7 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
               }}
               className="w-full px-2 py-1 rounded-xs flex items-center gap-2 hover:bg-[var(--ws-hover)]"
             >
-              {state.locked ? <Unlock className="w-3.5 h-3.5 text-amber-400" /> : <Lock className="w-3.5 h-3.5" />}
+              {state.locked ? <Unlock className="w-3.5 h-3.5 text-sky-400" /> : <Lock className="w-3.5 h-3.5" />}
               <span>{state.locked ? 'Unlock Toolbar' : 'Lock Toolbar'}</span>
             </button>
             <button
@@ -1645,7 +1646,8 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
   const [customizePos, setCustomizePos] = useState({ x: 64, y: 200 });
 
   const flyoutRef = useRef<HTMLDivElement | null>(null);
-  const customizeRef = useRef<HTMLDivElement | null>(null);
+  const closeCustomize = useCallback(() => setCustomizeOpen(false), []);
+  const customizeRef = useAccessibleDialog<HTMLDivElement>(customizeOpen, closeCustomize);
   const customizeBtnRef = useRef<HTMLButtonElement | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isHoldDraggingRef = useRef(false);
@@ -1707,16 +1709,11 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
       if (customizeBtnRef.current?.contains(e.target as Node)) return;
       setCustomizeOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCustomizeOpen(false);
-    };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
-  }, [customizeOpen]);
+  }, [customizeOpen, customizeRef]);
 
   const activateToolItem = (slot: PhotoshopToolSlot, item: PhotoshopToolItem) => {
     setSlotSelections((prev) => ({ ...prev, [slot.slotId]: item.id }));

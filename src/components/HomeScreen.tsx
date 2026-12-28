@@ -371,7 +371,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             onClick={() => openBatchModal(activeDoc ? [`doc-${activeDoc.id}`] : [])}
             className="w-full px-3 py-2 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap"
           >
-            <Images className="w-4 h-4 shrink-0 text-amber-500" />
+            <Images className="w-4 h-4 shrink-0 text-sky-400" />
             <span>Batch Studio</span>
           </button>
           <button
@@ -811,7 +811,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                       onClick={() => setVaultFilterMode('favorites')}
                       className={`px-2.5 py-1.5 flex items-center gap-1 ${
                         vaultFilterMode === 'favorites'
-                          ? 'bg-amber-500 text-zinc-950 font-semibold'
+                          ? 'bg-sky-500 text-white font-semibold'
                           : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
                       }`}
                     >
@@ -967,7 +967,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                                 />
                                 <button
                                   type="submit"
-                                  className="px-1.5 py-0.5 rounded bg-amber-500 text-zinc-950 text-[10px] font-semibold"
+                                  className="px-1.5 py-0.5 rounded bg-sky-500 text-white text-[10px] font-semibold"
                                 >
                                   Add
                                 </button>
@@ -1006,7 +1006,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                                 }}
                                 title="Add Tag"
                                 aria-label={`Tag ${proj.name}`}
-                                className="p-1 rounded text-zinc-400 hover:text-amber-500 hover:bg-zinc-100 dark:hover:bg-[#323237]"
+                                className="p-1 rounded text-zinc-400 hover:text-sky-400 hover:bg-zinc-100 dark:hover:bg-[#323237]"
                               >
                                 <Tag className="w-3.5 h-3.5" />
                               </button>
@@ -1018,7 +1018,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
                                 title="Toggle Favorite"
                                 aria-label={`Favorite ${proj.name}`}
                                 className={`p-1 rounded hover:bg-zinc-100 dark:hover:bg-[#323237] ${
-                                  proj.isFavorite ? 'text-amber-400' : 'text-zinc-400'
+                                  proj.isFavorite ? 'text-sky-400' : 'text-zinc-400'
                                 }`}
                               >
                                 <Star className="w-3.5 h-3.5" fill={proj.isFavorite ? 'currentColor' : 'none'} />

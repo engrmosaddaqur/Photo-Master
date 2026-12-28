@@ -32,6 +32,12 @@ import { triggerBlobDownload } from '../export/exporter';
 import { planVisibleTiles } from '../layers/tiledPyramid';
 import { VertexPathEditor } from './canvas/VertexPathEditor';
 import { CanvasMetrics, CanvasRulers } from './canvas/CanvasRulers';
+import { CanvasInteractionHud } from './canvas/CanvasInteractionHud';
+import { FreeTransformOverlay } from './canvas/FreeTransformOverlay';
+import { deriveInteractionHudState } from './canvas/canvasHudHelpers';
+import { hexToRgbTuple, shiftHexHue } from './canvas/canvasColorUtils';
+import { sharedCanvasRenderScheduler } from '../layers/renderScheduler';
+import { recordRasterLayerDelta } from '../layers/rasterHistoryHelper';
 import { NewGuideModal } from './canvas/NewGuideModal';
 import {
   constrainRulerAngle,
@@ -67,57 +73,6 @@ export interface CanvasStageProps {
   onToggleFullScreen?: () => void;
 }
 
-function hexToRgbTuple(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean
-          .split('')
-          .map((c) => c + c)
-          .join('')
-      : clean.padEnd(6, '0').slice(0, 6);
-  return [
-    parseInt(full.slice(0, 2), 16) || 0,
-    parseInt(full.slice(2, 4), 16) || 0,
-    parseInt(full.slice(4, 6), 16) || 0,
-  ];
-}
-
-function shiftHexHue(hex: string, deg: number): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return hex;
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  if (d < 1e-5) return hex;
-  let h = 0;
-  if (max === r) h = ((g - b) / d) % 6;
-  else if (max === g) h = (b - r) / d + 2;
-  else h = (r - g) / d + 4;
-  h = (h * 60 + deg + 360) % 360;
-  const l = (max + min) / 2;
-  const s = d / (1 - Math.abs(2 * l - 1) || 1);
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  let r1 = 0;
-  let g1 = 0;
-  let b1 = 0;
-  if (h < 60) [r1, g1, b1] = [c, x, 0];
-  else if (h < 120) [r1, g1, b1] = [x, c, 0];
-  else if (h < 180) [r1, g1, b1] = [0, c, x];
-  else if (h < 240) [r1, g1, b1] = [0, x, c];
-  else if (h < 300) [r1, g1, b1] = [x, 0, c];
-  else [r1, g1, b1] = [c, 0, x];
-  const toHex = (v: number) =>
-    Math.max(0, Math.min(255, Math.round((v + m) * 255)))
-      .toString(16)
-      .padStart(2, '0');
-  return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
-}
 
 const UNIT_CYCLE: DocumentUnit[] = RULER_UNIT_CYCLE;
 
@@ -200,6 +155,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     applyCropRect,
     updateTransform,
     freeTransformActive,
+    setFreeTransformActive,
     zoom,
     setZoom,
     pan,
@@ -304,6 +260,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const [rulerLine, setRulerLine] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [rulerOrigin, setRulerOrigin] = useState<RulerOrigin>({ x: 0, y: 0 });
   const [viewRotationDeg, setViewRotationDeg] = useState<number>(0);
+  const [liveMoveDelta, setLiveMoveDelta] = useState<{ dx: number; dy: number } | null>(null);
+  const [isMarqueeDragging, setIsMarqueeDragging] = useState<boolean>(false);
+  const [showBrushHud, setShowBrushHud] = useState<boolean>(false);
+  const brushHudMountRef = useRef(true);
   const [hudCollapsed, setHudCollapsed] = useState<boolean>(false);
   const [canvasBackdrop, setCanvasBackdrop] = useState<CanvasBackdropMode>(() => {
     try {
@@ -535,6 +495,16 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   }, [guideMenu]);
 
   useEffect(() => {
+    if (brushHudMountRef.current) {
+      brushHudMountRef.current = false;
+      return;
+    }
+    setShowBrushHud(true);
+    const t = window.setTimeout(() => setShowBrushHud(false), 1100);
+    return () => window.clearTimeout(t);
+  }, [brushSize]);
+
+  useEffect(() => {
     if (!activeDoc || !rulerLine) {
       window.dispatchEvent(new CustomEvent('photomaster-ruler-sync', { detail: null }));
       return;
@@ -693,67 +663,88 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   }, [activeDoc, activeAnimationFrame]);
 
   // Render composite document canvas whenever doc/preset/adjustments/layers/frame change
+  // Coalesced through sharedCanvasRenderScheduler so rapid drag bursts cancel superseded frames
   useEffect(() => {
     if (!activeDoc || !canvasRef.current) return;
-    const signal = { cancelled: false };
+    let disposed = false;
+    const localCancel = { cancelled: false };
     const maxDim = isPreviewDragging ? 1100 : compact ? 1280 : 1800;
 
-    renderDocumentToCanvas(canvasRef.current, {
-      originalDataUrl: activeDoc.originalDataUrl,
-      width: activeDoc.width,
-      height: activeDoc.height,
-      activePreset,
-      presetIntensity: activeDoc.presetIntensity,
-      manualAdjustments,
-      layers: effectiveLayers,
-      crop: activeDoc.crop,
-      transform: activeDoc.transform,
-      maxPreviewDim: maxDim,
-      applyEdits: true,
-      channelVisibility,
-      proofProfile,
-      softProofIntent,
-      blackPointCompensation,
-      showGamutWarning,
-      showTacWarning,
-      customIccProfile,
-      savedPaths: activeDoc.savedPaths,
-      artboards: activeDoc.artboards,
-      docWidth: activeDoc.width,
-      docHeight: activeDoc.height,
-      bitDepth: activeDoc.bitDepth,
-      cancelSignal: signal,
-    })
-      .then(() => {
-        if (!signal.cancelled && canvasRef.current) {
-          const nextW = canvasRef.current.width || activeDoc.width;
-          const nextH = canvasRef.current.height || activeDoc.height;
-          setRenderSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
-        }
-      })
-      .catch(() => {
-        // Ignore transient jsdom/canvas decode errors
-      });
+    sharedCanvasRenderScheduler.schedule(async ({ signal }) => {
+      if (disposed || !canvasRef.current) return;
+      const mergedCancel = {
+        get cancelled() {
+          return disposed || localCancel.cancelled || signal.cancelled;
+        },
+        set cancelled(_v: boolean) {
+          localCancel.cancelled = true;
+        },
+      };
 
-    if (comparisonMode === 'split' && beforeCanvasRef.current) {
-      renderDocumentToCanvas(beforeCanvasRef.current, {
+      const mainTask = renderDocumentToCanvas(canvasRef.current, {
         originalDataUrl: activeDoc.originalDataUrl,
         width: activeDoc.width,
         height: activeDoc.height,
-        activePreset: null,
-        presetIntensity: 0,
-        manualAdjustments: {},
-        layers: activeDoc.layers.slice(-1),
+        activePreset,
+        presetIntensity: activeDoc.presetIntensity,
+        manualAdjustments,
+        layers: effectiveLayers,
         crop: activeDoc.crop,
         transform: activeDoc.transform,
         maxPreviewDim: maxDim,
-        applyEdits: false,
-        cancelSignal: signal,
-      }).catch(() => {});
-    }
+        applyEdits: true,
+        channelVisibility,
+        proofProfile,
+        softProofIntent,
+        blackPointCompensation,
+        showGamutWarning,
+        showTacWarning,
+        customIccProfile,
+        savedPaths: activeDoc.savedPaths,
+        artboards: activeDoc.artboards,
+        docWidth: activeDoc.width,
+        docHeight: activeDoc.height,
+        bitDepth: activeDoc.bitDepth,
+        cancelSignal: mergedCancel,
+      })
+        .then(() => {
+          if (!mergedCancel.cancelled && canvasRef.current) {
+            const nextW = canvasRef.current.width || activeDoc.width;
+            const nextH = canvasRef.current.height || activeDoc.height;
+            setRenderSize((prev) =>
+              prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }
+            );
+          }
+        })
+        .catch(() => {
+          // Ignore transient jsdom/canvas decode errors
+        });
+
+      const beforeTask =
+        comparisonMode === 'split' && beforeCanvasRef.current
+          ? renderDocumentToCanvas(beforeCanvasRef.current, {
+              originalDataUrl: activeDoc.originalDataUrl,
+              width: activeDoc.width,
+              height: activeDoc.height,
+              activePreset: null,
+              presetIntensity: 0,
+              manualAdjustments: {},
+              layers: activeDoc.layers.slice(-1),
+              crop: activeDoc.crop,
+              transform: activeDoc.transform,
+              maxPreviewDim: maxDim,
+              applyEdits: false,
+              cancelSignal: mergedCancel,
+            }).catch(() => {})
+          : Promise.resolve();
+
+      await Promise.all([mainTask, beforeTask]);
+    });
 
     return () => {
-      signal.cancelled = true;
+      disposed = true;
+      localCancel.cancelled = true;
+      sharedCanvasRenderScheduler.cancel();
     };
   }, [
     activeDoc,
@@ -943,6 +934,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           const im2 = new Image();
           im2.onload = () => {
             mctx.drawImage(im2, 0, 0, merged.width, merged.height);
+            void recordRasterLayerDelta(activeDoc.id, selectedLayer.id, activeTool, merged);
             updateLayerProps(selectedLayer.id, { rasterDataUrl: merged.toDataURL('image/png') }, true);
           };
           im2.src = dataUrl;
@@ -1461,6 +1453,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     if (activeTool === 'marquee' || activeTool === 'elliptical-marquee') {
       dragModeRef.current = 'marquee';
+      setIsMarqueeDragging(true);
       dragStartRef.current = {
         clientX: e.clientX,
         clientY: e.clientY,
@@ -1888,6 +1881,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         includeThirds: snapModes.showRuleOfThirds,
       });
       setActiveSmartGuides(snapped.guides);
+      setLiveMoveDelta({
+        dx: (snapped.x - dragStartRef.current.layerX) * activeDoc.width,
+        dy: (snapped.y - dragStartRef.current.layerY) * activeDoc.height,
+      });
       updateLayerProps(
         selectedLayer.id,
         {
@@ -2005,6 +2002,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
 
     if (mode === 'move-layer') {
       setActiveSmartGuides([]);
+      setLiveMoveDelta(null);
+    }
+    if (mode === 'marquee') {
+      setIsMarqueeDragging(false);
     }
     if (mode === 'rotate-view') {
       rotateViewOriginRef.current = null;
@@ -2161,6 +2162,27 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
           Pan Active · Release wheel to return
         </div>
       )}
+      <CanvasInteractionHud
+        {...deriveInteractionHudState({
+          hasDoc: Boolean(activeDoc),
+          isMiddlePanning,
+          pan,
+          zoom,
+          viewRotationDeg,
+          liveMoveDelta,
+          draftCropRect,
+          rulerLine,
+          showBrushHud,
+          brushSize,
+          isMarqueeDragging,
+          selection,
+          freeTransformActive,
+          selectedLayer,
+          docWidth: activeDoc?.width ?? 1,
+          docHeight: activeDoc?.height ?? 1,
+        })}
+        positionClass={showRulers && !compact ? 'top-7 left-7' : 'top-3 left-3'}
+      />
       {/* Floating CAD Numeric Dimension HUD on Shape & Crop tools */}
       {(activeTool === 'shape' || activeTool === 'crop') && (
         <div
@@ -2372,18 +2394,18 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             </svg>
             <span
               style={{ left: `${rulerLine.x0 * 100}%`, top: `${rulerLine.y0 * 100}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-amber-400 bg-zinc-950/80 shadow"
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-sky-400 bg-zinc-950/80 shadow"
             />
             <span
               style={{ left: `${rulerLine.x1 * 100}%`, top: `${rulerLine.y1 * 100}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-amber-300 bg-amber-500/80 shadow"
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-sky-300 bg-sky-500/80 shadow"
             />
             <div
               style={{
                 left: `${((rulerLine.x0 + rulerLine.x1) * 0.5) * 100}%`,
                 top: `${((rulerLine.y0 + rulerLine.y1) * 0.5) * 100}%`,
               }}
-              className="absolute -translate-x-1/2 -translate-y-6 px-1.5 py-0.5 rounded bg-zinc-950/92 border border-amber-500/70 text-[10px] font-mono-nums text-amber-300 whitespace-nowrap shadow-md"
+              className="absolute -translate-x-1/2 -translate-y-6 px-1.5 py-0.5 rounded bg-zinc-950/92 border border-sky-500/70 text-[10px] font-mono-nums text-sky-300 whitespace-nowrap shadow-md"
             >
               {formatRulerCoord(
                 Math.hypot(
@@ -2468,10 +2490,10 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             )}
             {snapModes.showRuleOfThirds && (
               <>
-                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-amber-400/40" />
-                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-amber-400/40" />
-                <div className="absolute top-1/3 left-0 right-0 h-px bg-amber-400/40" />
-                <div className="absolute top-2/3 left-0 right-0 h-px bg-amber-400/40" />
+                <div className="absolute left-1/3 top-0 bottom-0 w-px bg-sky-400/40" />
+                <div className="absolute left-2/3 top-0 bottom-0 w-px bg-sky-400/40" />
+                <div className="absolute top-1/3 left-0 right-0 h-px bg-sky-400/40" />
+                <div className="absolute top-2/3 left-0 right-0 h-px bg-sky-400/40" />
               </>
             )}
             {(Math.abs(rulerOrigin.x) > 0.001 || Math.abs(rulerOrigin.y) > 0.001) && (
@@ -2758,7 +2780,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         {/* Draft Crop Overlay */}
         {draftCropRect && (
           <div
-            className="pointer-events-none absolute border-2 border-amber-400 bg-amber-400/10"
+            className="pointer-events-none absolute border-2 border-sky-400 bg-sky-400/10"
             style={{
               left: `${draftCropRect.x * 100}%`,
               top: `${draftCropRect.y * 100}%`,
@@ -2773,7 +2795,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             onPointerDown={(e) => e.stopPropagation()}
             className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-1 rounded bg-zinc-900/95 border border-zinc-700 text-[11px] text-zinc-100 shadow-lg"
           >
-            <span className="text-amber-300 font-medium px-1">Crop</span>
+            <span className="text-sky-300 font-medium px-1">Crop</span>
             <button
               type="button"
               onClick={() => {
@@ -2839,29 +2861,36 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                   window.addEventListener('pointerup', onUp);
                 }}
                 style={{ left: `${perspQuad[corner].x * 100}%`, top: `${perspQuad[corner].y * 100}%` }}
-                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-amber-400 border-2 border-zinc-950 cursor-move"
+                className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-sky-400 border-2 border-zinc-950 cursor-move"
               />
             ))}
           </div>
         )}
 
-        {/* Free Transform Bounding Box */}
-        {freeTransformActive && selectedLayer && (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              selectLayer(selectedLayer.id);
+        {/* Interactive Free Transform Bounding Box with 8 resize handles & rotation handle */}
+        {freeTransformActive && selectedLayer && activeDoc && (
+          <FreeTransformOverlay
+            layer={selectedLayer}
+            docWidth={activeDoc.width}
+            docHeight={activeDoc.height}
+            onUpdate={(patch, commit) => updateLayerProps(selectedLayer.id, patch, commit)}
+            onCommit={() => {
+              updateLayerProps(
+                selectedLayer.id,
+                {
+                  x: selectedLayer.x,
+                  y: selectedLayer.y,
+                  width: selectedLayer.width,
+                  height: selectedLayer.height,
+                  rotation: selectedLayer.rotation,
+                },
+                true
+              );
+              setFreeTransformActive(false);
             }}
-            className={`pointer-events-none absolute border-2 ${
-              selectedLayer.locked || selectedLayer.lockFlags?.all || selectedLayer.lockFlags?.position
-                ? 'border-dashed border-amber-400/90'
-                : 'border-sky-400'
-            }`}
-            style={{
-              left: `${(selectedLayer.x ?? 0) * 100}%`,
-              top: `${(selectedLayer.y ?? 0) * 100}%`,
-              width: `${(selectedLayer.width ?? 1) * 100}%`,
-              height: `${(selectedLayer.height ?? 1) * 100}%`,
+            onCancel={(orig) => {
+              updateLayerProps(selectedLayer.id, orig, false);
+              setFreeTransformActive(false);
             }}
           />
         )}
@@ -2872,7 +2901,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             key={m.id}
             data-testid="count-marker-pin"
             style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%` }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-amber-500 text-zinc-950 text-[10px] font-bold flex items-center justify-center shadow-md border border-zinc-950"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-sky-600 text-white text-[10px] font-bold flex items-center justify-center shadow-md border border-zinc-950"
           >
             {m.index}
           </span>
@@ -2885,7 +2914,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
             data-testid="canvas-note-pin"
             title={pin.text}
             style={{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-yellow-300 text-zinc-950 text-[9px] font-bold shadow-md border border-amber-700"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-yellow-300 text-zinc-950 text-[9px] font-bold shadow-md border border-sky-700"
           >
             {pin.text}
           </span>

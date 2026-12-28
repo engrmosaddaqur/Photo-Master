@@ -480,7 +480,7 @@ export const FilterGalleryModal: React.FC<{
               <button
                 type="button"
                 onClick={() => setConfig(getDefaultFilterConfig(config.filterId))}
-                className="w-full py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-[11px] flex items-center justify-center gap-1 hover:border-amber-500"
+                className="w-full py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-[11px] flex items-center justify-center gap-1 hover:border-sky-500"
               >
                 <RotateCcw className="w-3 h-3" /> Reset Parameters
               </button>

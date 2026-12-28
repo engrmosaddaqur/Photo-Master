@@ -229,7 +229,7 @@ export const HistoryPanel: React.FC = () => {
                       {entry.kind === 'settings' ? (
                         <Settings className="w-2.5 h-2.5 text-sky-400 shrink-0" />
                       ) : (
-                        <Sparkles className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                        <Sparkles className="w-2.5 h-2.5 text-sky-400 shrink-0" />
                       )}
                       <span className="truncate">{subtitle}</span>
                     </div>
@@ -276,7 +276,7 @@ export const HistoryPanel: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-[10px] text-[var(--ps-panel-muted)] truncate flex items-center gap-1">
-                      {entry.presetId && <Sparkles className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
+                      {entry.presetId && <Sparkles className="w-2.5 h-2.5 text-sky-400 shrink-0" />}
                       {!entry.presetId && Object.keys(entry.manualAdjustments).length > 0 && (
                         <Sliders className="w-2.5 h-2.5 text-sky-400 shrink-0" />
                       )}

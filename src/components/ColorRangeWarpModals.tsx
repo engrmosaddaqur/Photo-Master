@@ -729,7 +729,7 @@ export const MeshWarpModal: React.FC = () => {
                         }}
                         className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[9px] font-bold shadow-md cursor-grab ${
                           active
-                            ? 'bg-amber-400 border-zinc-950 text-zinc-950'
+                            ? 'bg-sky-400 border-zinc-950 text-zinc-950'
                             : 'bg-sky-500 border-white text-white'
                         }`}
                       >
@@ -857,7 +857,7 @@ export const MeshWarpModal: React.FC = () => {
             type="button"
             disabled={isApplying || (warpMode === 'mesh' && isMeshWarpIdentity(grid))}
             onClick={() => void handleCommitWarp()}
-            className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+            className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
           >
             <Sparkles className="w-3.5 h-3.5" />
             {isApplying ? 'Applying Warp...' : 'Apply Warp'}
@@ -991,7 +991,7 @@ export const ContentAwareScaleModal: React.FC = () => {
             <label className="block space-y-1">
               <div className="flex justify-between text-[11px]">
                 <span className="text-zinc-500">Target Width</span>
-                <span className="font-mono-nums text-amber-500">{targetW} px</span>
+                <span className="font-mono-nums text-sky-500">{targetW} px</span>
               </div>
               <input
                 aria-label="Content-Aware Target Width"
@@ -1006,7 +1006,7 @@ export const ContentAwareScaleModal: React.FC = () => {
             <label className="block space-y-1">
               <div className="flex justify-between text-[11px]">
                 <span className="text-zinc-500">Target Height</span>
-                <span className="font-mono-nums text-amber-500">{targetH} px</span>
+                <span className="font-mono-nums text-sky-500">{targetH} px</span>
               </div>
               <input
                 aria-label="Content-Aware Target Height"
@@ -1024,7 +1024,7 @@ export const ContentAwareScaleModal: React.FC = () => {
                 type="checkbox"
                 checked={protectSkin}
                 onChange={(e) => setProtectSkin(e.target.checked)}
-                className="accent-amber-500 w-4 h-4"
+                className="accent-sky-500 w-4 h-4"
               />
             </label>
             <button
@@ -1052,7 +1052,7 @@ export const ContentAwareScaleModal: React.FC = () => {
             type="button"
             disabled={isApplying}
             onClick={() => void handleApply()}
-            className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
+            className="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
           >
             <Sparkles className="w-3.5 h-3.5" />
             {isApplying ? 'Carving Seams...' : 'Apply Content-Aware Scale'}

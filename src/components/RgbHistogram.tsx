@@ -436,7 +436,7 @@ export const RgbHistogram: React.FC = () => {
                 <span className="text-sky-400">B {hist.meanB}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className={hist.shadowClipPct > 5 ? 'text-amber-400 font-semibold' : ''}>
+                <span className={hist.shadowClipPct > 5 ? 'text-sky-400 font-semibold' : ''}>
                   Shd {hist.shadowClipPct}%
                 </span>
                 <span className={hist.highlightClipPct > 3 ? 'text-rose-400 font-semibold' : ''}>

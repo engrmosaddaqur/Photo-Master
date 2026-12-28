@@ -170,7 +170,7 @@ export const PresetsPanel: React.FC = () => {
           <button
             onClick={() => recommendPresetsForPhoto(useCloudRecommend)}
             disabled={isRecommending || !activeDoc}
-            className="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+            className="flex-1 py-2 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
             {isRecommending ? 'Analyzing...' : 'Recommend a Preset for My Photo'}
@@ -183,7 +183,7 @@ export const PresetsPanel: React.FC = () => {
             type="checkbox"
             checked={useCloudRecommend}
             onChange={(e) => setUseCloudRecommend(e.target.checked)}
-            className="accent-amber-500"
+            className="accent-sky-400"
           />
         </label>
 
@@ -191,7 +191,7 @@ export const PresetsPanel: React.FC = () => {
           <div className="space-y-1.5 pt-1">
             <div className="text-[11px] text-zinc-500 space-y-0.5">
               <div>
-                <span className="font-semibold text-amber-500">{recommendationSummary.subject}</span>
+                <span className="font-semibold text-sky-400">{recommendationSummary.subject}</span>
                 {' · '}
                 <span>{recommendationSummary.summary}</span>
               </div>
@@ -224,7 +224,7 @@ export const PresetsPanel: React.FC = () => {
                     onClick={() => applyPreset(p.id, rec.suggestedIntensity)}
                     className={`w-full text-left p-2 rounded-lg border transition-colors flex items-center gap-2.5 ${
                       isActive
-                        ? 'border-amber-500 bg-amber-500/10'
+                        ? 'border-sky-400 bg-sky-500/10'
                         : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
                     }`}
                   >
@@ -252,7 +252,7 @@ export const PresetsPanel: React.FC = () => {
         <div className="pt-1">
           <div className="flex items-center justify-between text-[11px] text-zinc-500 mb-1.5">
             <span className="font-medium flex items-center gap-1">
-              <Wand2 className="w-3 h-3 text-amber-500" /> One-Tap Auto Enhance
+              <Wand2 className="w-3 h-3 text-sky-400" /> One-Tap Auto Enhance
             </span>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -288,14 +288,14 @@ export const PresetsPanel: React.FC = () => {
                   title={favoritePresetIds.includes(activePreset.id) ? 'Unpin from Favorites' : 'Pin to Favorites'}
                   className={`p-1 rounded transition-colors ${
                     favoritePresetIds.includes(activePreset.id)
-                      ? 'text-amber-500 bg-amber-500/10'
-                      : 'text-zinc-400 hover:text-amber-500'
+                      ? 'text-sky-400 bg-sky-500/10'
+                      : 'text-zinc-400 hover:text-sky-400'
                   }`}
                 >
                   <Star className="w-3.5 h-3.5" fill={favoritePresetIds.includes(activePreset.id) ? 'currentColor' : 'none'} />
                 </button>
               )}
-              <span className="font-mono-nums text-amber-500 font-semibold">
+              <span className="font-mono-nums text-sky-400 font-semibold">
                 {activeDoc.presetIntensity}%
               </span>
             </div>
@@ -339,7 +339,7 @@ export const PresetsPanel: React.FC = () => {
             <button
               onClick={() => openBatchModal()}
               title="Apply preset or AI auto-enhance to multiple Gallery photos"
-              className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1"
+              className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 font-medium flex items-center gap-1"
             >
               <Images className="w-3 h-3" /> Batch
             </button>
@@ -383,7 +383,7 @@ export const PresetsPanel: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-1.5 rounded bg-amber-500 text-zinc-950 font-semibold"
+                className="w-full py-1.5 rounded bg-sky-500 text-white font-semibold"
               >
                 Save to My Presets
               </button>
@@ -401,7 +401,7 @@ export const PresetsPanel: React.FC = () => {
             value={presetSearch}
             onChange={(e) => setPresetSearch(e.target.value)}
             placeholder={`Search ${allPresets.length} offline presets...`}
-            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-amber-500"
+            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-400"
           />
         </div>
 
@@ -452,7 +452,7 @@ export const PresetsPanel: React.FC = () => {
                 onClick={() => setFavoriteCategoryFilter(sub)}
                 className={`flex-1 py-1 rounded-md text-[11px] font-medium transition-colors ${
                   favoriteCategoryFilter === sub
-                    ? 'bg-amber-500 text-zinc-950 font-semibold'
+                    ? 'bg-sky-500 text-white font-semibold'
                     : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
@@ -504,7 +504,7 @@ export const PresetsPanel: React.FC = () => {
                     <button
                       key={p.id}
                       onClick={() => toggleFavoritePreset(p.id)}
-                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[11px] font-medium flex items-center gap-1 transition-colors"
+                      className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[11px] font-medium flex items-center gap-1 transition-colors"
                     >
                       <Pin className="w-3 h-3" /> Pin {p.name}
                     </button>
@@ -536,7 +536,7 @@ export const PresetsPanel: React.FC = () => {
                   title="Click or drag onto Canvas to apply preset"
                   className={`group rounded-xl overflow-hidden border text-left cursor-pointer transition-colors ${
                     isActive
-                      ? 'border-amber-500 bg-amber-500/10'
+                      ? 'border-sky-400 bg-sky-500/10'
                       : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-zinc-400 dark:hover:border-zinc-700'
                   }`}
                 >
@@ -562,7 +562,7 @@ export const PresetsPanel: React.FC = () => {
                       title={isFav ? 'Unpin from Favorites' : 'Pin to Favorites'}
                       className={`absolute top-1.5 right-1.5 p-1 rounded-md backdrop-blur-sm transition-all ${
                         isFav
-                          ? 'bg-zinc-950/75 text-amber-400 opacity-100'
+                          ? 'bg-zinc-950/75 text-sky-400 opacity-100'
                           : 'bg-zinc-950/45 text-zinc-200 opacity-70 sm:opacity-0 group-hover:opacity-100'
                       }`}
                     >
@@ -676,7 +676,7 @@ export const PresetsPanel: React.FC = () => {
           <button
             type="button"
             onClick={restoreBuiltinPresets}
-            className="hover:text-amber-500"
+            className="hover:text-sky-400"
           >
             Restore Library
           </button>
@@ -686,7 +686,7 @@ export const PresetsPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => lutInputRef.current?.click()}
-            className="hover:text-amber-500 flex items-center gap-1 font-medium"
+            className="hover:text-sky-400 flex items-center gap-1 font-medium"
             title="Import an Adobe/DaVinci .cube 3D LUT as an interactive preset"
           >
             <Upload className="w-3 h-3" /> Import .cube LUT
@@ -695,7 +695,7 @@ export const PresetsPanel: React.FC = () => {
             type="button"
             onClick={exportCurrentCubeLut}
             disabled={!activeDoc}
-            className="hover:text-amber-500 flex items-center gap-1 font-medium disabled:opacity-45"
+            className="hover:text-sky-400 flex items-center gap-1 font-medium disabled:opacity-45"
             title="Export the current color grade as a universal 17x17x17 .cube 3D LUT"
           >
             <Download className="w-3 h-3" /> Export .cube LUT

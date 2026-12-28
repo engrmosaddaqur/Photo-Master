@@ -79,10 +79,10 @@ export const TimelinePanel: React.FC = () => {
     <div className="ps-panel flex flex-col h-full overflow-y-auto p-3 space-y-3 text-xs">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-zinc-100">
-          <Film className="w-3.5 h-3.5 text-amber-500" />
+          <Film className="w-3.5 h-3.5 text-sky-400" />
           <span>Motion Timeline</span>
         </div>
-        <span className="font-mono-nums text-[11px] text-amber-500 font-semibold">
+        <span className="font-mono-nums text-[11px] text-sky-400 font-semibold">
           Frame {activeAnimationFrame + 1} / {totalFrames} · {timeSec}s
         </span>
       </div>
@@ -98,7 +98,7 @@ export const TimelinePanel: React.FC = () => {
                 setIsPlayingAnimation(false);
                 setActiveAnimationFrame(0);
               }}
-              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500"
+              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-sky-400"
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
@@ -109,7 +109,7 @@ export const TimelinePanel: React.FC = () => {
                 setIsPlayingAnimation(false);
                 setActiveAnimationFrame((prev) => Math.max(0, prev - 1));
               }}
-              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500"
+              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-sky-400"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -120,7 +120,7 @@ export const TimelinePanel: React.FC = () => {
               className={`px-2.5 py-1.5 rounded font-semibold flex items-center gap-1 whitespace-nowrap transition-transform active:scale-[0.97] ${
                 isPlayingAnimation
                   ? 'bg-rose-500 text-white'
-                  : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
+                  : 'bg-sky-500 text-white hover:bg-sky-400'
               }`}
             >
               {isPlayingAnimation ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -133,7 +133,7 @@ export const TimelinePanel: React.FC = () => {
                 setIsPlayingAnimation(false);
                 setActiveAnimationFrame((prev) => Math.min(totalFrames - 1, prev + 1));
               }}
-              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500"
+              className="p-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-sky-400"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -147,7 +147,7 @@ export const TimelinePanel: React.FC = () => {
               title="Loop Playback"
               className={`p-1.5 rounded border ${
                 anim.loop
-                  ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                  ? 'border-sky-400 bg-sky-500/15 text-sky-400'
                   : 'border-zinc-200 dark:border-zinc-700 text-zinc-500'
               }`}
             >
@@ -250,7 +250,7 @@ export const TimelinePanel: React.FC = () => {
             <button
               type="button"
               onClick={() => toggleLayerKeyframe(selectedLayer.id, activeAnimationFrame)}
-              className="py-1.5 px-2 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[11px] flex items-center justify-center gap-1 whitespace-nowrap"
+              className="py-1.5 px-2 rounded bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[11px] flex items-center justify-center gap-1 whitespace-nowrap"
             >
               <Plus className="w-3 h-3" /> {hasKeyframeHere ? 'Update Key' : '+ Keyframe'}
             </button>
@@ -267,7 +267,7 @@ export const TimelinePanel: React.FC = () => {
           {/* 1-Click Motion Choreography Presets */}
           <div className="space-y-1">
             <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500">
-              <Sparkles className="w-3 h-3 text-amber-500" />
+              <Sparkles className="w-3 h-3 text-sky-400" />
               <span>One-Click Motion Presets</span>
             </div>
             <div className="grid grid-cols-3 gap-1">
@@ -277,7 +277,7 @@ export const TimelinePanel: React.FC = () => {
                   type="button"
                   title={preset.hint}
                   onClick={() => applyLayerMotionPreset(selectedLayer.id, preset.id)}
-                  className="py-1 px-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 hover:text-amber-500 text-[10px] font-medium truncate whitespace-nowrap"
+                  className="py-1 px-1.5 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 hover:border-sky-400 hover:text-sky-400 text-[10px] font-medium truncate whitespace-nowrap"
                 >
                   {preset.label}
                 </button>
@@ -391,7 +391,7 @@ export const TimelinePanel: React.FC = () => {
                   <div className="p-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 space-y-1.5">
                     <div className="flex items-center justify-between text-[10px] font-medium text-zinc-500">
                       <span>Cubic-Bezier Speed Curve</span>
-                      <span className="font-mono-nums text-amber-500">
+                      <span className="font-mono-nums text-sky-400">
                         [{bez.map((v) => v.toFixed(2)).join(', ')}]
                       </span>
                     </div>
@@ -410,7 +410,7 @@ export const TimelinePanel: React.FC = () => {
                               bezier: bp.bezier,
                             })
                           }
-                          className="py-0.5 px-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[9px] font-medium"
+                          className="py-0.5 px-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white text-[9px] font-medium"
                         >
                           {bp.label}
                         </button>
@@ -469,7 +469,7 @@ export const TimelinePanel: React.FC = () => {
               </div>
               <div className="relative h-4 rounded bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
                 <div
-                  className="absolute top-0 bottom-0 w-0.5 bg-amber-500 z-10"
+                  className="absolute top-0 bottom-0 w-0.5 bg-sky-500 z-10"
                   style={{ left: `${(activeAnimationFrame / Math.max(1, totalFrames - 1)) * 100}%` }}
                 />
                 {keyframes.map((kf) => (
@@ -482,7 +482,7 @@ export const TimelinePanel: React.FC = () => {
                       setActiveAnimationFrame(kf.frame);
                     }}
                     style={{ left: `${(kf.frame / Math.max(1, totalFrames - 1)) * 100}%` }}
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-sky-400 border border-zinc-950 hover:bg-amber-400"
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-sky-400 border border-zinc-950 hover:bg-sky-400"
                   />
                 ))}
               </div>
@@ -495,7 +495,7 @@ export const TimelinePanel: React.FC = () => {
         <button
           type="button"
           onClick={() => void exportAnimatedGif()}
-          className="py-2 px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-transform active:scale-[0.98]"
+          className="py-2 px-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-transform active:scale-[0.98]"
         >
           <Download className="w-3.5 h-3.5" /> Export GIF
         </button>
@@ -504,7 +504,7 @@ export const TimelinePanel: React.FC = () => {
           onClick={() => setExportModalOpen(true)}
           className="py-2 px-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-transform active:scale-[0.98]"
         >
-          <Film className="w-3.5 h-3.5 text-amber-500" /> APNG / Video…
+          <Film className="w-3.5 h-3.5 text-sky-400" /> APNG / Video…
         </button>
       </div>
       <button

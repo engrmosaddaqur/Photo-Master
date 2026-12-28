@@ -212,7 +212,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
       >
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Combine className="w-4 h-4" />
             </div>
             <div>
@@ -252,7 +252,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
                 <Layers className="w-10 h-10 mx-auto text-zinc-600" />
                 <div className="text-xs">
                   Add 2 or more source frames on the right and click{' '}
-                  <strong className="text-amber-400">Merge Frames</strong> to render a preview.
+                  <strong className="text-sky-400">Merge Frames</strong> to render a preview.
                 </div>
               </div>
             )}
@@ -281,7 +281,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
                       }}
                       className={`py-2 px-1.5 rounded-lg border font-medium text-[11px] ${
                         mode === id
-                          ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                          ? 'bg-sky-600 text-white border-sky-500 font-semibold'
                           : 'bg-zinc-100 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700'
                       }`}
                     >
@@ -295,7 +295,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
                 <div>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-zinc-500">Seam Feather Overlap</span>
-                    <span className="font-mono-nums text-amber-500">{overlapPercent}%</span>
+                    <span className="font-mono-nums text-sky-500">{overlapPercent}%</span>
                   </div>
                   <input
                     type="range"
@@ -318,7 +318,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleSynthesizeBracket}
-                        className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium"
+                        className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 text-[10px] font-medium"
                         title="Create -1EV / 0EV / +1EV bracket from active photo"
                       >
                         Auto EV Bracket
@@ -327,7 +327,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 text-[10px] font-semibold flex items-center gap-1"
+                      className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 text-[10px] font-semibold flex items-center gap-1"
                     >
                       <Upload className="w-3 h-3" /> Add Photos
                     </button>
@@ -401,14 +401,14 @@ export const MultiPhotoMergeModal: React.FC = () => {
                 onClick={handleRunMerge}
                 className="w-full py-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <Sparkles className="w-3.5 h-3.5 text-sky-500" />
                 {isMerging ? 'Processing Stack...' : 'Merge Frames'}
               </button>
               <button
                 type="button"
                 disabled={!mergedPreview}
                 onClick={handleOpenMergedDocument}
-                className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold disabled:opacity-40"
+                className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold disabled:opacity-40"
               >
                 Open Merged Photo as Document
               </button>

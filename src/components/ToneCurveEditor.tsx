@@ -6,7 +6,7 @@ import { DEFAULT_TONE_CURVE, evaluateToneCurveLut } from '../preset-engine/engin
 type CurveChannel = keyof ToneCurveParams;
 
 const CHANNEL_META: Array<{ key: CurveChannel; label: string; stroke: string; badge: string }> = [
-  { key: 'rgb', label: 'RGB', stroke: '#f59e0b', badge: 'text-amber-500' },
+  { key: 'rgb', label: 'RGB', stroke: '#f59e0b', badge: 'text-sky-500' },
   { key: 'r', label: 'Red', stroke: '#ef4444', badge: 'text-rose-500' },
   { key: 'g', label: 'Green', stroke: '#22c55e', badge: 'text-emerald-500' },
   { key: 'b', label: 'Blue', stroke: '#3b82f6', badge: 'text-sky-500' },
@@ -156,7 +156,7 @@ export const ToneCurveEditor: React.FC<ToneCurveEditorProps> = ({
           type="button"
           onClick={handleResetChannel}
           title={`Reset ${channelMeta.label} curve`}
-          className="text-[10px] text-zinc-500 hover:text-amber-500 flex items-center gap-1"
+          className="text-[10px] text-zinc-500 hover:text-sky-500 flex items-center gap-1"
         >
           <RotateCcw className="w-2.5 h-2.5" /> Reset
         </button>

@@ -124,7 +124,7 @@ export const ShortcutsModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Keyboard className="w-4 h-4" />
             </div>
             <div>
@@ -173,13 +173,13 @@ export const ShortcutsModal: React.FC = () => {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={`Search ${KEYBOARD_SHORTCUTS.length} shortcuts (e.g. Undo, Crop, Ctrl, Export, B)...`}
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-amber-500"
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-500"
             />
           </div>
           {conflictNote && (
             <div
               role="alert"
-              className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-[11px] font-medium"
+              className="px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-700 dark:text-sky-300 text-[11px] font-medium"
             >
               {conflictNote}
             </div>
@@ -217,7 +217,7 @@ export const ShortcutsModal: React.FC = () => {
                             isRecording
                               ? 'border-sky-500 bg-sky-500/10'
                               : isCustomized
-                              ? 'border-amber-500/50 bg-amber-500/5'
+                              ? 'border-sky-500/50 bg-sky-500/5'
                               : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/50'
                           }`}
                         >
@@ -263,7 +263,7 @@ export const ShortcutsModal: React.FC = () => {
                                   setCustomMap(resetCustomShortcut(item.id));
                                   setConflictNote(null);
                                 }}
-                                className="p-1 rounded-md text-zinc-400 hover:text-amber-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer"
+                                className="p-1 rounded-md text-zinc-400 hover:text-sky-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer"
                               >
                                 <RotateCcw className="w-3 h-3" />
                               </button>

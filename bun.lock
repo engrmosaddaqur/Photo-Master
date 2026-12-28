@@ -5,6 +5,15 @@
     "": {
       "name": "react-example",
       "dependencies": {
+        "@fontsource/bricolage-grotesque": "^6.0.1",
+        "@fontsource/dm-sans": "^6.0.0",
+        "@fontsource/hind-siliguri": "^6.0.0",
+        "@fontsource/inter": "^6.0.1",
+        "@fontsource/jetbrains-mono": "^6.0.1",
+        "@fontsource/noto-sans-arabic": "^6.0.0",
+        "@fontsource/noto-sans-bengali": "^6.0.0",
+        "@fontsource/outfit": "^6.0.0",
+        "@fontsource/plus-jakarta-sans": "^6.0.1",
         "@google/genai": "^3.7.0",
         "@tailwindcss/vite": "^4.3.3",
         "@types/pica": "^9.0.5",
@@ -282,6 +291,24 @@
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.27.7", "", { "os": "win32", "cpu": "x64" }, "sha512-56hiAJPhwQ1R4i+21FVF7V8kSD5zZTdHcVuRFMW0hn753vVfQN8xlx4uOPT4xoGH0Z/oVATuR82AiqSTDIpaHg=="],
 
     "@exodus/bytes": ["@exodus/bytes@1.16.0", "", { "peerDependencies": { "@noble/hashes": "^1.8.0 || ^2.0.0" }, "optionalPeers": ["@noble/hashes"] }, "sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA=="],
+
+    "@fontsource/bricolage-grotesque": ["@fontsource/bricolage-grotesque@6.0.1", "", {}, "sha512-1TgYdnajtn9+3VNqgBfjPYEidg1ZZ0UK+uw1dO3ZqXp8OjJgv6v9s/qRafZItevbvZb+pt6025lAjUdBAho4Lg=="],
+
+    "@fontsource/dm-sans": ["@fontsource/dm-sans@6.0.0", "", {}, "sha512-tJpDmJmDdjs0IE7RGnELmZOhITiBtoemL6HOvcaD6Li3+itQkPRpCdyTbaQhIY/T+tKg4uyr7TvY1Eo0A+YWAg=="],
+
+    "@fontsource/hind-siliguri": ["@fontsource/hind-siliguri@6.0.0", "", {}, "sha512-VZmHx6SkuM2cWFfQFGa46teM5xl3iU8cy7JUkQrR9ts+PtqcobjF9BPkKuGllW2M8h5WG/ewSU5awUfzCzFmow=="],
+
+    "@fontsource/inter": ["@fontsource/inter@6.0.1", "", {}, "sha512-OEfXjNhEHDwkhyLHPWjk3ru0vV65JPP8eL5ga9n28bENQk7YPkkSOzcHwOkuFECruvrKhT1j0a7ezGOVhdIGwg=="],
+
+    "@fontsource/jetbrains-mono": ["@fontsource/jetbrains-mono@6.0.1", "", {}, "sha512-MDLianKJH5ftjBiobI6ZkzSiAbdjudgtSSw2EcNQcktx0mAYdhfcVa1fQIE91Fd0Ii9BU7kYCO1LlPbAZr6PKQ=="],
+
+    "@fontsource/noto-sans-arabic": ["@fontsource/noto-sans-arabic@6.0.0", "", {}, "sha512-1o+7NXKsptntoqyLh6PJMirHBP34XoANYh5jA+kQyCRcX6BWHymXDnethsLy9NpE1maVvp9kPN7cjZHqGuYoKw=="],
+
+    "@fontsource/noto-sans-bengali": ["@fontsource/noto-sans-bengali@6.0.0", "", {}, "sha512-Q/liNqH6dT9MJTYPT6OZauK2Buh6YIMUuaMJhGC5L89keCGsaLzjTXHjybsXcrArq4qyL36I53CH/Or567Pt9Q=="],
+
+    "@fontsource/outfit": ["@fontsource/outfit@6.0.0", "", {}, "sha512-GubOcuAWgNWAnaJ9fscQBNNB/kL0kPS0xm9sqX9RI9WpP0vqfVOd+186KztcRuWKmOMmBBzOrC8RQTGUyv5xbg=="],
+
+    "@fontsource/plus-jakarta-sans": ["@fontsource/plus-jakarta-sans@6.0.1", "", {}, "sha512-5WpvXffgxOGpCABCNPmfnyklT2OKEL2B96RSKI1KolorXLmHeWwh8xHvciPBLwvNY8LEjdHf1jq8sbGam3zCpQ=="],
 
     "@google/genai": ["@google/genai@3.7.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.6.5", "ws": "^8.21.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"] }, "sha512-WiPge/smwzi7Mzg9q1UrUs5R9nNWkpvLf0eBwcBz3FPHomygGFnJ7A9/BxTNgyvr26Jx/kBpURSMa+nB7DBe/g=="],
 

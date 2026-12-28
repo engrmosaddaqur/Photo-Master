@@ -333,6 +333,29 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
       >
         <span className="font-semibold text-sky-400">{label}</span>
         <span className="text-zinc-500">({vertices.length} pts)</span>
+        {dragTarget && vertices[dragTarget.index] && (() => {
+          const v = vertices[dragTarget.index];
+          const px =
+            dragTarget.kind === 'in' && v.inX !== undefined
+              ? v.inX * w
+              : dragTarget.kind === 'out' && v.outX !== undefined
+                ? v.outX * w
+                : v.x * w;
+          const py =
+            dragTarget.kind === 'in' && v.inY !== undefined
+              ? v.inY * h
+              : dragTarget.kind === 'out' && v.outY !== undefined
+                ? v.outY * h
+                : v.y * h;
+          return (
+            <span
+              data-testid="vertex-live-coords"
+              className="font-mono tabular-nums px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30"
+            >
+              {dragTarget.kind === 'vertex' ? `P${dragTarget.index + 1}` : dragTarget.kind} · X {Math.round(px)} Y {Math.round(py)}
+            </span>
+          );
+        })()}
         <button
           type="button"
           onClick={() => {
@@ -396,7 +419,7 @@ export const VertexPathEditor: React.FC<VertexPathEditorProps> = ({
         <button
           type="button"
           onClick={handleFlattenToPolygon}
-          className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-500/30 text-amber-200"
+          className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-sky-500/30 text-sky-200"
           title="Convert all Bezier curves into crisp straight polygon corners"
         >
           Flatten

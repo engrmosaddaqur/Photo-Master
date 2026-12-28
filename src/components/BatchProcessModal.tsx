@@ -649,7 +649,7 @@ export const BatchProcessModal: React.FC = () => {
         {/* Universal Studio Header */}
         <div className="px-4 sm:px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 flex-wrap">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
               <Images className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -710,9 +710,9 @@ export const BatchProcessModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSyncFromActiveDoc}
-                className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
+                className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-sky-500 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <Sparkles className="w-3.5 h-3.5 text-sky-500" />
                 Sync Active Photo
               </button>
             )}
@@ -720,9 +720,9 @@ export const BatchProcessModal: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowSaveRecipeBox((v) => !v)}
-              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
+              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-sky-500 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
             >
-              <BookmarkPlus className="w-3.5 h-3.5 text-amber-500" />
+              <BookmarkPlus className="w-3.5 h-3.5 text-sky-500" />
               Save Recipe
             </button>
 
@@ -730,17 +730,17 @@ export const BatchProcessModal: React.FC = () => {
               type="button"
               onClick={handleExportDroplet}
               title="Export reusable .pmdroplet workflow"
-              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1"
+              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-sky-500 text-xs font-medium whitespace-nowrap flex items-center gap-1"
             >
-              <Download className="w-3.5 h-3.5 text-amber-500" />
+              <Download className="w-3.5 h-3.5 text-sky-500" />
               .pmdroplet
             </button>
 
             <label
               title="Import .pmdroplet workflow"
-              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 text-xs font-medium whitespace-nowrap flex items-center gap-1 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-sky-500 text-xs font-medium whitespace-nowrap flex items-center gap-1 cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5 text-amber-500" />
+              <Upload className="w-3.5 h-3.5 text-sky-500" />
               Load Droplet
               <input
                 type="file"
@@ -778,7 +778,7 @@ export const BatchProcessModal: React.FC = () => {
               type="button"
               onClick={handleSaveRecipe}
               disabled={!newRecipeName.trim()}
-              className="h-8 px-3 rounded-lg bg-amber-500 text-zinc-950 text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
+              className="h-8 px-3 rounded-lg bg-sky-600 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
             >
               Save
             </button>
@@ -832,7 +832,7 @@ export const BatchProcessModal: React.FC = () => {
               }
             }}
             className={`lg:col-span-7 border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-zinc-800 flex flex-col min-h-0 overflow-hidden relative ${
-              isQueueDragOver ? 'ring-2 ring-inset ring-amber-500 bg-amber-500/5' : ''
+              isQueueDragOver ? 'ring-2 ring-inset ring-sky-500 bg-sky-500/5' : ''
             }`}
           >
             {results.length > 0 ? (
@@ -844,7 +844,7 @@ export const BatchProcessModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setResults([])}
-                    className="text-xs text-amber-500 hover:underline font-medium whitespace-nowrap"
+                    className="text-xs text-sky-500 hover:underline font-medium whitespace-nowrap"
                   >
                     Back to Queue &amp; Controls
                   </button>
@@ -872,7 +872,7 @@ export const BatchProcessModal: React.FC = () => {
                             alt={res.name}
                             className="w-full h-full object-cover"
                           />
-                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-amber-500 text-[10px] font-semibold text-zinc-950">
+                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-sky-500 text-[10px] font-semibold text-zinc-950">
                             After
                           </span>
                         </div>
@@ -894,7 +894,7 @@ export const BatchProcessModal: React.FC = () => {
                             type="button"
                             onClick={() => openBatchProcessedDocuments([res.document])}
                             title={`Open ${res.filename} in Studio`}
-                            className="h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-amber-500 text-[11px] font-medium whitespace-nowrap"
+                            className="h-8 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-sky-500 text-[11px] font-medium whitespace-nowrap"
                           >
                             Open
                           </button>
@@ -903,7 +903,7 @@ export const BatchProcessModal: React.FC = () => {
                             onClick={() => triggerBlobDownload(res.blob, res.filename)}
                             title={`Download ${res.filename}`}
                             aria-label={`Download ${res.filename}`}
-                            className="h-8 w-8 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 transition-colors flex items-center justify-center"
+                            className="h-8 w-8 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 transition-colors flex items-center justify-center"
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
@@ -949,7 +949,7 @@ export const BatchProcessModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setSelectedIds(filteredPool.map((g) => g.id))}
-                      className="text-[11px] text-zinc-500 hover:text-amber-500 font-medium whitespace-nowrap px-1"
+                      className="text-[11px] text-zinc-500 hover:text-sky-500 font-medium whitespace-nowrap px-1"
                     >
                       Select All
                     </button>
@@ -993,7 +993,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setShowBeforePreview((v) => !v)}
                           className={`px-2 py-0.5 rounded text-[10px] font-medium border whitespace-nowrap ${
                             showBeforePreview
-                              ? 'border-amber-500 bg-amber-500 text-zinc-950'
+                              ? 'border-sky-500 bg-sky-600 text-white'
                               : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                           }`}
                         >
@@ -1023,7 +1023,7 @@ export const BatchProcessModal: React.FC = () => {
                         key={item.id}
                         className={`group rounded-lg overflow-hidden border transition-all relative flex flex-col ${
                           checked
-                            ? 'border-amber-500 ring-1 ring-amber-500/40 bg-amber-500/5'
+                            ? 'border-sky-500 ring-1 ring-sky-500/40 bg-sky-500/5'
                             : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 hover:border-zinc-400'
                         }`}
                       >
@@ -1044,7 +1044,7 @@ export const BatchProcessModal: React.FC = () => {
                             <div
                               className={`absolute top-1.5 right-1.5 w-5 h-5 rounded flex items-center justify-center border transition-colors ${
                                 checked
-                                  ? 'bg-amber-500 border-amber-500 text-zinc-950'
+                                  ? 'bg-sky-500 border-sky-500 text-zinc-950'
                                   : 'bg-black/50 border-white/50 text-transparent'
                               }`}
                             >
@@ -1070,7 +1070,7 @@ export const BatchProcessModal: React.FC = () => {
                             title="Preview in live stage"
                             className={`w-6 h-6 rounded flex items-center justify-center transition-colors ${
                               isFocused
-                                ? 'bg-amber-500 text-zinc-950'
+                                ? 'bg-sky-600 text-white'
                                 : 'bg-black/55 text-white opacity-0 group-hover:opacity-100'
                             }`}
                           >
@@ -1150,7 +1150,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setMode(val)}
                           className={`min-h-[36px] px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border whitespace-nowrap transition-colors ${
                             mode === val
-                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              ? 'bg-sky-500 border-sky-500 text-zinc-950 font-semibold'
                               : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300'
                           }`}
                         >
@@ -1165,7 +1165,7 @@ export const BatchProcessModal: React.FC = () => {
                   {(mode === 'auto-enhance' || mode === 'both') && (
                     <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-2">
                       <div className="text-xs font-medium flex items-center gap-1.5">
-                        <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Smart Auto-Enhance Profile
+                        <Wand2 className="w-3.5 h-3.5 text-sky-500" /> Smart Auto-Enhance Profile
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {(['natural', 'balanced', 'vibrant'] as AutoEnhanceMode[]).map((m) => (
@@ -1226,7 +1226,7 @@ export const BatchProcessModal: React.FC = () => {
                               onClick={() => setSelectedPresetId(p.id)}
                               className={`p-1.5 rounded-lg border text-left flex items-center gap-2 transition-colors ${
                                 active
-                                  ? 'border-amber-500 bg-amber-500/10'
+                                  ? 'border-sky-500 bg-sky-500/10'
                                   : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
                               }`}
                             >
@@ -1241,7 +1241,7 @@ export const BatchProcessModal: React.FC = () => {
                               )}
                               <div className="min-w-0 flex-1">
                                 <div className="text-[11px] font-semibold truncate flex items-center gap-1">
-                                  {isFav && <Star className="w-2.5 h-2.5 text-amber-500 shrink-0" fill="currentColor" />}
+                                  {isFav && <Star className="w-2.5 h-2.5 text-sky-500 shrink-0" fill="currentColor" />}
                                   <span className="truncate">{p.name}</span>
                                 </div>
                                 <div className="text-[10px] text-zinc-500 truncate">{p.category}</div>
@@ -1256,7 +1256,7 @@ export const BatchProcessModal: React.FC = () => {
                           <span className="text-zinc-500">
                             Intensity {chosenPreset ? `· ${chosenPreset.name}` : ''}
                           </span>
-                          <span className="font-mono-nums text-amber-500 font-semibold">{presetIntensity}%</span>
+                          <span className="font-mono-nums text-sky-500 font-semibold">{presetIntensity}%</span>
                         </div>
                         <input
                           type="range"
@@ -1303,7 +1303,7 @@ export const BatchProcessModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setShowSavePresetBox((v) => !v)}
-                          className="text-[11px] text-amber-500 hover:underline font-medium whitespace-nowrap"
+                          className="text-[11px] text-sky-500 hover:underline font-medium whitespace-nowrap"
                         >
                           Save Look as Preset
                         </button>
@@ -1332,7 +1332,7 @@ export const BatchProcessModal: React.FC = () => {
                           type="button"
                           onClick={handleSaveLookAsPreset}
                           disabled={!newPresetName.trim()}
-                          className="h-7 px-2.5 rounded bg-amber-500 text-zinc-950 text-[11px] font-semibold disabled:opacity-40"
+                          className="h-7 px-2.5 rounded bg-sky-600 text-white text-[11px] font-semibold disabled:opacity-40"
                         >
                           Save
                         </button>
@@ -1386,7 +1386,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setAspectCrop(opt.id)}
                           className={`min-h-[34px] px-2 rounded-lg text-[11px] font-medium font-mono-nums border whitespace-nowrap transition-colors ${
                             aspectCrop === opt.id
-                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              ? 'bg-sky-500 border-sky-500 text-zinc-950 font-semibold'
                               : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300'
                           }`}
                         >
@@ -1399,7 +1399,7 @@ export const BatchProcessModal: React.FC = () => {
                   {/* Universal Resize Mode */}
                   <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Maximize2 className="w-3.5 h-3.5 text-amber-500" />
+                      <Maximize2 className="w-3.5 h-3.5 text-sky-500" />
                       <span>Output Dimensions</span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -1443,7 +1443,7 @@ export const BatchProcessModal: React.FC = () => {
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-zinc-500">Long Edge (px)</span>
-                          <span className="font-mono-nums font-semibold text-amber-500">{maxLongEdge} px</span>
+                          <span className="font-mono-nums font-semibold text-sky-500">{maxLongEdge} px</span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           {[1080, 1600, 2048, 3840].map((px) => (
@@ -1453,7 +1453,7 @@ export const BatchProcessModal: React.FC = () => {
                               onClick={() => setMaxLongEdge(px)}
                               className={`flex-1 py-1 rounded text-[11px] font-mono-nums border ${
                                 maxLongEdge === px
-                                  ? 'border-amber-500 bg-amber-500/15 text-amber-500 font-semibold'
+                                  ? 'border-sky-500 bg-sky-500/15 text-sky-500 font-semibold'
                                   : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-500'
                               }`}
                             >
@@ -1496,10 +1496,10 @@ export const BatchProcessModal: React.FC = () => {
                   <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                        <Sparkles className="w-3.5 h-3.5 text-sky-500" />
                         <span>AI Resolution Boost (Super-Res)</span>
                       </div>
-                      <span className="font-mono-nums text-[10px] text-amber-500 uppercase font-semibold">
+                      <span className="font-mono-nums text-[10px] text-sky-500 uppercase font-semibold">
                         {resolutionScale === 'none' ? 'Off' : resolutionScale}
                       </span>
                     </div>
@@ -1518,7 +1518,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setResolutionScale(sc)}
                           className={`py-1.5 px-1.5 rounded-lg text-[11px] font-mono-nums font-medium border whitespace-nowrap ${
                             resolutionScale === sc
-                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              ? 'bg-sky-500 border-sky-500 text-zinc-950 font-semibold'
                               : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                           }`}
                         >
@@ -1552,7 +1552,7 @@ export const BatchProcessModal: React.FC = () => {
                   {/* Orientation & Flip */}
                   <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2">
                     <div className="text-xs font-semibold flex items-center gap-1.5">
-                      <RotateCw className="w-3.5 h-3.5 text-amber-500" />
+                      <RotateCw className="w-3.5 h-3.5 text-sky-500" />
                       <span>Orientation &amp; Mirror</span>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -1563,7 +1563,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setRotation90(deg)}
                           className={`py-1.5 rounded-lg text-[11px] font-mono-nums border ${
                             rotation90 === deg
-                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              ? 'bg-sky-500 border-sky-500 text-zinc-950 font-semibold'
                               : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                           }`}
                         >
@@ -1577,7 +1577,7 @@ export const BatchProcessModal: React.FC = () => {
                         onClick={() => setFlipH((v) => !v)}
                         className={`py-1.5 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 ${
                           flipH
-                            ? 'bg-amber-500/15 border-amber-500 text-amber-500 font-semibold'
+                            ? 'bg-sky-500/15 border-sky-500 text-sky-500 font-semibold'
                             : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                         }`}
                       >
@@ -1588,7 +1588,7 @@ export const BatchProcessModal: React.FC = () => {
                         onClick={() => setFlipV((v) => !v)}
                         className={`py-1.5 rounded-lg text-[11px] font-medium border flex items-center justify-center gap-1.5 ${
                           flipV
-                            ? 'bg-amber-500/15 border-amber-500 text-amber-500 font-semibold'
+                            ? 'bg-sky-500/15 border-sky-500 text-sky-500 font-semibold'
                             : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                         }`}
                       >
@@ -1604,9 +1604,9 @@ export const BatchProcessModal: React.FC = () => {
                         type="checkbox"
                         checked={watermarkEnabled}
                         onChange={(e) => setWatermarkEnabled(e.target.checked)}
-                        className="accent-amber-500 rounded"
+                        className="accent-sky-500 rounded"
                       />
-                      <Stamp className="w-3.5 h-3.5 text-amber-500" />
+                      <Stamp className="w-3.5 h-3.5 text-sky-500" />
                       <span>Batch Watermark Signature</span>
                     </label>
                     {watermarkEnabled && (
@@ -1631,7 +1631,7 @@ export const BatchProcessModal: React.FC = () => {
                               onClick={() => setWatermarkPosition(pos)}
                               className={`py-1 rounded text-[11px] font-medium border ${
                                 watermarkPosition === pos
-                                  ? 'border-amber-500 bg-amber-500/15 text-amber-500 font-semibold'
+                                  ? 'border-sky-500 bg-sky-500/15 text-sky-500 font-semibold'
                                   : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-500'
                               }`}
                             >
@@ -1673,7 +1673,7 @@ export const BatchProcessModal: React.FC = () => {
                           onClick={() => setExportFormat(fmt.id)}
                           className={`py-1.5 rounded-lg text-[11px] font-medium font-mono-nums border transition-colors ${
                             exportFormat === fmt.id
-                              ? 'bg-amber-500 border-amber-500 text-zinc-950 font-semibold'
+                              ? 'bg-sky-500 border-sky-500 text-zinc-950 font-semibold'
                               : 'bg-zinc-50 dark:bg-zinc-800/70 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
                           }`}
                         >
@@ -1704,7 +1704,7 @@ export const BatchProcessModal: React.FC = () => {
                             type="checkbox"
                             checked={outputSharpen}
                             onChange={(e) => setOutputSharpen(e.target.checked)}
-                            className="accent-amber-500 rounded"
+                            className="accent-sky-500 rounded"
                           />
                           <span>Output Sharpening</span>
                         </label>
@@ -1714,7 +1714,7 @@ export const BatchProcessModal: React.FC = () => {
                               type="checkbox"
                               checked={transparentBackground}
                               onChange={(e) => setTransparentBackground(e.target.checked)}
-                              className="accent-amber-500 rounded"
+                              className="accent-sky-500 rounded"
                             />
                             <span>Transparent Canvas</span>
                           </label>
@@ -1726,7 +1726,7 @@ export const BatchProcessModal: React.FC = () => {
                   {/* Pre-Press ICC & Print Prep */}
                   <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2">
                     <div className="text-xs font-semibold flex items-center gap-1.5">
-                      <SquareSlash className="w-3.5 h-3.5 text-amber-500" />
+                      <SquareSlash className="w-3.5 h-3.5 text-sky-500" />
                       <span>Color Profile &amp; Print Prep</span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
@@ -1776,7 +1776,7 @@ export const BatchProcessModal: React.FC = () => {
                         type="checkbox"
                         checked={cropMarks}
                         onChange={(e) => setCropMarks(e.target.checked)}
-                        className="accent-amber-500 rounded"
+                        className="accent-sky-500 rounded"
                       />
                       <span>Include Print Trim &amp; Crop Marks</span>
                     </label>
@@ -1791,9 +1791,9 @@ export const BatchProcessModal: React.FC = () => {
                         onChange={(e) =>
                           setRenameConfig((prev) => ({ ...prev, enabled: e.target.checked }))
                         }
-                        className="accent-amber-500 rounded"
+                        className="accent-sky-500 rounded"
                       />
-                      <FileText className="w-3.5 h-3.5 text-amber-500" />
+                      <FileText className="w-3.5 h-3.5 text-sky-500" />
                       <span>Batch Rename Output Files</span>
                     </label>
 
@@ -1812,7 +1812,7 @@ export const BatchProcessModal: React.FC = () => {
                               onClick={() => setRenameConfig((prev) => ({ ...prev, pattern: pat }))}
                               className={`px-2 py-0.5 rounded text-[10px] font-mono-nums border transition-colors ${
                                 renameConfig.pattern === pat
-                                  ? 'border-amber-500 bg-amber-500/15 text-amber-500 font-semibold'
+                                  ? 'border-sky-500 bg-sky-500/15 text-sky-500 font-semibold'
                                   : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
                               }`}
                             >
@@ -1885,7 +1885,7 @@ export const BatchProcessModal: React.FC = () => {
 
                         <div className="text-[10px] text-zinc-500 truncate">
                           Preview:{' '}
-                          <span className="font-mono-nums text-amber-500">
+                          <span className="font-mono-nums text-sky-500">
                             {(galleryPool.filter((g) => selectedIds.includes(g.id)).slice(0, 2).length > 0
                               ? galleryPool.filter((g) => selectedIds.includes(g.id)).slice(0, 2)
                               : galleryPool.slice(0, 2)
@@ -1915,9 +1915,9 @@ export const BatchProcessModal: React.FC = () => {
                         type="checkbox"
                         checked={syncExif}
                         onChange={(e) => setSyncExif(e.target.checked)}
-                        className="accent-amber-500 rounded"
+                        className="accent-sky-500 rounded"
                       />
-                      <Camera className="w-3.5 h-3.5 text-amber-500" />
+                      <Camera className="w-3.5 h-3.5 text-sky-500" />
                       <span>Sync EXIF Metadata Across Queue</span>
                     </label>
 
@@ -2013,9 +2013,9 @@ export const BatchProcessModal: React.FC = () => {
 
               {/* Live Progress Bar */}
               {isRunning && (
-                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/30 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium flex items-center gap-1.5 text-amber-500">
+                    <span className="font-medium flex items-center gap-1.5 text-sky-500">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       Processing {progress.done} of {progress.total}
                     </span>
@@ -2031,7 +2031,7 @@ export const BatchProcessModal: React.FC = () => {
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
                     <div
-                      className="h-full bg-amber-500 transition-all"
+                      className="h-full bg-sky-500 transition-all"
                       style={{
                         width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
                       }}
@@ -2065,7 +2065,7 @@ export const BatchProcessModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleDownloadAll}
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                  className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" /> Download All ({results.length})
                 </button>
@@ -2075,7 +2075,7 @@ export const BatchProcessModal: React.FC = () => {
                 type="button"
                 onClick={handleRunBatch}
                 disabled={isRunning || selectedIds.length === 0}
-                className="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                className="px-5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
                 {isRunning

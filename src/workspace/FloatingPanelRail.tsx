@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ChevronsLeft, ChevronsRight, PanelRight, X } from 'lucide-react';
 import { RightPanelTab } from '../types/editor';
 import { renderStudioPanel } from './studioPanels';
+import { CanvasErrorBoundary } from '../components/CanvasErrorBoundary';
 
 export const PANEL_RAIL_STORAGE_KEY = 'photomaster_panel_rail_v1';
 const STRIP_WIDTH = 36;
@@ -154,6 +155,17 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!railState.floating || !railState.linkedExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setRailState((prev) => (prev.linkedExpanded ? { ...prev, linkedExpanded: false } : prev));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [railState.floating, railState.linkedExpanded]);
 
   const startDrag = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
@@ -421,52 +433,77 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
       )}
 
       {/* Panel Icons */}
-      {icons.map(({ id, label, icon: Icon }) => {
-        const isActive = railState.floating
-          ? activeFloatingPanel === id
-          : visibleRightColumnIds.includes(id);
-        const isStackedMulti = !railState.floating && isActive && visibleRightColumnIds.length > 1;
-        return (
-          <motion.button
-            key={id}
-            type="button"
-            whileTap={{ scale: 0.88 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-            aria-label={`Toggle ${label}`}
-            aria-pressed={isActive}
-            title={
-              railState.floating
-                ? `${label} — Click: expand/collapse linked panel`
-                : `${label} — Click: expand single · Double-click: stack in column`
-            }
-            onClick={(e) => handleIconClick(id, e.detail)}
-            onDoubleClick={(e) => {
-              e.preventDefault();
-              handleIconDoubleClick(id);
-            }}
-            className={`relative w-7 h-7 rounded-xs flex items-center justify-center shrink-0 transition-colors ${
-              isActive
-                ? 'bg-sky-500/20 text-sky-400'
-                : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]'
-            }`}
-          >
-            <Icon className="w-3.5 h-3.5" />
-            <AnimatePresence>
-              {isStackedMulti && (
-                <motion.span
-                  key="stacked-dot"
-                  aria-hidden="true"
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0, opacity: 0 }}
-                  transition={{ type: 'spring', stiffness: 540, damping: 28 }}
-                  className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
-                />
-              )}
-            </AnimatePresence>
-          </motion.button>
-        );
-      })}
+      <div
+        role="toolbar"
+        aria-orientation="vertical"
+        aria-label="Panel Strip Icons"
+        onKeyDown={(e) => {
+          const btns = Array.from(
+            e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-rail-icon]')
+          );
+          if (btns.length === 0) return;
+          const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+          let nextIdx = -1;
+          if (e.key === 'ArrowDown') nextIdx = idx >= 0 ? (idx + 1) % btns.length : 0;
+          else if (e.key === 'ArrowUp')
+            nextIdx = idx >= 0 ? (idx - 1 + btns.length) % btns.length : btns.length - 1;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = btns.length - 1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            btns[nextIdx]?.focus();
+          }
+        }}
+        className="flex flex-col items-center gap-0.5 w-full"
+      >
+        {icons.map(({ id, label, icon: Icon }) => {
+          const isActive = railState.floating
+            ? activeFloatingPanel === id
+            : visibleRightColumnIds.includes(id);
+          const isStackedMulti = !railState.floating && isActive && visibleRightColumnIds.length > 1;
+          return (
+            <motion.button
+              key={id}
+              type="button"
+              data-rail-icon={id}
+              whileTap={{ scale: 0.88 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+              aria-label={`Toggle ${label}`}
+              aria-pressed={isActive}
+              title={
+                railState.floating
+                  ? `${label} — Click: expand/collapse linked panel`
+                  : `${label} — Click: expand single · Double-click: stack in column`
+              }
+              onClick={(e) => handleIconClick(id, e.detail)}
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                handleIconDoubleClick(id);
+              }}
+              className={`relative w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
+                isActive
+                  ? 'bg-sky-500/18 border-sky-400/75 text-sky-300'
+                  : 'border-transparent text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] hover:border-[var(--ws-border)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <AnimatePresence>
+                {isStackedMulti && (
+                  <motion.span
+                    key="stacked-dot"
+                    aria-hidden="true"
+                    initial={{ scale: 0, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 540, damping: 28 }}
+                    className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-400"
+                  />
+                )}
+              </AnimatePresence>
+            </motion.button>
+          );
+        })}
+      </div>
     </aside>
   );
 
@@ -545,7 +582,9 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
               </div>
             </header>
             <div className="flex-1 min-h-0 overflow-auto relative">
-              {renderPanelBody(activeFloatingPanel)}
+              <CanvasErrorBoundary compact label={activePanelMeta.label}>
+                {renderPanelBody(activeFloatingPanel)}
+              </CanvasErrorBoundary>
             </div>
           </motion.section>
         )}

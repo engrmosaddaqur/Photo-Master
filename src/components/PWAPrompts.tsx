@@ -19,8 +19,8 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         title="Install PHOTO MASTER as a standalone offline app"
         className={
           compact
-            ? 'px-2 py-1 rounded-xs bg-amber-500 hover:bg-amber-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0'
-            : 'flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 shadow-sm transition-colors'
+            ? 'px-2 py-1 rounded-xs bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0'
+            : 'flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 shadow-sm transition-colors'
         }
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
@@ -72,7 +72,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full rounded-xl bg-amber-500 hover:bg-amber-400 py-2 text-xs font-semibold text-zinc-950"
+                className="mt-4 w-full rounded-xl bg-sky-500 hover:bg-sky-400 py-2 text-xs font-semibold text-zinc-950"
               >
                 Got it
               </button>
@@ -94,7 +94,7 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-12 left-4 z-[60] flex items-center gap-2 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg"
+      className="fixed bottom-12 left-4 z-[60] flex items-center gap-2 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
       <span>Offline Mode — Local Studio Engine Active</span>

@@ -69,7 +69,7 @@ export class CanvasErrorBoundary extends React.Component<
         data-testid="canvas-error-boundary"
         className={
           this.props.compact
-            ? 'flex flex-col items-center justify-center gap-3 p-5 rounded-xl bg-zinc-900/95 border border-amber-500/30 text-zinc-100 text-center max-w-md mx-auto my-4 shadow-xl'
+            ? 'flex flex-col items-center justify-center gap-3 p-5 rounded-xl bg-zinc-900/95 border border-sky-500/30 text-zinc-100 text-center max-w-md mx-auto my-4 shadow-xl'
             : 'fixed inset-0 z-[70] flex items-center justify-center p-6 bg-zinc-950/90 backdrop-blur-sm text-zinc-100'
         }
       >
@@ -80,7 +80,7 @@ export class CanvasErrorBoundary extends React.Component<
               : 'w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl p-6 flex flex-col items-center text-center gap-3'
           }
         >
-          <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+          <div className="w-11 h-11 rounded-2xl bg-sky-500/15 text-sky-400 flex items-center justify-center">
             <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
@@ -91,7 +91,7 @@ export class CanvasErrorBoundary extends React.Component<
               Your open document and layer history are safe in memory.
             </p>
             {this.state.errorMessage && (
-              <p className="text-[11px] font-mono text-amber-300/90 bg-zinc-950/80 border border-zinc-800 rounded-lg px-3 py-1.5 mt-2.5 break-words max-h-20 overflow-y-auto">
+              <p className="text-[11px] font-mono text-sky-300/90 bg-zinc-950/80 border border-zinc-800 rounded-lg px-3 py-1.5 mt-2.5 break-words max-h-20 overflow-y-auto">
                 {this.state.errorMessage}
               </p>
             )}
@@ -99,7 +99,7 @@ export class CanvasErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={this.handleRecover}
-            className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+            className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors shadow-sm cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Recover View

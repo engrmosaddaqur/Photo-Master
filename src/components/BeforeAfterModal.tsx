@@ -78,7 +78,7 @@ export const BeforeAfterModal: React.FC = () => {
             onClick={() => setAutoSweep((s) => !s)}
             className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
               autoSweep
-                ? 'bg-amber-500 text-zinc-950 font-semibold'
+                ? 'bg-sky-600 text-white font-semibold'
                 : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-100'
             }`}
           >
@@ -120,17 +120,17 @@ export const BeforeAfterModal: React.FC = () => {
               setAutoSweep(false);
               setDragging(true);
             }}
-            className="absolute top-0 bottom-0 w-0.5 bg-amber-400 cursor-ew-resize"
+            className="absolute top-0 bottom-0 w-0.5 bg-sky-400 cursor-ew-resize"
             style={{ left: `${split}%` }}
           >
-            <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-amber-500 text-zinc-950 flex items-center justify-center shadow-lg">
+            <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-sky-600 text-white flex items-center justify-center shadow-lg">
               <SplitSquareHorizontal className="w-4 h-4" />
             </div>
           </div>
           <div className="absolute top-3 left-3 px-2 py-1 rounded bg-black/70 text-xs text-zinc-200 pointer-events-none">
             Original
           </div>
-          <div className="absolute top-3 right-3 px-2 py-1 rounded bg-black/70 text-xs text-amber-400 pointer-events-none">
+          <div className="absolute top-3 right-3 px-2 py-1 rounded bg-black/70 text-xs text-sky-400 pointer-events-none">
             After
           </div>
         </div>

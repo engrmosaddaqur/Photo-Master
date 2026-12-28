@@ -185,9 +185,13 @@ import {
   parseAbrBrushFile,
 } from '../services/brushLibrary';
 import {
+  computeSyncChecksum,
+  mergeWorkspaceSyncPackages,
   parseWorkspaceSyncPackage,
   serializeWorkspaceSyncPackage,
 } from '../services/workspaceSync';
+import { useEditorDeltaAndWindowSync } from './useEditorDeltaAndWindowSync';
+import { RecoveryCheckpoint, saveRecoveryCheckpoint } from '../services/recoveryStore';
 import {
   applyPortraitNeuralRetouchBuffer,
   generativeExpandCanvasBuffer,
@@ -787,6 +791,7 @@ interface EditorContextValue {
   openHdrBracketInMerge: (frames: Array<{ id: string; label: string; dataUrl: string }>) => void;
   crashRecoverySnapshot: CrashRecoverySnapshot | null;
   restoreCrashRecovery: () => void;
+  restoreRecoveryCheckpoint: (checkpoint: RecoveryCheckpoint) => boolean;
   dismissCrashRecovery: () => void;
   exportWorkspaceSync: () => string;
   importWorkspaceSync: (rawJson: string) => void;
@@ -851,7 +856,7 @@ function createDocumentFromData(
 }
 
 export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setTheme] = useState<ThemeMode>(() => loadLocalMeta<ThemeMode>('theme', 'dark'));
+  const [theme, setTheme] = useState<ThemeMode>(() => loadLocalMeta<ThemeMode>('theme_v2', 'midnight'));
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
   const [platformMode, setPlatformMode] = useState<WorkspacePlatformMode>('auto');
   const [viewportWidth, setViewportWidth] = useState<number>(
@@ -1101,7 +1106,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [globalHistoryState, setGlobalHistoryState] = useState<GlobalHistoryState>(() =>
     createInitialGlobalHistoryState({
-      theme: loadLocalMeta<ThemeMode>('theme', 'dark'),
+      theme: loadLocalMeta<ThemeMode>('theme_v2', 'midnight'),
       platformMode: 'auto',
       comparisonMode: 'none',
       cropAspectRatio: 'free',
@@ -1216,7 +1221,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } else {
       root.classList.remove('midnight');
     }
-    saveMetaValue('theme', theme);
+    saveMetaValue('theme_v2', theme);
   }, [resolvedTheme, theme]);
 
   // Language & RTL sync with <html> attributes
@@ -1250,12 +1255,16 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const label =
         m === 'system'
           ? `Settings: System Theme (${nextResolved === 'dark' ? 'Dark' : 'Light'})`
-          : `Settings: ${nextResolved === 'dark' ? 'Dark' : 'Light'} Mode`;
+          : m === 'midnight'
+            ? 'Settings: CAD Blueprint Theme'
+            : `Settings: ${nextResolved === 'dark' ? 'Dark' : 'Light'} Mode`;
       recordGlobalHistory({ label, kind: 'settings', nextSettings: { theme: m } });
       showToast(
         m === 'system'
           ? `Theme synced to System (${nextResolved === 'dark' ? 'Dark' : 'Light'})`
-          : `Switched to ${nextResolved === 'dark' ? 'Dark' : 'Light'} mode`
+          : m === 'midnight'
+            ? 'Switched to CAD Blueprint theme'
+            : `Switched to ${nextResolved === 'dark' ? 'Dark' : 'Light'} mode`
       );
     },
     [recordGlobalHistory, showToast, systemPrefersDark]
@@ -1723,49 +1732,71 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const importWorkspaceSync = useCallback(
     (rawJson: string) => {
-      const pkg = parseWorkspaceSyncPackage(rawJson);
-      setTheme(pkg.settings.theme);
-      setLanguageState(pkg.settings.language);
-      setGpuAccelerationEnabled(pkg.settings.gpuAccelerationEnabled);
-      setPressureCurvePersisted(pkg.settings.pressureCurve);
-      setShowRulers(pkg.settings.showRulers);
+      const incoming = parseWorkspaceSyncPackage(rawJson);
+      const checksum = computeSyncChecksum(rawJson);
+      const localPkg = parseWorkspaceSyncPackage(
+        serializeWorkspaceSyncPackage({
+          settings: {
+            theme,
+            language,
+            gpuAccelerationEnabled,
+            pressureCurve,
+            showRulers,
+          },
+          customPresets,
+          customBrushes,
+          customActionMacros,
+          projects: savedProjects,
+        })
+      );
+      const mergedPkg = mergeWorkspaceSyncPackages(localPkg, incoming);
 
-      if (pkg.customPresets.length > 0) {
-        setCustomPresets((prev) => {
-          const ids = new Set(prev.map((p) => p.id));
-          const merged = [...prev, ...pkg.customPresets.filter((p) => !ids.has(p.id))];
-          saveCustomPresetsLocal(merged);
-          return merged;
+      setTheme(mergedPkg.settings.theme);
+      setLanguageState(mergedPkg.settings.language);
+      setGpuAccelerationEnabled(mergedPkg.settings.gpuAccelerationEnabled);
+      setPressureCurvePersisted(mergedPkg.settings.pressureCurve);
+      setShowRulers(mergedPkg.settings.showRulers);
+
+      if (mergedPkg.customPresets.length > 0) {
+        setCustomPresets(() => {
+          saveCustomPresetsLocal(mergedPkg.customPresets);
+          return mergedPkg.customPresets;
         });
       }
-      if (pkg.customBrushes.length > 0) {
-        setCustomBrushes((prev) => {
-          const ids = new Set(prev.map((b) => b.id));
-          const merged = [...prev, ...pkg.customBrushes.filter((b) => !ids.has(b.id))];
-          saveMetaValue('custom_brushes', merged);
-          return merged;
+      if (mergedPkg.customBrushes.length > 0) {
+        setCustomBrushes(() => {
+          saveMetaValue('custom_brushes', mergedPkg.customBrushes);
+          return mergedPkg.customBrushes;
         });
       }
-      if (pkg.customActionMacros.length > 0) {
-        setCustomActionMacros((prev) => {
-          const ids = new Set(prev.map((m) => m.id));
-          const merged = [...prev, ...pkg.customActionMacros.filter((m) => !ids.has(m.id))];
-          saveMetaValue('custom_action_macros', merged);
-          return merged;
+      if (mergedPkg.customActionMacros.length > 0) {
+        setCustomActionMacros(() => {
+          saveMetaValue('custom_action_macros', mergedPkg.customActionMacros);
+          return mergedPkg.customActionMacros;
         });
       }
-      if (pkg.projects.length > 0) {
-        pkg.projects.forEach((p) => saveProjectToDb(p));
-        setSavedProjects((prev) => {
-          const ids = new Set(prev.map((p) => p.id));
-          return [...pkg.projects.filter((p) => !ids.has(p.id)), ...prev];
-        });
+      if (mergedPkg.projects.length > 0) {
+        mergedPkg.projects.forEach((p) => saveProjectToDb(p));
+        setSavedProjects(mergedPkg.projects);
       }
       showToast(
-        `Synced workspace from ${pkg.deviceLabel} (${pkg.customPresets.length} presets, ${pkg.projects.length} projects)`
+        `Synced workspace from ${incoming.deviceLabel} [${checksum}] (${mergedPkg.customPresets.length} presets, ${mergedPkg.projects.length} projects)`
       );
     },
-    [setGpuAccelerationEnabled, setPressureCurvePersisted, showToast]
+    [
+      customActionMacros,
+      customBrushes,
+      customPresets,
+      gpuAccelerationEnabled,
+      language,
+      pressureCurve,
+      savedProjects,
+      setGpuAccelerationEnabled,
+      setPressureCurvePersisted,
+      showRulers,
+      showToast,
+      theme,
+    ]
   );
 
   const importImageFiles = useCallback(async (files: FileList | File[]) => {
@@ -2142,6 +2173,50 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     void clearCrashRecoverySnapshot();
     showToast(`Recovered unsaved session: ${restored.name}`);
   }, [crashRecoverySnapshot, showToast]);
+
+  const restoreRecoveryCheckpoint = useCallback(
+    (checkpoint: RecoveryCheckpoint): boolean => {
+      const target =
+        documentsRef.current.find((d) => d.id === checkpoint.docId) ??
+        documentsRef.current.find((d) => d.id === activeDocIdRef.current) ??
+        null;
+      if (!target) {
+        showToast(`Open "${checkpoint.docName}" first to restore its recovery checkpoint.`);
+        return false;
+      }
+      const metaById = new Map(checkpoint.layersMeta.map((m) => [m.id, m]));
+      const nextLayers = target.layers.map((layer) => {
+        const meta = metaById.get(layer.id);
+        if (!meta) return layer;
+        return {
+          ...layer,
+          visible: meta.visible,
+          opacity: meta.opacity,
+          blendMode: meta.blendMode,
+          ...(typeof meta.x === 'number' ? { x: meta.x } : {}),
+          ...(typeof meta.y === 'number' ? { y: meta.y } : {}),
+          ...(typeof meta.width === 'number' ? { width: meta.width } : {}),
+          ...(typeof meta.height === 'number' ? { height: meta.height } : {}),
+          ...(typeof meta.rotation === 'number' ? { rotation: meta.rotation } : {}),
+        };
+      });
+      const updatedDoc: PhotoDocument = {
+        ...target,
+        activePresetId: checkpoint.activePresetId,
+        presetIntensity: checkpoint.presetIntensity,
+        manualAdjustments: { ...checkpoint.manualAdjustments },
+        crop: checkpoint.crop ? { ...checkpoint.crop } : null,
+        transform: { ...checkpoint.transform },
+        layers: nextLayers,
+      };
+      setDocuments((prev) => prev.map((d) => (d.id === target.id ? updatedDoc : d)));
+      setActiveDocId(target.id);
+      setShowHomeScreen(false);
+      showToast(`Restored recovery checkpoint: ${checkpoint.docName}`);
+      return true;
+    },
+    [showToast]
+  );
 
   const dismissCrashRecovery = useCallback(() => {
     setCrashRecoverySnapshot(null);
@@ -3282,6 +3357,22 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }),
         pushHist ? 'Update Layer' : undefined
       );
+      if (
+        pushHist ||
+        patch.visible !== undefined ||
+        patch.opacity !== undefined ||
+        patch.blendMode !== undefined ||
+        patch.name !== undefined ||
+        patch.locked !== undefined
+      ) {
+        const lightPatch: Record<string, unknown> = {};
+        for (const key of ['visible', 'opacity', 'blendMode', 'name', 'locked', 'x', 'y', 'width', 'height', 'rotation'] as const) {
+          if (patch[key] !== undefined) lightPatch[key] = patch[key];
+        }
+        if (Object.keys(lightPatch).length > 0) {
+          broadcastLayerPropsRef.current(layerId, lightPatch);
+        }
+      }
       if (isRecordingActionRef.current) {
         if (patch.blendMode) {
           setRecordedSteps((prev) => [
@@ -5702,6 +5793,10 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     documentsRef.current = nextDocs;
     setDocuments(nextDocs);
+    broadcastHistoryRef.current('undo');
+    if (activeDocIdRef.current && selectedLayerIdsRef.current[0]) {
+      void stepRasterDeltaRef.current(activeDocIdRef.current, selectedLayerIdsRef.current[0], 'undo');
+    }
     showToast('Undo');
   }, [applyGlobalHistorySnapshot, showToast]);
 
@@ -5735,8 +5830,74 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     documentsRef.current = nextDocs;
     setDocuments(nextDocs);
+    broadcastHistoryRef.current('redo');
+    if (activeDocIdRef.current && selectedLayerIdsRef.current[0]) {
+      void stepRasterDeltaRef.current(activeDocIdRef.current, selectedLayerIdsRef.current[0], 'redo');
+    }
     showToast('Redo');
   }, [applyGlobalHistorySnapshot, showToast]);
+
+  const broadcastHistoryRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
+  const broadcastLayerPropsRef = useRef<(layerId: string, patch: Record<string, unknown>) => void>(() => {});
+  const stepRasterDeltaRef = useRef<(docId: string, layerId: string, direction: 'undo' | 'redo') => Promise<unknown>>(
+    async () => null
+  );
+  const selectedLayerIdsRef = useRef<string[]>(selectedLayerIds);
+  selectedLayerIdsRef.current = selectedLayerIds;
+
+  const { broadcastHistoryStep, broadcastLayerPropsPatch, stepRasterDeltaHistory } = useEditorDeltaAndWindowSync({
+    activeDocId: activeDocId ?? '',
+    selectedLayerId: selectedLayerIds[0] ?? null,
+    activeTool,
+    brushColor,
+    backgroundColor,
+    brushSize,
+    brushOpacity,
+    theme,
+    onRemoteSelectLayer: (layerId) => setSelectedLayerIds(layerId ? [layerId] : []),
+    onRemoteSelectDoc: (docId) => {
+      if (documentsRef.current.some((d) => d.id === docId)) {
+        activeDocIdRef.current = docId;
+        setActiveDocId(docId);
+      }
+    },
+    onRemoteActiveTool: (tool) => setActiveTool(tool),
+    onRemoteBrushColor: (color) => setBrushColor(color),
+    onRemoteBackgroundColor: (color) => setBackgroundColor(color),
+    onRemoteBrushSize: (size) => setBrushSize(size),
+    onRemoteBrushOpacity: (opacity) => setBrushOpacity(opacity),
+    onRemoteTheme: (nextTheme) => setTheme(nextTheme),
+    onRemoteLayerProps: (layerId, patch) => {
+      updateLayerProps(layerId, patch as Partial<LayerItem>, false);
+    },
+    onRemoteHistoryStep: (direction) => {
+      if (direction === 'undo') undo();
+      else redo();
+    },
+  });
+  broadcastHistoryRef.current = broadcastHistoryStep;
+  broadcastLayerPropsRef.current = broadcastLayerPropsPatch;
+  stepRasterDeltaRef.current = stepRasterDeltaHistory;
+
+  // Rolling offline crash-recovery autosave (debounced 5s, skips heavy dataUrls)
+  useEffect(() => {
+    if (!activeDoc) return;
+    const timer = window.setTimeout(() => {
+      saveRecoveryCheckpoint({
+        docId: activeDoc.id,
+        docName: activeDoc.name,
+        width: activeDoc.width,
+        height: activeDoc.height,
+        activePresetId: activeDoc.activePresetId,
+        presetIntensity: activeDoc.presetIntensity,
+        manualAdjustments: activeDoc.manualAdjustments,
+        crop: activeDoc.crop,
+        transform: activeDoc.transform ?? DEFAULT_TRANSFORM,
+        layers: activeDoc.layers,
+      });
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [activeDoc]);
 
   const jumpToHistory = useCallback(
     (index: number) => {
@@ -8001,6 +8162,7 @@ export const EditorProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     openHdrBracketInMerge,
     crashRecoverySnapshot,
     restoreCrashRecovery,
+    restoreRecoveryCheckpoint,
     dismissCrashRecovery,
     exportWorkspaceSync,
     importWorkspaceSync,

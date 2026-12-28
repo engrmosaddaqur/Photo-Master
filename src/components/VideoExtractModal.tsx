@@ -215,7 +215,7 @@ export const VideoExtractModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Film className="w-4 h-4 text-amber-500" />
+            <Film className="w-4 h-4 text-sky-500" />
             <h2 className="text-sm font-display font-semibold">
               Video-to-Layers & Cinemagraph Extractor
             </h2>
@@ -234,7 +234,7 @@ export const VideoExtractModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {!videoUrl ? (
             <div className="rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/60 p-8 text-center space-y-3">
-              <Film className="w-9 h-9 text-amber-500 mx-auto" />
+              <Film className="w-9 h-9 text-sky-500 mx-auto" />
               <div className="text-sm font-semibold">
                 Extract frame stacks & cinemagraph loops offline
               </div>
@@ -244,7 +244,7 @@ export const VideoExtractModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold inline-flex items-center gap-2"
+                className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-2"
               >
                 <Upload className="w-4 h-4" />
                 Select Local Video File
@@ -377,7 +377,7 @@ export const VideoExtractModal: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span>Frames to Extract</span>
-                    <span className="font-mono-nums font-semibold text-amber-500">{frameCount} frames</span>
+                    <span className="font-mono-nums font-semibold text-sky-500">{frameCount} frames</span>
                   </div>
                   <input
                     type="range"
@@ -413,7 +413,7 @@ export const VideoExtractModal: React.FC = () => {
                   type="button"
                   disabled={isExtracting}
                   onClick={handleExtractFrames}
-                  className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  className="w-full py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
                   <Play className="w-3.5 h-3.5" />
                   {isExtracting ? 'Extracting Frames...' : `Sample ${frameCount} Frames`}

@@ -367,7 +367,7 @@ export const PrintModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
               <Printer className="w-4.5 h-4.5" />
             </div>
             <div className="min-w-0">
@@ -504,7 +504,7 @@ export const PrintModal: React.FC = () => {
                         quality?.rating === 'optimal'
                           ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                           : quality?.rating === 'good'
-                            ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                            ? 'text-sky-600 dark:text-sky-400 font-semibold'
                             : 'text-rose-600 dark:text-rose-400 font-semibold'
                       }
                     >
@@ -523,7 +523,7 @@ export const PrintModal: React.FC = () => {
                       setPrintModalOpen(false);
                       setResolutionModalOpen(true);
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Enhance Resolution
                   </button>
@@ -541,7 +541,7 @@ export const PrintModal: React.FC = () => {
                 onClick={() => setActiveTab('paper')}
                 className={`py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
                   activeTab === 'paper'
-                    ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+                    ? 'border-sky-500 text-sky-600 dark:text-sky-400'
                     : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
@@ -552,7 +552,7 @@ export const PrintModal: React.FC = () => {
                 onClick={() => setActiveTab('prepress')}
                 className={`py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
                   activeTab === 'prepress'
-                    ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+                    ? 'border-sky-500 text-sky-600 dark:text-sky-400'
                     : 'border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
@@ -578,7 +578,7 @@ export const PrintModal: React.FC = () => {
                             onClick={() => patchSettings({ unit: u })}
                             className={`px-2.5 py-1 text-[11px] font-mono-nums font-medium ${
                               settings.unit === u
-                                ? 'bg-amber-500 text-zinc-950 font-semibold'
+                                ? 'bg-sky-600 text-white font-semibold'
                                 : 'bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
                             }`}
                           >
@@ -603,7 +603,7 @@ export const PrintModal: React.FC = () => {
                           onClick={() => handleSelectStandard(std)}
                           className={`py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                             paperStandard === std
-                              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
                               : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800'
                           }`}
                         >
@@ -685,7 +685,7 @@ export const PrintModal: React.FC = () => {
                           onClick={() => patchSettings({ orientation: o })}
                           className={`py-1.5 rounded-lg text-xs font-medium border ${
                             settings.orientation === o
-                              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
                               : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
                           }`}
                         >
@@ -717,7 +717,7 @@ export const PrintModal: React.FC = () => {
                           onClick={() => patchSettings({ layoutMode: mode })}
                           className={`py-1.5 px-2 rounded-lg text-xs font-medium border truncate ${
                             settings.layoutMode === mode
-                              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
                               : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
                           }`}
                         >
@@ -786,7 +786,7 @@ export const PrintModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setSelectedDocIds(documents.map((d) => d.id))}
-                            className="text-amber-600 dark:text-amber-400 font-medium"
+                            className="text-sky-600 dark:text-sky-400 font-medium"
                           >
                             Include All Open
                           </button>
@@ -802,7 +802,7 @@ export const PrintModal: React.FC = () => {
                                 className="w-full flex items-center gap-2 text-left text-xs py-0.5 text-zinc-700 dark:text-zinc-300"
                               >
                                 {checked ? (
-                                  <CheckSquare className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                  <CheckSquare className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                                 ) : (
                                   <Square className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                                 )}
@@ -985,7 +985,7 @@ export const PrintModal: React.FC = () => {
                           onClick={() => patchSettings({ backgroundHex: bg.hex })}
                           className={`py-1.5 px-2 rounded-lg border text-xs flex items-center gap-1.5 ${
                             settings.backgroundHex === bg.hex
-                              ? 'border-amber-500 font-semibold'
+                              ? 'border-sky-500 font-semibold'
                               : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
                           }`}
                         >
@@ -1007,7 +1007,7 @@ export const PrintModal: React.FC = () => {
                         type="checkbox"
                         checked={settings.outputSharpen}
                         onChange={(e) => patchSettings({ outputSharpen: e.target.checked })}
-                        className="accent-amber-500 w-4 h-4"
+                        className="accent-sky-500 w-4 h-4"
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
@@ -1016,7 +1016,7 @@ export const PrintModal: React.FC = () => {
                         type="checkbox"
                         checked={settings.cropMarks}
                         onChange={(e) => patchSettings({ cropMarks: e.target.checked })}
-                        className="accent-amber-500 w-4 h-4"
+                        className="accent-sky-500 w-4 h-4"
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
@@ -1025,7 +1025,7 @@ export const PrintModal: React.FC = () => {
                         type="checkbox"
                         checked={settings.registrationMarks}
                         onChange={(e) => patchSettings({ registrationMarks: e.target.checked })}
-                        className="accent-amber-500 w-4 h-4"
+                        className="accent-sky-500 w-4 h-4"
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
@@ -1034,7 +1034,7 @@ export const PrintModal: React.FC = () => {
                         type="checkbox"
                         checked={settings.colorCalibrationBar}
                         onChange={(e) => patchSettings({ colorCalibrationBar: e.target.checked })}
-                        className="accent-amber-500 w-4 h-4"
+                        className="accent-sky-500 w-4 h-4"
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
@@ -1043,7 +1043,7 @@ export const PrintModal: React.FC = () => {
                         type="checkbox"
                         checked={settings.includeCaption}
                         onChange={(e) => patchSettings({ includeCaption: e.target.checked })}
-                        className="accent-amber-500 w-4 h-4"
+                        className="accent-sky-500 w-4 h-4"
                       />
                     </label>
                   </div>
@@ -1083,7 +1083,7 @@ export const PrintModal: React.FC = () => {
                   onClick={handleExportPdf}
                   className="min-h-[40px] px-2 rounded-xl border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
                 >
-                  <FileText className="w-3.5 h-3.5 text-amber-500" />
+                  <FileText className="w-3.5 h-3.5 text-sky-500" />
                   {isBusyAction === 'pdf' ? 'Building...' : 'Print PDF'}
                 </button>
                 <button
@@ -1110,7 +1110,7 @@ export const PrintModal: React.FC = () => {
                 type="button"
                 disabled={!primaryDoc || isBusyAction !== null}
                 onClick={handleSystemPrint}
-                className="w-full min-h-[42px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
+                className="w-full min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
               >
                 <Printer className="w-4 h-4" />
                 {isBusyAction === 'print'

@@ -672,7 +672,7 @@ export const LayersPanel: React.FC = () => {
               title="Clip this layer to the silhouette of the layer directly beneath it"
               className={`px-1.5 py-0.5 rounded-xs border text-[10px] flex items-center gap-0.5 transition-colors whitespace-nowrap shrink-0 ${
                 selectedLayer.clippingMask
-                  ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                  ? 'bg-sky-500 text-white border-sky-400 font-semibold'
                   : 'bg-zinc-200/80 dark:bg-[#3d3d3d] border-zinc-300 dark:border-[#555555] text-zinc-700 dark:text-zinc-200 hover:border-sky-400'
               }`}
             >
@@ -686,7 +686,7 @@ export const LayersPanel: React.FC = () => {
                 setRightPanelTab('timeline');
               }}
               title="Open Motion Timeline to animate selected layer"
-              className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#3d3d3d] hover:bg-amber-500 hover:text-zinc-950 border border-zinc-300 dark:border-[#555555] text-zinc-700 dark:text-zinc-200 text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#3d3d3d] hover:bg-sky-500 hover:text-white border border-zinc-300 dark:border-[#555555] text-zinc-700 dark:text-zinc-200 text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
               <Film className="w-3 h-3" /> Animate
             </button>
@@ -699,9 +699,9 @@ export const LayersPanel: React.FC = () => {
               onClick={() => handleAutoBlend()}
               disabled={isBlending}
               title="Automatically calibrate blend mode and opacity across stacked layers"
-              className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-amber-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-amber-500/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+              className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-sky-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-sky-400/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              <Blend className="w-3 h-3 text-amber-500" />
+              <Blend className="w-3 h-3 text-sky-400" />
               {isBlending ? 'Blending...' : 'Auto-Blend'}
             </button>
             <button
@@ -721,7 +721,7 @@ export const LayersPanel: React.FC = () => {
               }}
               className={`flex-1 py-1 px-1.5 rounded-sm border text-[10px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                 isPaintingMask
-                  ? 'bg-amber-500 text-zinc-950 border-amber-500 font-semibold'
+                  ? 'bg-sky-500 text-white border-sky-400 font-semibold'
                   : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-700 dark:text-zinc-200 hover:border-sky-500'
               }`}
               title="Paint directly on the canvas to reveal or hide parts of this layer mask"
@@ -737,7 +737,7 @@ export const LayersPanel: React.FC = () => {
                 hasActiveLayerEffects(selectedLayer.effects) ||
                 isBlendIfActive(selectedLayer.blendIf) ||
                 Boolean(selectedLayer.smartFilters?.some((f) => f.enabled))
-                  ? 'bg-amber-500/15 border-amber-500/50 text-amber-500'
+                  ? 'bg-sky-500/15 border-sky-400/50 text-sky-400'
                   : 'bg-zinc-100 dark:bg-[#19191b] border-zinc-200 dark:border-[#3c3c40] text-zinc-600 dark:text-zinc-300'
               }`}
               title="Layer Styles, Blend If & Smart Filters"
@@ -758,10 +758,10 @@ export const LayersPanel: React.FC = () => {
           </div>
 
           {(isPaintingMask || selectedLayer.hasMask) && (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-sm bg-amber-500/10 border border-amber-500/30">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded-sm bg-sky-500/10 border border-sky-400/30">
               {isPaintingMask ? (
                 <>
-                  <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                  <span className="text-[10px] text-sky-600 dark:text-sky-400 font-medium">
                     Mask Brush Mode:
                   </span>
                   <div className="flex rounded-sm border border-zinc-300 dark:border-[#3c3c40] overflow-hidden shrink-0">
@@ -798,7 +798,7 @@ export const LayersPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => invertLayerMask(selectedLayer.id)}
-                  className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#2c2c31] hover:bg-amber-500 hover:text-zinc-950 text-[10px] font-medium transition-colors"
+                  className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#2c2c31] hover:bg-sky-500 hover:text-white text-[10px] font-medium transition-colors"
                 >
                   Invert Mask
                 </button>
@@ -839,7 +839,7 @@ export const LayersPanel: React.FC = () => {
                       onChange={(e) =>
                         patchFx({ dropShadow: { ...dropShadow, enabled: e.target.checked } }, true)
                       }
-                      className="accent-amber-500"
+                      className="accent-sky-400"
                     />
                     Drop Shadow
                   </span>
@@ -910,7 +910,7 @@ export const LayersPanel: React.FC = () => {
                       onChange={(e) =>
                         patchFx({ stroke: { ...strokeFx, enabled: e.target.checked } }, true)
                       }
-                      className="accent-amber-500"
+                      className="accent-sky-400"
                     />
                     Stroke Outline
                   </span>
@@ -951,7 +951,7 @@ export const LayersPanel: React.FC = () => {
                       onChange={(e) =>
                         patchFx({ outerGlow: { ...outerGlow, enabled: e.target.checked } }, true)
                       }
-                      className="accent-amber-500"
+                      className="accent-sky-400"
                     />
                     Outer Glow
                   </span>
@@ -1012,7 +1012,7 @@ export const LayersPanel: React.FC = () => {
                           true
                         )
                       }
-                      className="accent-amber-500"
+                      className="accent-sky-400"
                     />
                     Color Overlay
                   </span>
@@ -1513,7 +1513,7 @@ export const LayersPanel: React.FC = () => {
                             nestLayerIntoGroup(layer.id, null);
                           }}
                           title="Move layer out of group"
-                          className="px-1 rounded-xs bg-zinc-200 dark:bg-zinc-700 hover:bg-amber-500 hover:text-zinc-950 text-[9px] font-medium shrink-0"
+                          className="px-1 rounded-xs bg-zinc-200 dark:bg-zinc-700 hover:bg-sky-500 hover:text-white text-[9px] font-medium shrink-0"
                         >
                           Un-nest
                         </button>
@@ -1796,7 +1796,7 @@ export const LayersPanel: React.FC = () => {
             onClick={() => selectedLayer && handleFlattenExport(selectedLayer.id)}
             disabled={!selectedLayer || isExportingLayer}
             title="Flatten and export selected layer or group as a transparent PNG"
-            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-amber-500 hover:text-zinc-950 border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-45 whitespace-nowrap"
+            className="py-1 px-2 rounded-sm bg-white dark:bg-[#2c2c31] hover:bg-sky-500 hover:text-white border border-zinc-200 dark:border-[#3d3d43] text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-45 whitespace-nowrap"
           >
             <Download className="w-3 h-3" /> {isExportingLayer ? 'Exporting...' : 'Export PNG'}
           </button>
@@ -1960,7 +1960,7 @@ export const LayersPanel: React.FC = () => {
                     createLayerComp(newCompName || `Comp ${(activeDoc.layerComps?.length ?? 0) + 1}`);
                     setNewCompName('');
                   }}
-                  className="px-2 py-1 rounded-sm bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-[10px] whitespace-nowrap"
+                  className="px-2 py-1 rounded-sm bg-sky-500 hover:bg-sky-400 text-white font-semibold text-[10px] whitespace-nowrap"
                 >
                   + Capture Comp
                 </button>
@@ -1979,7 +1979,7 @@ export const LayersPanel: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => applyLayerComp(comp.id)}
-                        className="flex-1 text-left truncate text-[11px] font-medium hover:text-amber-500"
+                        className="flex-1 text-left truncate text-[11px] font-medium hover:text-sky-400"
                         title="Apply this Layer Comp state"
                       >
                         {comp.name}
@@ -2056,7 +2056,7 @@ export const LayersPanel: React.FC = () => {
             disabled={activeDoc.layers.findIndex((l) => l.id === contextLayer.id) >= activeDoc.layers.length - 1}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2 disabled:opacity-40"
           >
-            <Combine className="w-3.5 h-3.5 text-amber-500" />
+            <Combine className="w-3.5 h-3.5 text-sky-400" />
             <span>Merge Down</span>
           </button>
           <button
@@ -2067,7 +2067,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <CornerDownRight className="w-3.5 h-3.5 text-amber-500" />
+            <CornerDownRight className="w-3.5 h-3.5 text-sky-400" />
             <span>{contextLayer.clippingMask ? 'Release Clipping Mask' : 'Create Clipping Mask'}</span>
           </button>
           <button
@@ -2079,7 +2079,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
             <span>Blending & Layer Styles (fx)</span>
           </button>
           <button
@@ -2091,7 +2091,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <Blend className="w-3.5 h-3.5 text-amber-500" />
+            <Blend className="w-3.5 h-3.5 text-sky-400" />
             <span>Auto-Blend This Layer</span>
           </button>
           <button
@@ -2102,7 +2102,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
             <span>Auto-Blend All Stacked Layers</span>
           </button>
           <div className="my-1 border-t border-zinc-100 dark:border-[#333338]" />
@@ -2174,7 +2174,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <Contrast className="w-3.5 h-3.5 text-amber-500" />
+            <Contrast className="w-3.5 h-3.5 text-sky-400" />
             <span>Invert Layer Mask</span>
           </button>
           <button
@@ -2199,7 +2199,7 @@ export const LayersPanel: React.FC = () => {
             }}
             className="w-full px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-[#323238] flex items-center gap-2"
           >
-            <Paintbrush className="w-3.5 h-3.5 text-amber-500" />
+            <Paintbrush className="w-3.5 h-3.5 text-sky-400" />
             <span>Paint Layer Mask (Reveal / Hide)</span>
           </button>
           <button

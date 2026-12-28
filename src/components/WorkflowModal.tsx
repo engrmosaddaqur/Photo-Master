@@ -76,9 +76,9 @@ export const WorkflowModal: React.FC = () => {
                 onClick={() => setStep(s)}
                 className={`py-1.5 rounded-md text-xs font-medium transition-colors ${
                   step === s
-                    ? 'bg-amber-500 text-zinc-950 font-semibold'
+                    ? 'bg-sky-600 text-white font-semibold'
                     : step > s
-                      ? 'bg-zinc-200 dark:bg-zinc-800 text-amber-500'
+                      ? 'bg-zinc-200 dark:bg-zinc-800 text-sky-500'
                       : 'bg-zinc-100 dark:bg-zinc-800/50 text-zinc-500'
                 }`}
               >
@@ -97,7 +97,7 @@ export const WorkflowModal: React.FC = () => {
                 disabled={isRecommending}
                 className="w-full py-2.5 px-4 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-sm font-medium flex items-center justify-center gap-2"
               >
-                <Sparkles className="w-4 h-4 text-amber-500" />
+                <Sparkles className="w-4 h-4 text-sky-500" />
                 {isRecommending ? 'Analyzing Photo...' : 'Analyze Photo & Recommend 5 Presets'}
               </button>
               {recommendations.length > 0 && (
@@ -109,13 +109,13 @@ export const WorkflowModal: React.FC = () => {
                       <button
                         key={p.id}
                         onClick={() => applyPreset(p.id, rec.suggestedIntensity)}
-                        className="w-full text-left px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/70 hover:border-amber-500 border border-transparent text-xs flex items-center justify-between"
+                        className="w-full text-left px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/70 hover:border-sky-500 border border-transparent text-xs flex items-center justify-between"
                       >
                         <div>
                           <div className="font-medium text-zinc-900 dark:text-zinc-100">{p.name}</div>
                           <div className="text-zinc-500">{rec.reason}</div>
                         </div>
-                        <span className="text-amber-500 font-medium">Apply</span>
+                        <span className="text-sky-500 font-medium">Apply</span>
                       </button>
                     );
                   })}
@@ -136,7 +136,7 @@ export const WorkflowModal: React.FC = () => {
                     onClick={() => applyPreset(p.id, 85)}
                     className={`p-3 rounded-xl text-left border transition-colors ${
                       activeDoc?.activePresetId === p.id
-                        ? 'border-amber-500 bg-amber-500/10'
+                        ? 'border-sky-500 bg-sky-500/10'
                         : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800/50 hover:border-zinc-400'
                     }`}
                   >
@@ -170,7 +170,7 @@ export const WorkflowModal: React.FC = () => {
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-zinc-600 dark:text-zinc-400">Preset Intensity</span>
-                  <span className="font-mono-nums text-amber-500">{activeDoc?.presetIntensity ?? 100}%</span>
+                  <span className="font-mono-nums text-sky-500">{activeDoc?.presetIntensity ?? 100}%</span>
                 </div>
                 <input
                   type="range"
@@ -187,7 +187,7 @@ export const WorkflowModal: React.FC = () => {
                   onClick={() => runAutoEnhance('natural')}
                   className="flex-1 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-xs font-medium flex items-center justify-center gap-1.5"
                 >
-                  <Wand2 className="w-3.5 h-3.5 text-amber-500" /> Smart Auto Balance
+                  <Wand2 className="w-3.5 h-3.5 text-sky-500" /> Smart Auto Balance
                 </button>
                 {workflowModalType === 'product' && (
                   <button
@@ -203,7 +203,7 @@ export const WorkflowModal: React.FC = () => {
 
           {step === 4 && (
             <div className="space-y-3 text-center py-3">
-              <div className="w-11 h-11 rounded-full bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
+              <div className="w-11 h-11 rounded-full bg-sky-500/15 text-sky-500 flex items-center justify-center mx-auto">
                 <Check className="w-5 h-5" />
               </div>
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -217,7 +217,7 @@ export const WorkflowModal: React.FC = () => {
                   setWorkflowModalType(null);
                   setExportModalOpen(true);
                 }}
-                className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold"
+                className="px-5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
               >
                 Open Export Studio
               </button>
@@ -236,7 +236,7 @@ export const WorkflowModal: React.FC = () => {
           {step < 4 ? (
             <button
               onClick={() => setStep((s) => Math.min(4, s + 1))}
-              className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-1"
+              className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
             >
               Next <ChevronRight className="w-3.5 h-3.5" />
             </button>

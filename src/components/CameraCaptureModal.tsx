@@ -333,7 +333,7 @@ export const CameraCaptureModal: React.FC = () => {
         {/* Top Bar */}
         <div className="px-4 py-3 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Camera className="w-4 h-4 text-amber-500" />
+            <Camera className="w-4 h-4 text-sky-500" />
             <h2 className="text-sm font-display font-semibold">Studio Viewfinder</h2>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -377,7 +377,7 @@ export const CameraCaptureModal: React.FC = () => {
               onClick={() => setShowGrid((g) => !g)}
               title="Toggle Rule-of-Thirds Grid"
               className={`p-1.5 rounded-lg transition-colors ${
-                showGrid ? 'bg-amber-500/20 text-amber-400' : 'text-zinc-400 hover:bg-zinc-800'
+                showGrid ? 'bg-sky-500/20 text-sky-400' : 'text-zinc-400 hover:bg-zinc-800'
               }`}
             >
               <Grid3X3 className="w-4 h-4" />
@@ -429,7 +429,7 @@ export const CameraCaptureModal: React.FC = () => {
           {aspectGuide !== 'free' && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div
-                className="border-2 border-amber-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+                className="border-2 border-sky-400/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
                 style={{
                   aspectRatio:
                     aspectGuide === '3:2' ? '3 / 2' : aspectGuide === '4:5' ? '4 / 5' : '16 / 9',
@@ -439,7 +439,7 @@ export const CameraCaptureModal: React.FC = () => {
                   maxWidth: '92%',
                 }}
               >
-                <span className="m-1.5 inline-block px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono-nums text-amber-300">
+                <span className="m-1.5 inline-block px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono-nums text-sky-300">
                   {aspectGuide}
                 </span>
               </div>
@@ -457,7 +457,7 @@ export const CameraCaptureModal: React.FC = () => {
 
           {errorMessage && (
             <div className="absolute inset-0 bg-zinc-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-2xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
                 <Camera className="w-6 h-6" />
               </div>
               <p className="text-xs sm:text-sm text-zinc-300 max-w-sm leading-relaxed">
@@ -466,7 +466,7 @@ export const CameraCaptureModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => fallbackInputRef.current?.click()}
-                className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold flex items-center gap-2"
+                className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-2"
               >
                 <Upload className="w-4 h-4" />
                 Open Device Camera / Select Photo
@@ -491,7 +491,7 @@ export const CameraCaptureModal: React.FC = () => {
               disabled={!isReady || isCapturing}
               onClick={handleCaptureFrame}
               aria-label="Capture Photo"
-              className="w-14 h-14 rounded-full border-4 border-white/80 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 transition-transform active:scale-95 flex items-center justify-center shadow-lg"
+              className="w-14 h-14 rounded-full border-4 border-white/80 bg-sky-500 hover:bg-sky-400 disabled:opacity-40 transition-transform active:scale-95 flex items-center justify-center shadow-lg"
             >
               <Camera className="w-5 h-5 text-zinc-950" />
             </button>

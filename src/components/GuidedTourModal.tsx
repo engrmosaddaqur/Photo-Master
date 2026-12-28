@@ -136,7 +136,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({ open, onClose 
       >
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-amber-400" />
+            <BookOpen className="w-4 h-4 text-sky-400" />
             <h2 className="text-sm font-semibold">Interactive Guided Lessons</h2>
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
               Offline • Bundled Samples
@@ -177,7 +177,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({ open, onClose 
                     )}
                   </div>
                   <p className="text-[10px] text-zinc-400 mt-0.5">{lesson.subtitle}</p>
-                  <span className="inline-block mt-1 text-[9px] uppercase tracking-wider text-amber-400/90">
+                  <span className="inline-block mt-1 text-[9px] uppercase tracking-wider text-sky-400/90">
                     {lesson.duration}
                   </span>
                 </button>
@@ -187,7 +187,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({ open, onClose 
 
           <div className="md:col-span-7 p-4 flex flex-col justify-between gap-4">
             <div>
-              <div className="flex items-center gap-1.5 text-amber-400 text-[11px] font-medium mb-1">
+              <div className="flex items-center gap-1.5 text-sky-400 text-[11px] font-medium mb-1">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Step-by-Step Workflow</span>
               </div>

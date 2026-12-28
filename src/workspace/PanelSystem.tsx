@@ -7,6 +7,7 @@ import {
   FolderPlus,
   Lock,
   Minus,
+  Monitor,
   MoreHorizontal,
   MoveHorizontal,
   PanelBottom,
@@ -40,6 +41,8 @@ import {
   getWPanelLabel,
 } from './workspaceEngine';
 import { renderStudioPanel } from './studioPanels';
+import { CanvasErrorBoundary } from '../components/CanvasErrorBoundary';
+import { popOutPanelToSecondaryWindow } from '../services/multiWindowManager';
 
 export interface ActivePanelDrag {
   sourceId: RightPanelTab;
@@ -190,7 +193,7 @@ export const PanelHeaderControls: React.FC<PanelHeaderMenuProps> = ({
             e.stopPropagation();
             onUpdatePanel(panel.id, { locked: false });
           }}
-          className="p-0.5 rounded-xs text-amber-400 hover:bg-amber-500/20"
+          className="p-0.5 rounded-xs text-sky-400 hover:bg-sky-500/20"
         >
           <Lock className="w-3 h-3" />
         </button>
@@ -261,7 +264,7 @@ export const PanelHeaderControls: React.FC<PanelHeaderMenuProps> = ({
               >
           <div className="px-2 py-1 border-b border-[var(--ws-border)] flex items-center justify-between mb-1">
             <span className="font-semibold truncate">{label}</span>
-            {panel.locked && <span className="text-[10px] font-medium text-amber-400">Locked</span>}
+            {panel.locked && <span className="text-[10px] font-medium text-sky-400">Locked</span>}
           </div>
 
           {/* 2. Auto Hide */}
@@ -370,6 +373,32 @@ export const PanelHeaderControls: React.FC<PanelHeaderMenuProps> = ({
           >
             <ExternalLink className="w-3 h-3" />
             <span>Float Panel</span>
+          </button>
+
+          {/* 6b. Pop Out to Monitor (Native Tauri window or safe in-app float) */}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={panel.locked}
+            onClick={() => {
+              void popOutPanelToSecondaryWindow({
+                panelId: panel.id,
+                title: getWPanelLabel(panel.id),
+                x: panel.floatingX,
+                y: panel.floatingY,
+                width: panel.floatingW,
+                height: panel.floatingH,
+              }).then((result) => {
+                if (result === 'in-app-floating' && panel.zone !== 'floating') {
+                  onMovePanel(panel.id, 'floating', 'primary');
+                }
+              });
+              setMenuOpen(false);
+            }}
+            className="w-full px-2 py-1 rounded-xs flex items-center gap-2 hover:bg-sky-500 hover:text-white disabled:opacity-35 transition-colors"
+          >
+            <Monitor className="w-3 h-3" />
+            <span>Pop Out to Monitor</span>
           </button>
 
           {/* 7. Tab Group */}
@@ -744,7 +773,27 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
             panel.locked ? 'cursor-default' : 'cursor-move'
           }`}
         >
-          <div className="flex-1 flex items-center gap-0.5 overflow-x-auto min-w-0">
+          <div
+            role="tablist"
+            aria-label={`${sideLabel} ${slot} panels`}
+            onKeyDown={(e) => {
+              const currentIdx = tabs.indexOf(activeId);
+              if (currentIdx === -1 || tabs.length < 2) return;
+              let nextIdx = -1;
+              if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = tabs.length - 1;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                const nextId = tabs[nextIdx];
+                onSelectTab(side, slot, nextId);
+                const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                buttons[nextIdx]?.focus();
+              }
+            }}
+            className="flex-1 flex items-center gap-0.5 overflow-x-auto min-w-0"
+          >
             {tabs.map((tabId) => {
               const isActive = tabId === activeId;
               const tabPanel = panels[tabId];
@@ -752,6 +801,9 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
                 <button
                   key={tabId}
                   type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
                   draggable={!tabPanel?.locked}
                   onDragStart={(e) => {
                     if (tabPanel?.locked) return;
@@ -770,10 +822,10 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
                     setDragOverSlot(null);
                   }}
                   onClick={() => onSelectTab(side, slot, tabId)}
-                  className={`px-2 py-1 text-[11px] font-medium rounded-xs whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-2.5 py-0.5 text-[11px] font-medium rounded-md whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 border ${
                     isActive
-                      ? 'bg-[var(--ws-surface)] text-[var(--ws-text)] shadow-xs'
-                      : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)]'
+                      ? 'bg-[var(--ws-surface)] border-[var(--ws-border-strong)] text-[var(--ws-text)] font-semibold shadow-xs'
+                      : 'border-transparent text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:border-[var(--ws-border)]'
                   }`}
                 >
                   {getWPanelLabel(tabId)}
@@ -819,7 +871,9 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
               transition={isResizing ? INSTANT_TRANSITION : BODY_SPRING}
               className="flex-1 min-h-0 overflow-auto"
             >
-              {renderStudioPanel(activeId)}
+              <CanvasErrorBoundary compact label={getWPanelLabel(activeId)}>
+                {renderStudioPanel(activeId)}
+              </CanvasErrorBoundary>
             </motion.div>
           ) : (
             <motion.div
@@ -856,7 +910,7 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
       }
       className={`${isHorizDock ? 'h-1 w-full' : 'w-1'} shrink-0 transition-colors ${
         dockLocked
-          ? 'cursor-not-allowed bg-amber-500/20'
+          ? 'cursor-not-allowed bg-sky-500/20'
           : isHorizDock
             ? 'cursor-row-resize bg-transparent hover:bg-sky-500/70'
             : 'cursor-col-resize bg-transparent hover:bg-sky-500/70'
@@ -982,7 +1036,9 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
                       transition={isResizing ? INSTANT_TRANSITION : BODY_SPRING}
                       className="flex-1 min-h-0 overflow-auto"
                     >
-                      {renderStudioPanel(id)}
+                      <CanvasErrorBoundary compact label={getWPanelLabel(id)}>
+                        {renderStudioPanel(id)}
+                      </CanvasErrorBoundary>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -1002,7 +1058,7 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
                   title="Drag to resize panels (Double-click to equalize)"
                   className={`h-1 w-full shrink-0 transition-colors ${
                     p.locked || panels[nextId]?.locked
-                      ? 'cursor-not-allowed bg-amber-500/25'
+                      ? 'cursor-not-allowed bg-sky-500/25'
                       : 'cursor-row-resize bg-[var(--ws-border)] hover:bg-sky-500'
                   }`}
                 />
@@ -1068,7 +1124,7 @@ export const DockPanelRegion: React.FC<DockPanelRegionProps> = ({
               dock.splitDirection === 'vertical' ? 'h-1 w-full' : 'w-1 h-full'
             } ${
               primaryPanel?.locked || secondaryPanel?.locked
-                ? 'cursor-not-allowed bg-amber-500/25'
+                ? 'cursor-not-allowed bg-sky-500/25'
                 : dock.splitDirection === 'vertical'
                   ? 'cursor-row-resize bg-[var(--ws-border)] hover:bg-sky-500'
                   : 'cursor-col-resize bg-[var(--ws-border)] hover:bg-sky-500'
@@ -1362,7 +1418,9 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
             transition={isInteracting ? INSTANT_TRANSITION : BODY_SPRING}
             className="flex-1 min-h-0 overflow-auto relative"
           >
-            {renderStudioPanel(panel.id)}
+            <CanvasErrorBoundary compact label={label}>
+              {renderStudioPanel(panel.id)}
+            </CanvasErrorBoundary>
             <div
               role="separator"
               aria-label={`Resize ${label}`}
@@ -1370,7 +1428,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = ({
               title={panel.locked ? 'Position Locked — unlock to resize' : 'Drag corner to resize'}
               className={`absolute bottom-0 right-0 w-4 h-4 flex items-end justify-end p-0.5 ${
                 panel.locked
-                  ? 'cursor-not-allowed text-amber-500/60'
+                  ? 'cursor-not-allowed text-sky-500/60'
                   : 'cursor-nwse-resize text-[var(--ws-muted)] hover:text-sky-400'
               }`}
             >

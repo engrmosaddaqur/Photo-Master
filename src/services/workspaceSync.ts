@@ -73,3 +73,59 @@ export function parseWorkspaceSyncPackage(rawJson: string): WorkspaceSyncPackage
     projects: Array.isArray(parsed.projects) ? parsed.projects : [],
   };
 }
+
+/**
+ * Lightweight deterministic FNV-1a checksum for verifying backup/sync integrity.
+ */
+export function computeSyncChecksum(serialized: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < serialized.length; i++) {
+    hash ^= serialized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function mergeByIdWithTimestamp<T extends { id: string; updatedAt?: number }>(
+  local: T[],
+  incoming: T[]
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of local) map.set(item.id, item);
+  for (const item of incoming) {
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+    } else if ((item.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Conflict-safe merge for combining a local workspace state with an imported
+ * `.pmsync` or future cloud-synced package without losing custom items or newer documents.
+ */
+export function mergeWorkspaceSyncPackages(
+  local: WorkspaceSyncPackage,
+  incoming: WorkspaceSyncPackage
+): WorkspaceSyncPackage {
+  const localTs = Date.parse(local.exportedAt) || 0;
+  const incomingTs = Date.parse(incoming.exportedAt) || 0;
+  return {
+    format: 'PHOTO_MASTER_SYNC',
+    version: '1.0',
+    exportedAt: new Date(Math.max(localTs, incomingTs, Date.now())).toISOString(),
+    deviceLabel: incomingTs >= localTs ? incoming.deviceLabel : local.deviceLabel,
+    settings: incomingTs >= localTs ? incoming.settings : local.settings,
+    customPresets: mergeByIdWithTimestamp(local.customPresets, incoming.customPresets),
+    customBrushes: mergeByIdWithTimestamp(local.customBrushes, incoming.customBrushes),
+    customActionMacros: mergeByIdWithTimestamp(
+      local.customActionMacros,
+      incoming.customActionMacros
+    ),
+    projects: mergeByIdWithTimestamp(local.projects, incoming.projects),
+  };
+}
+

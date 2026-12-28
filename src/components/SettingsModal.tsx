@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { RecoveryBackupsSection } from './RecoveryBackupsSection';
 import {
   AppLanguage,
   PressureCurveMode,
@@ -115,7 +116,7 @@ export const SettingsModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center">
               <Settings className="w-4 h-4" />
             </div>
             <div>
@@ -142,7 +143,7 @@ export const SettingsModal: React.FC = () => {
                 <div className="font-semibold text-sm">Appearance</div>
                 <div className="text-[11px] text-zinc-500">
                   Active look:{' '}
-                  <span className="text-amber-500 font-medium capitalize">{resolvedTheme}</span>
+                  <span className="text-sky-500 font-medium capitalize">{resolvedTheme}</span>
                   {isSystemTheme && ` (OS prefers ${systemPrefersDark ? 'Dark' : 'Light'})`}
                 </div>
               </div>
@@ -150,7 +151,7 @@ export const SettingsModal: React.FC = () => {
 
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 cursor-pointer">
               <div className="flex items-center gap-2.5">
-                <Laptop className="w-4 h-4 text-amber-500 shrink-0" />
+                <Laptop className="w-4 h-4 text-sky-500 shrink-0" />
                 <div>
                   <div className="font-semibold">System Theme</div>
                   <div className="text-[11px] text-zinc-500">
@@ -164,7 +165,7 @@ export const SettingsModal: React.FC = () => {
                 aria-checked={isSystemTheme}
                 onClick={() => setThemeMode(isSystemTheme ? resolvedTheme : 'system')}
                 className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
-                  isSystemTheme ? 'bg-amber-500' : 'bg-zinc-300 dark:bg-zinc-700'
+                  isSystemTheme ? 'bg-sky-500' : 'bg-zinc-300 dark:bg-zinc-700'
                 }`}
               >
                 <span
@@ -180,7 +181,7 @@ export const SettingsModal: React.FC = () => {
                 [
                   { id: 'light', label: 'Light Pro', icon: <Sun className="w-4 h-4" /> },
                   { id: 'dark', label: 'Dark Pro', icon: <Moon className="w-4 h-4" /> },
-                  { id: 'midnight', label: 'Midnight Blue', icon: <Sparkles className="w-4 h-4 text-cyan-400" /> },
+                  { id: 'midnight', label: 'CAD Blueprint', icon: <Sparkles className="w-4 h-4 text-sky-400" /> },
                   { id: 'system', label: 'System Default', icon: <Laptop className="w-4 h-4" /> },
                 ] as Array<{ id: ThemeMode; label: string; icon: React.ReactNode }>
               ).map((opt) => {
@@ -190,11 +191,11 @@ export const SettingsModal: React.FC = () => {
                     key={opt.id}
                     type="button"
                     onClick={() => setThemeMode(opt.id)}
-                    className={`py-2.5 px-2 rounded-xl border flex flex-col items-center gap-1.5 font-medium transition-colors ${
+                    className={`py-2.5 px-2 rounded-md border flex flex-col items-center gap-1.5 font-medium transition-colors ${
                       active
                         ? opt.id === 'midnight'
-                          ? 'border-cyan-400 bg-cyan-500/15 text-cyan-300 font-semibold'
-                          : 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
+                          ? 'border-sky-400 bg-sky-500/18 text-sky-300 font-semibold'
+                          : 'border-sky-500 bg-sky-500/12 text-sky-500 font-semibold'
                         : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/40 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400'
                     }`}
                   >
@@ -209,7 +210,7 @@ export const SettingsModal: React.FC = () => {
           {/* Language & RTL */}
           <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
             <div className="flex items-center gap-2 font-semibold text-sm">
-              <Globe className="w-4 h-4 text-amber-500" />
+              <Globe className="w-4 h-4 text-sky-500" />
               <span>Studio Language & Script Direction</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -220,7 +221,7 @@ export const SettingsModal: React.FC = () => {
                   onClick={() => setLanguage(opt.id as AppLanguage)}
                   className={`py-2 px-2.5 rounded-xl border flex items-center justify-between font-medium ${
                     language === opt.id
-                      ? 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
+                      ? 'border-sky-500 bg-sky-500/12 text-sky-500 font-semibold'
                       : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400'
                   }`}
                 >
@@ -234,7 +235,7 @@ export const SettingsModal: React.FC = () => {
           {/* GPU Acceleration & Stylus Curve */}
           <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-3">
             <div className="flex items-center gap-2 font-semibold text-sm">
-              <Cpu className="w-4 h-4 text-amber-500" />
+              <Cpu className="w-4 h-4 text-sky-500" />
               <span>Graphics & Stylus Engine</span>
             </div>
             <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 cursor-pointer">
@@ -251,7 +252,7 @@ export const SettingsModal: React.FC = () => {
                 aria-label="WebGL2 GPU Shader Pipeline"
                 checked={gpuAccelerationEnabled}
                 onChange={(e) => setGpuAccelerationEnabled(e.target.checked)}
-                className="accent-amber-500 w-4 h-4"
+                className="accent-sky-500 w-4 h-4"
               />
             </label>
 
@@ -273,7 +274,7 @@ export const SettingsModal: React.FC = () => {
                   setWebGpuPreferred(next);
                   setWebGpuEnabled(next);
                 }}
-                className="accent-amber-500 w-4 h-4"
+                className="accent-sky-500 w-4 h-4"
               />
             </label>
 
@@ -296,7 +297,7 @@ export const SettingsModal: React.FC = () => {
                     onClick={() => setPressureCurve(id)}
                     className={`py-1.5 px-2 rounded-lg border font-medium ${
                       pressureCurve === id
-                        ? 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
+                        ? 'border-sky-500 bg-sky-500/12 text-sky-500 font-semibold'
                         : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300'
                     }`}
                   >
@@ -324,7 +325,7 @@ export const SettingsModal: React.FC = () => {
                   onClick={() => setPlatformMode(m.id)}
                   className={`py-2 px-2 rounded-xl border flex items-center justify-center gap-1.5 font-medium transition-colors ${
                     platformMode === m.id
-                      ? 'border-amber-500 bg-amber-500/12 text-amber-500 font-semibold'
+                      ? 'border-sky-500 bg-sky-500/12 text-sky-500 font-semibold'
                       : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:border-zinc-400'
                   }`}
                 >
@@ -341,7 +342,7 @@ export const SettingsModal: React.FC = () => {
                   type="checkbox"
                   checked={showLeftToolbar}
                   onChange={(e) => setShowLeftToolbar(e.target.checked)}
-                  className="accent-amber-500"
+                  className="accent-sky-500"
                 />
               </label>
               <label className="flex items-center justify-between p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 cursor-pointer">
@@ -350,7 +351,7 @@ export const SettingsModal: React.FC = () => {
                   type="checkbox"
                   checked={showBottomFilmstrip}
                   onChange={(e) => setShowBottomFilmstrip(e.target.checked)}
-                  className="accent-amber-500"
+                  className="accent-sky-500"
                 />
               </label>
             </div>
@@ -359,7 +360,7 @@ export const SettingsModal: React.FC = () => {
           {/* Cross-Device Portable Workspace Sync */}
           <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
             <div className="flex items-center gap-2 font-semibold text-sm">
-              <RefreshCw className="w-4 h-4 text-amber-500" />
+              <RefreshCw className="w-4 h-4 text-sky-500" />
               <span>Cross-Device Workspace Sync (.pmsync)</span>
             </div>
             <p className="text-[11px] text-zinc-500">
@@ -369,14 +370,14 @@ export const SettingsModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportSync}
-                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
+                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> Export .pmsync
               </button>
               <button
                 type="button"
                 onClick={() => syncImportRef.current?.click()}
-                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
+                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" /> Import .pmsync
               </button>
@@ -401,7 +402,7 @@ export const SettingsModal: React.FC = () => {
                 setSettingsModalOpen(false);
                 setShortcutsModalOpen(true);
               }}
-              className="text-zinc-500 hover:text-amber-500 flex items-center gap-1.5 font-medium"
+              className="text-zinc-500 hover:text-sky-500 flex items-center gap-1.5 font-medium"
             >
               <Keyboard className="w-3.5 h-3.5" /> View Keyboard Shortcuts (?)
             </button>
@@ -410,7 +411,7 @@ export const SettingsModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSettingsModalOpen(false)}
-                className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
+                className="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold"
               >
                 Done
               </button>
@@ -423,6 +424,7 @@ export const SettingsModal: React.FC = () => {
 };
 
 const DiagnosticsBenchmarkSection: React.FC = () => {
+  const { restoreRecoveryCheckpoint } = useEditor();
   const [report, setReport] = React.useState<BenchmarkReport | null>(null);
   const workerStats = getCompositorWorkerStats();
   const binStats = getBinaryHistoryStats();
@@ -476,6 +478,7 @@ const DiagnosticsBenchmarkSection: React.FC = () => {
           </div>
         </div>
       )}
+      <RecoveryBackupsSection onRestoreCheckpoint={restoreRecoveryCheckpoint} />
     </div>
   );
 };

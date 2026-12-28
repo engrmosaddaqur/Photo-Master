@@ -609,7 +609,7 @@ export const DevPipelineModal: React.FC<{
                     type="checkbox"
                     checked={showGamutWarning}
                     onChange={(e) => setShowGamutWarning(e.target.checked)}
-                    className="accent-amber-500"
+                    className="accent-sky-500"
                   />
                   Gamut Warning
                 </label>

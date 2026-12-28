@@ -194,7 +194,7 @@ export const ToolbarHandle: React.FC<ToolbarHandleProps> = ({
           aria-hidden="true"
         >
           {config.locked ? (
-            <Lock className="w-2.5 h-2.5 text-amber-500" />
+            <Lock className="w-2.5 h-2.5 text-sky-500" />
           ) : (
             <span
               data-grip-line="true"
@@ -339,7 +339,7 @@ export const ToolbarHandle: React.FC<ToolbarHandleProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 {config.locked ? (
-                  <Unlock className="w-3 h-3 text-amber-400" />
+                  <Unlock className="w-3 h-3 text-sky-400" />
                 ) : (
                   <Lock className="w-3 h-3 text-[var(--ps-panel-muted)]" />
                 )}
@@ -488,7 +488,7 @@ export const ToolbarManagerModal: React.FC<ToolbarManagerModalProps> = ({
                     title={cfg.locked ? `Unlock ${meta.label}` : `Lock ${meta.label}`}
                     className={`px-2 py-1 rounded-xs border text-[10px] font-medium flex items-center gap-1 transition-colors ${
                       cfg.locked
-                        ? 'bg-amber-500/20 border-amber-500/60 text-amber-400'
+                        ? 'bg-sky-500/20 border-sky-500/60 text-sky-400'
                         : 'border-[var(--ps-panel-border)] text-[var(--ps-panel-muted)] hover:text-white'
                     }`}
                   >
@@ -575,7 +575,7 @@ export const ToolbarManagerModal: React.FC<ToolbarManagerModalProps> = ({
               title="Lock or Unlock All Toolbars (Alt+Shift+L)"
               className="px-2.5 py-1 rounded-xs border border-[var(--ps-panel-border)] hover:bg-white/10 text-[11px] flex items-center gap-1.5 text-[var(--ps-panel-text)]"
             >
-              {allLocked ? <Unlock className="w-3.5 h-3.5 text-amber-400" /> : <Lock className="w-3.5 h-3.5" />}
+              {allLocked ? <Unlock className="w-3.5 h-3.5 text-sky-400" /> : <Lock className="w-3.5 h-3.5" />}
               <span>{allLocked ? 'Unlock All' : 'Lock All'}</span>
             </button>
             <button
