@@ -44,7 +44,8 @@ export const NumericStepperInput: React.FC<NumericStepperInputProps> = ({
 
   useEffect(() => {
     if (!editing) {
-      setDraft(String(value));
+      const next = String(value);
+      setDraft((prev) => (prev === next ? prev : next));
     }
   }, [value, editing]);
 

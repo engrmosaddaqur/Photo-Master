@@ -266,7 +266,16 @@ export const DesktopWorkspace: React.FC = () => {
         dpr: window.devicePixelRatio || 1,
         isExtended: Boolean((window.screen as unknown as { isExtended?: boolean })?.isExtended),
       };
-      setScreenInfo(next);
+      setScreenInfo((prev) =>
+        prev.viewportW === next.viewportW &&
+        prev.viewportH === next.viewportH &&
+        prev.availW === next.availW &&
+        prev.availH === next.availH &&
+        prev.dpr === next.dpr &&
+        prev.isExtended === next.isExtended
+          ? prev
+          : next
+      );
       try {
         window.localStorage.setItem(
           'photomaster_window_state_v1',
@@ -784,14 +793,15 @@ export const DesktopWorkspace: React.FC = () => {
     </button>
   );
 
-  const isPresentation = layoutViewMode === 'presentation';
+  const isPresentation = layoutViewMode === 'presentation' || ed.screenMode === 'fullscreen';
+  const isFullscreenMenus = !isPresentation && ed.screenMode === 'fullscreen-menus';
   const showStartup = !isPresentation && (!activeDoc || ed.showHomeScreen);
 
   return (
     <MotionConfig reducedMotion="user">
     <div className="h-[100dvh] w-full max-w-[100vw] overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
-      {/* 1. TITLE BAR (fit-to-screen; collapses labels to icons on smaller viewports) */}
-      {!isPresentation && (
+      {/* 1. TITLE BAR (fit-to-screen; hidden in fullscreen-menus and presentation mode) */}
+      {!isPresentation && !isFullscreenMenus && (
         <header className="h-10 px-2 sm:px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 shrink-0 z-[65] overflow-hidden">
           {/* Left: Brand & Active Document Status */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
@@ -1547,9 +1557,11 @@ export const DesktopWorkspace: React.FC = () => {
                   <CanvasErrorBoundary compact label="Canvas Stage">
                     <CanvasStage
                       isFullScreen={isPresentation}
-                      onToggleFullScreen={() =>
-                        setLayoutViewMode((m) => (m === 'presentation' ? 'model' : 'presentation'))
-                      }
+                      onToggleFullScreen={() => {
+                        const entering = !isPresentation;
+                        setLayoutViewMode(entering ? 'presentation' : 'model');
+                        ed.setScreenMode(entering ? 'fullscreen' : 'standard');
+                      }}
                     />
                   </CanvasErrorBoundary>
                 )}
@@ -1640,7 +1652,10 @@ export const DesktopWorkspace: React.FC = () => {
                     exit={{ opacity: 0, y: -8, scale: 0.95 }}
                     whileTap={{ scale: 0.94 }}
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    onClick={() => setLayoutViewMode('model')}
+                    onClick={() => {
+                      setLayoutViewMode('model');
+                      ed.setScreenMode('standard');
+                    }}
                     className="fixed top-3 right-3 z-[220] px-3 py-1.5 rounded-md bg-[var(--ws-menu)]/90 border border-[var(--ws-border-strong)] text-xs font-medium text-[var(--ws-text)] shadow-xl hover:bg-sky-500 hover:text-white flex items-center gap-1.5"
                   >
                     <Minimize2 className="w-3.5 h-3.5" />

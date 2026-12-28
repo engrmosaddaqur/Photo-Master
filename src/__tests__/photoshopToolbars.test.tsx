@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, expect, it, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EditorProvider, useEditor } from '../state/EditorContext';
 import { ToolId } from '../types/editor';
 import {
   ALL_PHOTOSHOP_TOOL_ITEMS,
   PHOTOSHOP_TOOL_SLOTS,
+  TOOL_HIDDEN_SLOTS_KEY,
+  TOOL_SLOT_SELECTIONS_KEY,
   findToolSlotMatch,
+  getNextToolInSlot,
 } from '../workspace/photoshopToolCatalog';
+import { resolveKeyboardShortcut } from '../components/GlobalShortcuts';
 import {
   W_TOOLBAR_META,
   W_TOOLBAR_ORDER,
@@ -95,6 +99,10 @@ const TestToolbarsHarness: React.FC = () => {
       <span data-testid="active-tool">{ed.activeTool}</span>
       <span data-testid="dodge-burn-mode">{ed.dodgeBurnMode}</span>
       <span data-testid="two-col">{String(ed.twoColumnToolbar)}</span>
+      <span data-testid="fg-color">{ed.brushColor}</span>
+      <span data-testid="bg-color">{ed.backgroundColor}</span>
+      <span data-testid="quick-mask">{String(ed.quickMaskMode)}</span>
+      <span data-testid="screen-mode">{ed.screenMode}</span>
       <StudioToolbarRenderer
         state={{ ...ws.toolbars.tools, visible: true }}
         onUpdate={() => {}}
@@ -126,6 +134,7 @@ const TestToolbarsHarness: React.FC = () => {
 
 describe('Universal Adobe Photoshop Toolbars & 63-Tool Flyout Palette', () => {
   beforeEach(() => {
+    cleanup();
     window.localStorage.clear();
   });
 
@@ -214,5 +223,68 @@ describe('Universal Adobe Photoshop Toolbars & 63-Tool Flyout Palette', () => {
     // Switch to Vertical Type Tool from Type & Vector toolbar
     fireEvent.click(screen.getByRole('button', { name: 'Vertical Type Tool' }));
     expect(screen.getByTestId('active-tool').textContent).toBe('vertical-text');
+  });
+
+  it('supports Photoshop bottom wells (FG/BG swatches, Default/Swap, Quick Mask, Screen Mode), Edit Toolbar persistence, and Shift+key group cycling', () => {
+    // Sub-tool cycling helper & shortcuts
+    expect(getNextToolInSlot('dodge-burn', 'dodge-burn', 'dodge')?.dodgeBurnMode).toBe('burn');
+    expect(getNextToolInSlot('dodge-burn', 'dodge-burn', 'burn')?.dodgeBurnMode).toBe('sponge');
+    expect(getNextToolInSlot('dodge-burn', 'dodge-burn', 'sponge')?.dodgeBurnMode).toBe('dodge');
+    expect(
+      resolveKeyboardShortcut({ key: 'O', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'cycle-tool-slot', cycleSlotId: 'dodge-burn' });
+    expect(
+      resolveKeyboardShortcut({ key: 'B', ctrlKey: false, metaKey: false, shiftKey: true, altKey: false })
+    ).toEqual({ handled: true, action: 'cycle-tool-slot', cycleSlotId: 'brush' });
+
+    render(
+      <EditorProvider>
+        <TestToolbarsHarness />
+      </EditorProvider>
+    );
+
+    // Persisted slot selection updates when choosing Burn Tool via flyout
+    fireEvent.click(screen.getByRole('button', { name: 'Dodge, Burn & Sponge Flyout' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Burn Tool/i }));
+    const savedSelections = JSON.parse(window.localStorage.getItem(TOOL_SLOT_SELECTIONS_KEY) ?? '{}');
+    expect(savedSelections['dodge-burn']).toBe('burn');
+
+    // Foreground/Background Default (D) and Swap (X) controls
+    fireEvent.click(screen.getByRole('button', { name: 'Default Foreground and Background Colors (D)' }));
+    const defaultFg = screen.getByTestId('fg-color').textContent;
+    const defaultBg = screen.getByTestId('bg-color').textContent;
+    expect(defaultFg).not.toBe(defaultBg);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch Foreground and Background Colors (X)' }));
+    expect(screen.getByTestId('fg-color').textContent).toBe(defaultBg);
+    expect(screen.getByTestId('bg-color').textContent).toBe(defaultFg);
+
+    // Quick Mask Mode toggle (Q)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit in Quick Mask Mode (Q)' }));
+    expect(screen.getByTestId('quick-mask').textContent).toBe('true');
+
+    // Screen Mode cycle (Standard -> Fullscreen w/ Menus -> Fullscreen -> Standard)
+    const screenBtn = screen.getByRole('button', { name: 'Change Screen Mode' });
+    expect(screen.getByTestId('screen-mode').textContent).toBe('standard');
+    fireEvent.click(screenBtn);
+    expect(screen.getByTestId('screen-mode').textContent).toBe('fullscreen-menus');
+    fireEvent.click(screenBtn);
+    expect(screen.getByTestId('screen-mode').textContent).toBe('fullscreen');
+    fireEvent.click(screenBtn);
+    expect(screen.getByTestId('screen-mode').textContent).toBe('standard');
+
+    // Edit Toolbar customization dialog: hide a tool slot, persist, then reset
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Toolbar' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit Toolbar' });
+    expect(dialog).toBeTruthy();
+    const checkboxes = dialog.querySelectorAll('input[type="checkbox"]');
+    expect(checkboxes.length).toBe(20);
+    fireEvent.click(checkboxes[0]); // hide Move & Artboard slot
+    const hiddenSaved = JSON.parse(window.localStorage.getItem(TOOL_HIDDEN_SLOTS_KEY) ?? '[]');
+    expect(hiddenSaved).toContain('move');
+    expect(document.querySelector('[data-tool-slot="move"]')).toBeNull();
+
+    // Reset restores all slots
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(document.querySelector('[data-tool-slot="move"]')).toBeTruthy();
   });
 });

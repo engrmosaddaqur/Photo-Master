@@ -24,6 +24,7 @@ import {
   Eraser,
   ExternalLink,
   EyeOff,
+  FileDown,
   FilePlus2,
   Fingerprint,
   Flame,
@@ -40,6 +41,7 @@ import {
   Maximize2,
   MessageSquare,
   Minus,
+  MoreHorizontal,
   MousePointer2,
   Move,
   PaintBucket,
@@ -122,6 +124,10 @@ import {
   PhotoshopToolSlot,
   findToolSlotMatch,
   getDefaultSlotSelections,
+  loadHiddenToolSlots,
+  loadPersistedSlotSelections,
+  saveHiddenToolSlots,
+  savePersistedSlotSelections,
 } from './photoshopToolCatalog';
 import { BLEND_MODE_OPTIONS, ToolOptionsBarBody } from './ToolOptionsToolbar';
 
@@ -511,6 +517,15 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const suppressNextClickRef = useRef(false);
+  const lastDockedZoneRef = useRef<WToolbarDockedZone>(
+    isFloating ? 'left' : (state.dock as WToolbarDockedZone)
+  );
+
+  useEffect(() => {
+    if (!isFloating) {
+      lastDockedZoneRef.current = state.dock as WToolbarDockedZone;
+    }
+  }, [isFloating, state.dock]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -726,6 +741,20 @@ export const ToolbarFrame: React.FC<ToolbarFrameProps> = ({
               : `${meta.label} Options · Drag to move/dock (${meta.shortcut})`
           }
           onClick={toggleMenu}
+          onDoubleClick={(e) => {
+            if (!isFloating || state.locked) return;
+            e.stopPropagation();
+            setMenuOpen(false);
+            const targetDock = lastDockedZoneRef.current;
+            if (onMoveToTrack) {
+              onMoveToTrack(state.id, targetDock, 0, false);
+            } else {
+              onUpdate(state.id, {
+                dock: targetDock,
+                orientation: isHorizontalDock(targetDock) ? 'horizontal' : 'vertical',
+              });
+            }
+          }}
           className={`w-4 h-4 flex items-center justify-center rounded-xs transition-colors ${
             state.locked
               ? 'text-amber-400/90 hover:bg-amber-500/15'
@@ -1137,7 +1166,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
       { id: 'new', label: 'New Document', shortcut: 'Ctrl+N', icon: FilePlus2, onClick: () => ed.setNewDocModalOpen(true) },
       { id: 'open', label: 'Open File', shortcut: 'Ctrl+O', icon: FolderOpen, onClick: () => openUniversalOpenDialog() },
       { id: 'save', label: 'Save Project', shortcut: 'Ctrl+S', icon: Save, disabled: !activeDoc, onClick: () => void ed.saveCurrentProject() },
-      { id: 'save-as', label: 'Save As (.pmd)', shortcut: 'Ctrl+Shift+S', icon: FilePlus2, disabled: !activeDoc, onClick: () => openUniversalSaveDialog('pmd') },
+      { id: 'save-as', label: 'Save As (.pmd)', shortcut: 'Ctrl+Shift+S', icon: FileDown, disabled: !activeDoc, onClick: () => openUniversalSaveDialog('pmd') },
       { id: 'undo', label: 'Undo', shortcut: 'Ctrl+Z', icon: Undo2, disabled: !ed.canUndo, onClick: () => ed.undo() },
       { id: 'redo', label: 'Redo', shortcut: 'Ctrl+Shift+Z', icon: Redo2, disabled: !ed.canRedo, onClick: () => ed.redo() },
       { id: 'copy', label: 'Copy', shortcut: 'Ctrl+C', icon: ClipboardCopy, disabled: !activeDoc, onClick: () => void ed.copySelectionToClipboard() },
@@ -1247,7 +1276,7 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
         disabled: !activeDoc,
         onClick: () => {
           const parentId = ensureAnnotationLayer();
-          ed.addLayer('shape', { name: 'Arrow Markup', parentId, shapeKind: 'rectangle', width: 0.16, height: 0.025, fillColor: '#38bdf8' });
+          ed.addLayer('shape', { name: 'Arrow Markup', parentId, shapeKind: 'line', width: 0.22, height: 0.04, fillColor: 'transparent', strokeColor: '#38bdf8' });
         },
       },
       {
@@ -1481,20 +1510,21 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
           isHoriz ? 'flex-row border-l border-[var(--ws-border)] pl-1.5 ml-0.5' : 'flex-col border-t border-[var(--ws-border)] pt-1 mt-0.5 w-full'
         }`}
       >
-        {isHoriz && (
-          <select
-            aria-label="Active Layer Blend Mode"
-            value={selectedLayer.blendMode}
-            onChange={(e) => ed.updateLayerProps(selectedLayer.id, { blendMode: e.target.value as BlendMode }, true)}
-            className="h-6 px-1 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[10px] text-[var(--ws-text)] max-w-24"
-          >
-            {BLEND_MODE_OPTIONS.map((bm) => (
-              <option key={bm.value} value={bm.value}>
-                {bm.label}
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          aria-label="Active Layer Blend Mode"
+          title={`Blend Mode: ${selectedLayer.blendMode}`}
+          value={selectedLayer.blendMode}
+          onChange={(e) => ed.updateLayerProps(selectedLayer.id, { blendMode: e.target.value as BlendMode }, true)}
+          className={`h-6 px-1 rounded-xs border border-[var(--ws-border)] bg-[var(--ws-surface)] text-[10px] text-[var(--ws-text)] ${
+            isHoriz ? 'max-w-24' : 'w-[54px]'
+          }`}
+        >
+          {BLEND_MODE_OPTIONS.map((bm) => (
+            <option key={bm.value} value={bm.value}>
+              {bm.label}
+            </option>
+          ))}
+        </select>
         <div className={`flex items-center gap-1 text-[10px] text-[var(--ws-muted)] ${isHoriz ? 'flex-row' : 'flex-col'}`}>
           {isHoriz && <span>Opacity:</span>}
           <NumericStepperInput
@@ -1587,9 +1617,12 @@ export const StudioToolbarRenderer: React.FC<StudioToolbarRendererProps> = ({
 /**
  * Full Adobe Photoshop Tools Palette with:
  * - All 63 ToolId tools organized into 20 classic flyout slots
- * - Fixed Dodge / Burn / Sponge sub-modes
- * - Flyout popover via right-click, long-press, corner triangle, or clicking active multi-tool slot
+ * - Fixed Dodge / Burn / Sponge sub-modes + persisted slot selections
+ * - Press-hold-slide-release flyouts, right-click, corner triangle, Shift+Click cycling
  * - Classic 1-Column / 2-Column toggle when vertical
+ * - Edit Toolbar (…) customization popover (show/hide/reset tool slots, persisted)
+ * - Overlapping FG / BG Color Swatches Well with Default (D) & Swap (X) corner controls
+ * - Edit in Quick Mask Mode (Q) toggle & Change Screen Mode (Shift+S) cycle button
  */
 const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }) => {
   const ed = useEditor();
@@ -1597,10 +1630,34 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
   const isHoriz = state.orientation === 'horizontal';
   const twoCol = !isHoriz && ed.twoColumnToolbar;
 
-  const [slotSelections, setSlotSelections] = useState<Record<string, string>>(() => getDefaultSlotSelections());
-  const [flyout, setFlyout] = useState<{ slot: PhotoshopToolSlot; x: number; y: number } | null>(null);
+  const [slotSelections, setSlotSelections] = useState<Record<string, string>>(() =>
+    loadPersistedSlotSelections()
+  );
+  const [hiddenSlotIds, setHiddenSlotIds] = useState<string[]>(() => loadHiddenToolSlots());
+  const [flyout, setFlyout] = useState<{
+    slot: PhotoshopToolSlot;
+    x: number;
+    y: number;
+    fromHold: boolean;
+  } | null>(null);
+  const [hoveredFlyoutItemId, setHoveredFlyoutItemId] = useState<string | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [customizePos, setCustomizePos] = useState({ x: 64, y: 200 });
+
   const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const customizeRef = useRef<HTMLDivElement | null>(null);
+  const customizeBtnRef = useRef<HTMLButtonElement | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isHoldDraggingRef = useRef(false);
+
+  // Persist last-used sub-tool per slot across reloads
+  useEffect(() => {
+    savePersistedSlotSelections(slotSelections);
+  }, [slotSelections]);
+
+  useEffect(() => {
+    saveHiddenToolSlots(hiddenSlotIds);
+  }, [hiddenSlotIds]);
 
   // Sync displayed slot icon when activeTool / dodgeBurnMode changes via shortcut or menu
   useEffect(() => {
@@ -1616,9 +1673,42 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
     const onDown = (e: MouseEvent) => {
       if (flyoutRef.current?.contains(e.target as Node)) return;
       setFlyout(null);
+      setHoveredFlyoutItemId(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFlyout(null);
+      if (e.key === 'Escape') {
+        setFlyout(null);
+        setHoveredFlyoutItemId(null);
+      }
+    };
+    const onGlobalPointerUp = () => {
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (isHoldDraggingRef.current) {
+        isHoldDraggingRef.current = false;
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerup', onGlobalPointerUp);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerup', onGlobalPointerUp);
+    };
+  }, [flyout]);
+
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (customizeRef.current?.contains(e.target as Node)) return;
+      if (customizeBtnRef.current?.contains(e.target as Node)) return;
+      setCustomizeOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomizeOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -1626,7 +1716,7 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [flyout]);
+  }, [customizeOpen]);
 
   const activateToolItem = (slot: PhotoshopToolSlot, item: PhotoshopToolItem) => {
     setSlotSelections((prev) => ({ ...prev, [slot.slotId]: item.id }));
@@ -1635,17 +1725,50 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
     }
     ed.setActiveTool(item.toolId);
     setFlyout(null);
+    setHoveredFlyoutItemId(null);
+    isHoldDraggingRef.current = false;
   };
 
-  const openFlyoutForSlot = (slot: PhotoshopToolSlot, anchorEl: HTMLElement) => {
+  const openFlyoutForSlot = (slot: PhotoshopToolSlot, anchorEl: HTMLElement, fromHold = false) => {
     if (slot.items.length <= 1) return;
     const rect = anchorEl.getBoundingClientRect();
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
-    const estH = Math.min(340, slot.items.length * 32 + 30);
-    const x = isHoriz ? Math.max(8, Math.min(rect.left, vw - 224)) : Math.max(8, Math.min(rect.right + 4, vw - 224));
-    const y = isHoriz ? Math.max(8, Math.min(rect.bottom + 4, vh - estH)) : Math.max(8, Math.min(rect.top, vh - estH));
-    setFlyout({ slot, x, y });
+    const estH = Math.min(360, slot.items.length * 40 + 36);
+    const x = isHoriz
+      ? Math.max(8, Math.min(rect.left, vw - 248))
+      : Math.max(8, Math.min(rect.right + 4, vw - 248));
+    const y = isHoriz
+      ? Math.max(8, Math.min(rect.bottom + 4, vh - estH))
+      : Math.max(8, Math.min(rect.top, vh - estH));
+    setHoveredFlyoutItemId(null);
+    setFlyout({ slot, x, y, fromHold });
+  };
+
+  const toggleSlotVisibility = (slotId: string) => {
+    setHiddenSlotIds((prev) => {
+      if (prev.includes(slotId)) return prev.filter((id) => id !== slotId);
+      // Keep at least one slot visible
+      if (prev.length >= PHOTOSHOP_TOOL_SLOTS.length - 1) return prev;
+      return [...prev, slotId];
+    });
+  };
+
+  const cycleScreenMode = () => {
+    const next =
+      ed.screenMode === 'standard'
+        ? 'fullscreen-menus'
+        : ed.screenMode === 'fullscreen-menus'
+          ? 'fullscreen'
+          : 'standard';
+    ed.setScreenMode(next);
+    const label =
+      next === 'standard'
+        ? 'Standard Screen Mode'
+        : next === 'fullscreen-menus'
+          ? 'Full Screen Mode with Menu Bar'
+          : 'Full Screen Mode';
+    ed.showToast(label);
   };
 
   const isItemActive = (item: PhotoshopToolItem): boolean => {
@@ -1653,6 +1776,18 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
     if (item.toolId === 'dodge-burn') return ed.dodgeBurnMode === item.dodgeBurnMode;
     return true;
   };
+
+  const visibleSlots = PHOTOSHOP_TOOL_SLOTS.filter((slot) => !hiddenSlotIds.includes(slot.slotId));
+
+  const screenModeLabel =
+    ed.screenMode === 'standard'
+      ? 'Standard Screen Mode'
+      : ed.screenMode === 'fullscreen-menus'
+        ? 'Full Screen Mode with Menu Bar'
+        : 'Full Screen Mode';
+
+  const swatchWellSize = twoCol || isHoriz ? 'w-11 h-9' : 'w-7 h-7';
+  const swatchSquareSize = twoCol || isHoriz ? 'w-[22px] h-[22px]' : 'w-4 h-4';
 
   return (
     <>
@@ -1682,14 +1817,14 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
           </button>
         )}
 
-        {PHOTOSHOP_TOOL_SLOTS.map((slot) => {
+        {visibleSlots.map((slot) => {
           const selectedId = slotSelections[slot.slotId] ?? slot.defaultItemId;
           const activeSubItem = slot.items.find((i) => i.id === selectedId) ?? slot.items[0];
           const Icon = activeSubItem.icon;
           const isSlotActive = slot.items.some((i) => isItemActive(i));
           const hasFlyout = slot.items.length > 1;
           const title = hasFlyout
-            ? `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''} — Right-click, hold, or Shift+Click to switch (${slot.items.length} tools)`
+            ? `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''} — Click, hold & slide, right-click, or Shift+Click (${slot.items.length} tools)`
             : `${activeSubItem.label}${activeSubItem.shortcut ? ` (${activeSubItem.shortcut})` : ''}`;
 
           return (
@@ -1727,7 +1862,7 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                       return;
                     }
                     if (isSlotActive && hasFlyout) {
-                      openFlyoutForSlot(slot, e.currentTarget);
+                      openFlyoutForSlot(slot, e.currentTarget, false);
                     } else {
                       activateToolItem(slot, activeSubItem);
                     }
@@ -1735,7 +1870,7 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                   onContextMenu={(e) => {
                     if (!hasFlyout) return;
                     e.preventDefault();
-                    openFlyoutForSlot(slot, e.currentTarget);
+                    openFlyoutForSlot(slot, e.currentTarget, false);
                   }}
                   onPointerDown={(e) => {
                     e.currentTarget.dataset.didLongPress = '0';
@@ -1744,8 +1879,9 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
                     longPressTimerRef.current = setTimeout(() => {
                       el.dataset.didLongPress = '1';
-                      openFlyoutForSlot(slot, el);
-                    }, 380);
+                      isHoldDraggingRef.current = true;
+                      openFlyoutForSlot(slot, el, true);
+                    }, 260);
                   }}
                   onPointerUp={() => {
                     if (longPressTimerRef.current) {
@@ -1753,11 +1889,12 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                       longPressTimerRef.current = null;
                     }
                   }}
-                  onPointerLeave={() => {
+                  onPointerCancel={() => {
                     if (longPressTimerRef.current) {
                       clearTimeout(longPressTimerRef.current);
                       longPressTimerRef.current = null;
                     }
+                    isHoldDraggingRef.current = false;
                   }}
                   className={[
                     metrics.buttonClass,
@@ -1777,7 +1914,7 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                     onClick={(e) => {
                       e.stopPropagation();
                       const parentBtn = e.currentTarget.previousElementSibling as HTMLElement | null;
-                      openFlyoutForSlot(slot, parentBtn ?? e.currentTarget);
+                      openFlyoutForSlot(slot, parentBtn ?? e.currentTarget, false);
                     }}
                     className={`absolute bottom-[1px] right-[1px] w-0 h-0 cursor-pointer border-l-[4px] border-l-transparent border-b-[4px] ${
                       isSlotActive ? 'border-b-white/90' : 'border-b-[var(--ws-muted)]'
@@ -1788,8 +1925,174 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
             </React.Fragment>
           );
         })}
+
+        {/* Divider before Photoshop bottom utilities */}
+        <div
+          aria-hidden="true"
+          className={
+            twoCol && !isHoriz
+              ? 'col-span-2 h-px w-[82%] bg-[var(--ws-border)]/80 my-1 shrink-0'
+              : isHoriz
+                ? 'w-px h-5 bg-[var(--ws-border)] mx-0.5 shrink-0'
+                : 'h-px w-4 bg-[var(--ws-border)] my-1 shrink-0'
+          }
+        />
+
+        {/* Edit Toolbar (...) button */}
+        <button
+          ref={customizeBtnRef}
+          type="button"
+          aria-label="Edit Toolbar"
+          aria-expanded={customizeOpen}
+          title="Edit Toolbar… (Show/hide tool groups)"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (customizeOpen) {
+              setCustomizeOpen(false);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+            setCustomizePos({
+              x: isHoriz
+                ? Math.max(8, Math.min(rect.left, vw - 252))
+                : Math.max(8, Math.min(rect.right + 4, vw - 252)),
+              y: isHoriz
+                ? Math.max(8, Math.min(rect.bottom + 4, vh - 360))
+                : Math.max(8, Math.min(rect.top - 220, vh - 360)),
+            });
+            setCustomizeOpen(true);
+          }}
+          className={[
+            twoCol && !isHoriz ? 'col-span-2 w-full h-5' : 'w-6 h-5',
+            'rounded-xs flex items-center justify-center text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] transition-colors',
+            customizeOpen ? 'bg-[var(--ws-hover)] text-[var(--ws-text)]' : '',
+          ].join(' ')}
+        >
+          <MoreHorizontal className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Overlapping Foreground / Background Color Swatches Well (Photoshop classic) */}
+        <div
+          aria-label="Foreground and Background Color Swatches"
+          className={[
+            twoCol && !isHoriz ? 'col-span-2 my-1' : isHoriz ? 'mx-1' : 'my-1',
+            'relative shrink-0',
+            swatchWellSize,
+          ].join(' ')}
+        >
+          {/* Default Black & White (D) mini swatch */}
+          <button
+            type="button"
+            aria-label="Default Foreground and Background Colors (D)"
+            title="Default Foreground and Background Colors (D)"
+            onClick={() => ed.resetFgBgColors()}
+            className="absolute bottom-0 left-0 w-3 h-3 rounded-[1px] z-10 flex items-end justify-start hover:scale-110 transition-transform"
+          >
+            <span className="absolute bottom-[2px] left-[2px] w-[6px] h-[6px] bg-white border border-zinc-600" />
+            <span className="absolute top-[1px] left-0 w-[6px] h-[6px] bg-black border border-zinc-400" />
+          </button>
+
+          {/* Swap FG / BG (X) button */}
+          <button
+            type="button"
+            aria-label="Switch Foreground and Background Colors (X)"
+            title="Switch Foreground and Background Colors (X)"
+            onClick={() => ed.swapFgBgColors()}
+            className="absolute top-0 right-0 w-3 h-3 rounded-[1px] z-10 flex items-center justify-center text-[var(--ws-muted)] hover:text-[var(--ws-text)] text-[9px] leading-none"
+          >
+            ⇄
+          </button>
+
+          {/* Background swatch (behind, offset bottom-right) */}
+          <label
+            title={`Set Background Color (${ed.backgroundColor})`}
+            className={[
+              'absolute bottom-[1px] right-[2px] rounded-[2px] border border-white/60 shadow-xs cursor-pointer overflow-hidden',
+              swatchSquareSize,
+            ].join(' ')}
+            style={{ backgroundColor: ed.backgroundColor }}
+          >
+            <input
+              type="color"
+              aria-label="Palette Background Color"
+              value={ed.backgroundColor}
+              onChange={(e) => ed.setBackgroundColor(e.target.value)}
+              className="opacity-0 absolute inset-0 cursor-pointer"
+            />
+          </label>
+
+          {/* Foreground swatch (in front, offset top-left) */}
+          <label
+            title={`Set Foreground Color (${ed.brushColor})`}
+            className={[
+              'absolute top-[2px] left-[2px] rounded-[2px] border border-white/85 ring-1 ring-black/40 shadow-sm cursor-pointer overflow-hidden z-[5]',
+              swatchSquareSize,
+            ].join(' ')}
+            style={{ backgroundColor: ed.brushColor }}
+          >
+            <input
+              type="color"
+              aria-label="Palette Foreground Color"
+              value={ed.brushColor}
+              onChange={(e) => ed.setBrushColor(e.target.value)}
+              className="opacity-0 absolute inset-0 cursor-pointer"
+            />
+          </label>
+        </div>
+
+        {/* Edit in Quick Mask Mode (Q) */}
+        <button
+          type="button"
+          aria-label="Edit in Quick Mask Mode (Q)"
+          aria-pressed={ed.quickMaskMode}
+          title={ed.quickMaskMode ? 'Exit Quick Mask Mode (Q)' : 'Edit in Quick Mask Mode (Q)'}
+          onClick={() => {
+            ed.setQuickMaskMode(!ed.quickMaskMode);
+            ed.showToast(!ed.quickMaskMode ? 'Quick Mask enabled' : 'Quick Mask exited');
+          }}
+          className={[
+            twoCol && !isHoriz ? 'col-span-2 w-full h-5' : 'w-6 h-5',
+            'rounded-xs flex items-center justify-center transition-colors shrink-0',
+            ed.quickMaskMode
+              ? 'bg-rose-500/25 text-rose-400 ring-1 ring-inset ring-rose-500/60'
+              : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]',
+          ].join(' ')}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-3.5 h-2.5 rounded-[1px] border flex items-center justify-center ${
+              ed.quickMaskMode ? 'border-rose-400 bg-rose-500/30' : 'border-current'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                ed.quickMaskMode ? 'bg-rose-200' : 'bg-current'
+              }`}
+            />
+          </span>
+        </button>
+
+        {/* Change Screen Mode (Shift+S) */}
+        <button
+          type="button"
+          aria-label="Change Screen Mode"
+          title={`Change Screen Mode: ${screenModeLabel} (Shift+S)`}
+          onClick={cycleScreenMode}
+          className={[
+            twoCol && !isHoriz ? 'col-span-2 w-full h-5' : 'w-6 h-5',
+            'rounded-xs flex items-center justify-center transition-colors shrink-0',
+            ed.screenMode !== 'standard'
+              ? 'bg-sky-500/20 text-sky-400'
+              : 'text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)]',
+          ].join(' ')}
+        >
+          <Maximize2 className="w-3 h-3" />
+        </button>
       </div>
 
+      {/* Sub-Tool Flyout Menu (supports click, right-click, corner triangle, AND press-hold-slide-release) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
@@ -1805,28 +2108,47 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                 transition={{ duration: 0.12 }}
                 style={{ left: `${flyout.x}px`, top: `${flyout.y}px` }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-[170] min-w-[216px] rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1"
+                className="fixed z-[170] min-w-[236px] max-w-[280px] rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl p-1"
               >
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ws-muted)] border-b border-[var(--ws-border)] mb-0.5">
-                  {flyout.slot.label}
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ws-muted)] border-b border-[var(--ws-border)] mb-0.5 flex items-center justify-between gap-2">
+                  <span>{flyout.slot.label}</span>
+                  <span className="font-normal normal-case opacity-70">{flyout.slot.items.length} tools</span>
                 </div>
                 {flyout.slot.items.map((item) => {
                   const SubIcon = item.icon;
                   const active = isItemActive(item);
+                  const hovered = hoveredFlyoutItemId === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       role="menuitem"
+                      title={item.description}
+                      onPointerEnter={() => setHoveredFlyoutItemId(item.id)}
+                      onPointerLeave={() =>
+                        setHoveredFlyoutItemId((prev) => (prev === item.id ? null : prev))
+                      }
+                      onPointerUp={() => {
+                        if (isHoldDraggingRef.current) {
+                          activateToolItem(flyout.slot, item);
+                        }
+                      }}
                       onClick={() => activateToolItem(flyout.slot, item)}
                       className={`w-full px-2 py-1.5 rounded-xs flex items-center gap-2 text-left text-[11px] transition-colors ${
                         active
                           ? 'bg-sky-500/20 text-sky-400 font-medium'
-                          : 'hover:bg-[var(--ws-hover)] text-[var(--ws-text)]'
+                          : hovered
+                            ? 'bg-[var(--ws-hover)] text-[var(--ws-text)]'
+                            : 'hover:bg-[var(--ws-hover)] text-[var(--ws-text)]'
                       }`}
                     >
                       <SubIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="flex-1 truncate">{item.label}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="truncate leading-tight">{item.label}</div>
+                        <div className="text-[9.5px] text-[var(--ws-muted)] truncate leading-tight">
+                          {item.description}
+                        </div>
+                      </div>
                       {item.shortcut && (
                         <span className="text-[10px] font-mono-nums text-[var(--ws-muted)] shrink-0">
                           {item.shortcut}
@@ -1836,6 +2158,69 @@ const PhotoshopToolsPaletteBody: React.FC<{ state: WToolbarState }> = ({ state }
                     </button>
                   );
                 })}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Edit Toolbar Customization Popover */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {customizeOpen && (
+              <motion.div
+                key="edit-toolbar-popover"
+                ref={customizeRef}
+                role="dialog"
+                aria-label="Edit Toolbar"
+                initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 4 }}
+                transition={{ duration: 0.14 }}
+                style={{ left: `${customizePos.x}px`, top: `${customizePos.y}px` }}
+                onClick={(e) => e.stopPropagation()}
+                className="fixed z-[175] w-60 max-h-[360px] flex flex-col rounded-md border border-[var(--ws-border-strong)] bg-[var(--ws-menu)] text-[var(--ws-text)] shadow-2xl overflow-hidden"
+              >
+                <div className="px-2.5 py-2 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 shrink-0">
+                  <span className="text-[11px] font-semibold">Customize Toolbar</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHiddenSlotIds([]);
+                      setSlotSelections(getDefaultSlotSelections());
+                      ed.showToast('Toolbar restored to defaults');
+                    }}
+                    className="text-[10px] text-sky-400 hover:underline flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
+                  {PHOTOSHOP_TOOL_SLOTS.map((slot) => {
+                    const visible = !hiddenSlotIds.includes(slot.slotId);
+                    const SlotIcon = slot.items[0].icon;
+                    return (
+                      <label
+                        key={slot.slotId}
+                        className="flex items-center gap-2 px-1.5 py-1 rounded-xs hover:bg-[var(--ws-hover)] text-[11px] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={visible}
+                          onChange={() => toggleSlotVisibility(slot.slotId)}
+                          className="accent-sky-500 rounded-xs"
+                        />
+                        <SlotIcon className="w-3.5 h-3.5 text-[var(--ws-muted)] shrink-0" />
+                        <span className="flex-1 truncate">{slot.label}</span>
+                        <span className="text-[9.5px] text-[var(--ws-muted)] shrink-0">
+                          {slot.items.length}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
               </motion.div>
             )}
           </AnimatePresence>,

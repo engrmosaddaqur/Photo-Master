@@ -446,40 +446,76 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (!vp) return;
     const vpRect = vp.getBoundingClientRect();
     if (!cv) {
-      setCanvasMetrics((prev) => ({
-        ...prev,
-        viewportW: vpRect.width || prev.viewportW,
-        viewportH: vpRect.height || prev.viewportH,
-      }));
+      setCanvasMetrics((prev) => {
+        const nextViewportW = vpRect.width || prev.viewportW;
+        const nextViewportH = vpRect.height || prev.viewportH;
+        if (
+          Math.abs(prev.viewportW - nextViewportW) < 0.5 &&
+          Math.abs(prev.viewportH - nextViewportH) < 0.5
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          viewportW: nextViewportW,
+          viewportH: nextViewportH,
+        };
+      });
       return;
     }
     const cvRect = cv.getBoundingClientRect();
-    setCanvasMetrics({
-      viewportW: vpRect.width || 800,
-      viewportH: vpRect.height || 600,
-      canvasLeft: cvRect.left - vpRect.left,
-      canvasTop: cvRect.top - vpRect.top,
-      canvasWidth: cvRect.width || activeDoc?.width || 600,
-      canvasHeight: cvRect.height || activeDoc?.height || 480,
+    const nextViewportW = vpRect.width || 800;
+    const nextViewportH = vpRect.height || 600;
+    const nextCanvasLeft = cvRect.left - vpRect.left;
+    const nextCanvasTop = cvRect.top - vpRect.top;
+    const nextCanvasWidth = cvRect.width || activeDoc?.width || 600;
+    const nextCanvasHeight = cvRect.height || activeDoc?.height || 480;
+    setCanvasMetrics((prev) => {
+      if (
+        Math.abs(prev.viewportW - nextViewportW) < 0.5 &&
+        Math.abs(prev.viewportH - nextViewportH) < 0.5 &&
+        Math.abs(prev.canvasLeft - nextCanvasLeft) < 0.5 &&
+        Math.abs(prev.canvasTop - nextCanvasTop) < 0.5 &&
+        Math.abs(prev.canvasWidth - nextCanvasWidth) < 0.5 &&
+        Math.abs(prev.canvasHeight - nextCanvasHeight) < 0.5
+      ) {
+        return prev;
+      }
+      return {
+        viewportW: nextViewportW,
+        viewportH: nextViewportH,
+        canvasLeft: nextCanvasLeft,
+        canvasTop: nextCanvasTop,
+        canvasWidth: nextCanvasWidth,
+        canvasHeight: nextCanvasHeight,
+      };
     });
   }, [activeDoc?.width, activeDoc?.height]);
 
   useEffect(() => {
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measureCanvasMetrics();
+      });
+    };
     measureCanvasMetrics();
-    const raf = window.requestAnimationFrame(measureCanvasMetrics);
+    scheduleMeasure();
     const vp = viewportRef.current;
     const cv = canvasRef.current;
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => measureCanvasMetrics());
+      observer = new ResizeObserver(scheduleMeasure);
       if (vp) observer.observe(vp);
       if (cv) observer.observe(cv);
     }
-    window.addEventListener('resize', measureCanvasMetrics);
+    window.addEventListener('resize', scheduleMeasure);
     return () => {
-      window.cancelAnimationFrame(raf);
+      if (rafId) window.cancelAnimationFrame(rafId);
       observer?.disconnect();
-      window.removeEventListener('resize', measureCanvasMetrics);
+      window.removeEventListener('resize', scheduleMeasure);
     };
   }, [measureCanvasMetrics, zoom, pan.x, pan.y, viewRotationDeg, showRulers, compact, activeDoc?.id]);
 
@@ -690,10 +726,9 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     })
       .then(() => {
         if (!signal.cancelled && canvasRef.current) {
-          setRenderSize({
-            w: canvasRef.current.width || activeDoc.width,
-            h: canvasRef.current.height || activeDoc.height,
-          });
+          const nextW = canvasRef.current.width || activeDoc.width;
+          const nextH = canvasRef.current.height || activeDoc.height;
+          setRenderSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
         }
       })
       .catch(() => {

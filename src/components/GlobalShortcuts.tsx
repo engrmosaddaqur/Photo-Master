@@ -5,6 +5,7 @@ import { isSelectionTool, translateSelectionRect } from '../services/pixelTools'
 import { ToolId } from '../types/editor';
 import { ToolbarId } from '../services/toolbarConfig';
 import { openUniversalOpenDialog } from './UniversalFileDialog';
+import { getNextToolInSlot } from '../workspace/photoshopToolCatalog';
 
 export interface ShortcutDefinition {
   id: string;
@@ -227,8 +228,10 @@ export interface ShortcutMatchResult {
     | 'toggle-toolbar'
     | 'toggle-all-toolbars-lock'
     | 'reset-all-toolbars'
+    | 'cycle-tool-slot'
     | 'tool';
   tool?: ToolId;
+  cycleSlotId?: string;
   toolbarId?: ToolbarId;
   quickPresetIndex?: number;
   nudgeDelta?: { dx: number; dy: number };
@@ -466,6 +469,30 @@ export function resolveKeyboardShortcut(params: {
     if (shiftKey && lower === 's') {
       return { handled: true, action: 'cycle-screen-mode' };
     }
+    if (shiftKey && lower === 'b') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'brush' };
+    }
+    if (shiftKey && lower === 'o') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'dodge-burn' };
+    }
+    if (shiftKey && lower === 'e') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'eraser' };
+    }
+    if (shiftKey && lower === 'g') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'fill' };
+    }
+    if (shiftKey && lower === 'w') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'smart-select' };
+    }
+    if (shiftKey && lower === 'j') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'healing' };
+    }
+    if (shiftKey && lower === 'p') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'pen' };
+    }
+    if (shiftKey && lower === 't') {
+      return { handled: true, action: 'cycle-tool-slot', cycleSlotId: 'type' };
+    }
 
     // Single-key swatches, quick mask, filters & tools
     if (!shiftKey && lower === 'x') {
@@ -593,6 +620,8 @@ export const GlobalShortcuts: React.FC = () => {
     setBrushSize,
     activeTool,
     setActiveTool,
+    dodgeBurnMode,
+    setDodgeBurnMode,
     selectedLayerIds,
     updateLayerProps,
     toggleToolbarVisibility,
@@ -924,6 +953,16 @@ export const GlobalShortcuts: React.FC = () => {
         case 'tool':
           if (match.tool) setActiveTool(match.tool);
           break;
+        case 'cycle-tool-slot': {
+          if (!match.cycleSlotId) break;
+          const next = getNextToolInSlot(match.cycleSlotId, activeTool, dodgeBurnMode);
+          if (next) {
+            if (next.dodgeBurnMode) setDodgeBurnMode(next.dodgeBurnMode);
+            setActiveTool(next.toolId);
+            showToast(next.label);
+          }
+          break;
+        }
         case 'toggle-toolbar':
           if (match.toolbarId) toggleToolbarVisibility(match.toolbarId);
           break;
@@ -1025,6 +1064,8 @@ export const GlobalShortcuts: React.FC = () => {
     selection,
     setAboutModalOpen,
     setActiveTool,
+    dodgeBurnMode,
+    setDodgeBurnMode,
     setBatchModalOpen,
     setBrushSize,
     setCameraModalOpen,

@@ -124,7 +124,7 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
     const onResize = () => {
       const w = window.innerWidth || 1280;
       const h = window.innerHeight || 800;
-      setViewport({ w, h });
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       setRailState((prev) => {
         if (!prev.floating) return prev;
         const clamped = clampFloatingRailPosition(prev.x, prev.y, w, h);
@@ -136,14 +136,16 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const primaryVisibleRightId = visibleRightColumnIds[0] ?? null;
+
   useEffect(() => {
-    if (visibleRightColumnIds.length === 0) return;
+    if (!primaryVisibleRightId) return;
     setRailState((prev) =>
-      prev.lastPanelId === visibleRightColumnIds[0]
+      prev.lastPanelId === primaryVisibleRightId
         ? prev
-        : { ...prev, lastPanelId: visibleRightColumnIds[0] }
+        : { ...prev, lastPanelId: primaryVisibleRightId }
     );
-  }, [visibleRightColumnIds]);
+  }, [primaryVisibleRightId]);
 
   useEffect(() => {
     return () => {
@@ -189,12 +191,15 @@ export const FloatingPanelRail: React.FC<FloatingPanelRailProps> = ({
         );
         activeSnap = shouldSnapRailToRightEdge(ev.clientX, vw);
         setSnapPreview(activeSnap);
-        setRailState((prev) => ({
-          ...prev,
-          floating: true,
-          x: clamped.x,
-          y: clamped.y,
-        }));
+        setRailState((prev) => {
+          if (prev.floating && prev.x === clamped.x && prev.y === clamped.y) return prev;
+          return {
+            ...prev,
+            floating: true,
+            x: clamped.x,
+            y: clamped.y,
+          };
+        });
       };
 
       const onEnd = (ev: PointerEvent) => {
