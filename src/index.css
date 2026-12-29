@@ -199,6 +199,50 @@ html.midnight .ps-panel .border-amber-500 {
   border-color: #29b6f6;
 }
 
+/* Deep-navy CAD Blueprint normalization for all modals, shell screens & mobile workspace */
+html.midnight :is([role="dialog"], [data-android-workspace="true"], [data-cad-shell="true"]) :is(
+  .dark\:bg-zinc-950,
+  .dark\:bg-\[\#141416\],
+  .dark\:bg-\[\#18181b\],
+  .dark\:bg-\[\#1b1e24\],
+  .bg-zinc-950
+) {
+  background-color: #071019;
+}
+
+html.midnight :is([role="dialog"], [data-android-workspace="true"], [data-cad-shell="true"]) :is(
+  .dark\:bg-zinc-900,
+  .dark\:bg-zinc-900\/95,
+  .dark\:bg-\[\#1a1a1d\],
+  .dark\:bg-\[\#1a1a1d\]\/95,
+  .dark\:bg-\[\#1e2128\],
+  .dark\:bg-\[\#26262b\],
+  .bg-zinc-900,
+  .bg-zinc-900\/95
+) {
+  background-color: #0b1623;
+}
+
+html.midnight :is([role="dialog"], [data-android-workspace="true"], [data-cad-shell="true"]) :is(
+  .dark\:bg-zinc-800,
+  .dark\:bg-zinc-800\/80,
+  .dark\:bg-zinc-800\/70,
+  .bg-zinc-800
+) {
+  background-color: #0e1c2c;
+}
+
+html.midnight :is([role="dialog"], [data-android-workspace="true"], [data-cad-shell="true"]) :is(
+  .dark\:border-zinc-800,
+  .dark\:border-zinc-700,
+  .dark\:border-\[\#33333a\],
+  .dark\:border-white\/\[0\.08\],
+  .border-zinc-800,
+  .border-zinc-700
+) {
+  border-color: #1c334c;
+}
+
 .ps-panel {
   background-color: var(--ps-panel-bg);
   color: var(--ps-panel-text);

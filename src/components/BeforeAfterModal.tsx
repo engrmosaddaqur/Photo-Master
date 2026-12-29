@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, SplitSquareHorizontal, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -5,6 +6,8 @@ import { renderDocumentToCanvas } from '../layers/compositor';
 
 export const BeforeAfterModal: React.FC = () => {
   const { activeDoc, activePreset, comparisonMode, setComparisonMode } = useEditor();
+  useModalEscape(comparisonMode === 'fullscreen', () => setComparisonMode('none'));
+
   const [split, setSplit] = useState(50);
   const [dragging, setDragging] = useState(false);
   const [autoSweep, setAutoSweep] = useState(false);
@@ -63,7 +66,10 @@ export const BeforeAfterModal: React.FC = () => {
   if (comparisonMode !== 'fullscreen' || !activeDoc) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col studio-modal-enter">
+    <div role="dialog"
+      aria-modal="true"
+      aria-label="Before and After Comparison"
+      className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col studio-modal-enter">
       <div className="flex items-center justify-between px-6 py-3 border-b border-zinc-800">
         <div className="flex items-center gap-3 text-sm">
           <span className="font-display font-semibold text-zinc-100">Full-Screen Comparison</span>

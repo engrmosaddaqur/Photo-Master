@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, Palette, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { extractPaletteFromRgbaBuffer, rgbToHsbCmyk } from '../services/pixelTools';
+import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
 const SWATCHES = [
   '#ffffff', '#e4e4e7', '#71717a', '#18181b',
   '#f59e0b', '#fbbf24', '#ef4444', '#ec4899',
@@ -90,20 +91,15 @@ function hsvToHex(hDeg: number, s: number, v: number): string {
   return `#${to2(r)}${to2(g)}${to2(b)}`;
 }
 
-export const ColorPanel: React.FC = () => {
+export const ColorPanel: React.FC = React.memo(() => {
   const { brushColor, setBrushColor, sampledColor, showToast } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
   const hsv = hexToHsv(brushColor);
   const [pickerMode, setPickerMode] = useState<'square' | 'wheel'>('square');
   const [paletteDropOver, setPaletteDropOver] = useState(false);
-  const [customSwatches, setCustomSwatches] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('photomaster_custom_swatches');
-      return saved ? (JSON.parse(saved) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customSwatches, setCustomSwatches] = useState<string[]>(() =>
+    readSafeStorageJson<string[]>('photomaster_custom_swatches', [])
+  );
 
   const handleSvPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -135,11 +131,7 @@ export const ColorPanel: React.FC = () => {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
     setCustomSwatches((prev) => {
       const next = Array.from(new Set([hex.toLowerCase(), ...prev])).slice(0, 16);
-      try {
-        localStorage.setItem('photomaster_custom_swatches', JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
+      writeSafeStorageJson('photomaster_custom_swatches', next);
       return next;
     });
   };
@@ -160,11 +152,7 @@ export const ColorPanel: React.FC = () => {
         if (extracted.length > 0) {
           setCustomSwatches((prev) => {
             const next = Array.from(new Set([...extracted, ...prev])).slice(0, 16);
-            try {
-              localStorage.setItem('photomaster_custom_swatches', JSON.stringify(next));
-            } catch {
-              // ignore storage error
-            }
+            writeSafeStorageJson('photomaster_custom_swatches', next);
             return next;
           });
           showToast(`Extracted ${extracted.length} studio swatches from ${file.name}`);
@@ -485,5 +473,5 @@ export const ColorPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 

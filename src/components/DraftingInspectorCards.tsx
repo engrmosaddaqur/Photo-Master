@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { LayerItem, SnapModeFlags } from '../types/editor';
+import { AppLanguage, LayerItem, SnapModeFlags } from '../types/editor';
+import { translate } from '../i18n/translations';
 
 export type BooleanSnapModeFlag = {
   [K in keyof SnapModeFlags]: SnapModeFlags[K] extends boolean ? K : never;
@@ -27,6 +28,7 @@ export interface DraftingInspectorCardsProps {
   snapModes: SnapModeFlags;
   onToggleSnapMode: (flag: BooleanSnapModeFlag) => void;
   onSelectLayer: (layerId: string) => void;
+  language?: AppLanguage;
 }
 
 const AccordionCard: React.FC<{
@@ -93,25 +95,27 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
   snapModes,
   onToggleSnapMode,
   onSelectLayer,
+  language = 'en',
 }) => {
   const [openGeneral, setOpenGeneral] = useState(true);
   const [openAids, setOpenAids] = useState(true);
   const [openStats, setOpenStats] = useState(true);
+  const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
 
   return (
     <>
       <div className="rounded-md border border-[var(--ps-panel-border)] bg-[var(--ps-panel-surface)] px-2.5 py-2 flex items-center justify-between gap-2">
         <span className="font-semibold text-[var(--ps-panel-text)] truncate">
-          {selectedLayerName ?? 'No Selection'}
+          {selectedLayerName ?? t('drafting.noSelection')}
         </span>
         <span className="font-mono-nums text-[11px] text-[var(--ps-panel-muted)] shrink-0">
-          {layers.length} layers
+          {layers.length} {t('drafting.layers').toLowerCase()}
         </span>
       </div>
 
-      <AccordionCard title="General" open={openGeneral} onToggle={() => setOpenGeneral((v) => !v)}>
+      <AccordionCard title={t('drafting.general')} open={openGeneral} onToggle={() => setOpenGeneral((v) => !v)}>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Active Layer</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.activeLayer')}</span>
           <select
             aria-label="Active Layer Selector"
             value={selectedLayerId ?? ''}
@@ -129,25 +133,25 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
           </select>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Active Preset</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.activePreset')}</span>
           <span className="font-mono-nums text-[#29b6f6] truncate">{activePresetName ?? 'None'}</span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Bit Depth</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.bitDepth')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">{bitDepth}-bit</span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">File</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.file')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)] truncate">{docName}</span>
         </div>
       </AccordionCard>
 
-      <AccordionCard title="Drafting Aids" open={openAids} onToggle={() => setOpenAids((v) => !v)}>
+      <AccordionCard title={t('drafting.aids')} open={openAids} onToggle={() => setOpenAids((v) => !v)}>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Grid / Snap</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.grid')} / {t('drafting.snap')}</span>
           <div className="flex items-center gap-1.5">
             <button type="button" aria-pressed={showGrid} onClick={onToggleGrid} className={aidBtnCls(showGrid)}>
-              Grid
+              {t('drafting.grid')}
             </button>
             <button
               type="button"
@@ -155,15 +159,15 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
               onClick={() => onToggleSnapMode('enabled')}
               className={aidBtnCls(snapModes.enabled)}
             >
-              Snap
+              {t('drafting.snap')}
             </button>
           </div>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Rulers / Polar</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.rulers')} / {t('drafting.polar')}</span>
           <div className="flex items-center gap-1.5">
             <button type="button" aria-pressed={showRulers} onClick={onToggleRulers} className={aidBtnCls(showRulers)}>
-              Rulers
+              {t('drafting.rulers')}
             </button>
             <button
               type="button"
@@ -171,12 +175,12 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
               onClick={() => onToggleSnapMode('polar')}
               className={aidBtnCls(snapModes.polar)}
             >
-              Polar
+              {t('drafting.polar')}
             </button>
           </div>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">OSNAP / Grid</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.osnap')} / {t('drafting.grid')}</span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -184,7 +188,7 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
               onClick={() => onToggleSnapMode('endpoint')}
               className={aidBtnCls(snapModes.endpoint)}
             >
-              OSNAP
+              {t('drafting.osnap')}
             </button>
             <button
               type="button"
@@ -192,44 +196,44 @@ export const DraftingInspectorCards: React.FC<DraftingInspectorCardsProps> = ({
               onClick={() => onToggleSnapMode('grid')}
               className={aidBtnCls(snapModes.grid)}
             >
-              G-Snap
+              {t('drafting.gsnap')}
             </button>
           </div>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Tile Scale</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.tileScale')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">{tileSize}px</span>
         </div>
       </AccordionCard>
 
       <AccordionCard
-        title="Document Statistics"
+        title={t('drafting.stats')}
         countBadge={layers.length}
         open={openStats}
         onToggle={() => setOpenStats((v) => !v)}
       >
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Dimensions</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.dimensions')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">
             {docWidth} × {docHeight}
           </span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Layers</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.layers')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">{layers.length}</span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Tile Grid</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.tileGrid')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">
             {tileCols} × {tileRows}
           </span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">Mip Levels</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.mipLevels')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">{mipLevels}</span>
         </div>
         <div className="px-2.5 py-1.5 grid grid-cols-[88px_1fr] items-center gap-2">
-          <span className="text-[var(--ps-panel-muted)]">History</span>
+          <span className="text-[var(--ps-panel-muted)]">{t('drafting.history')}</span>
           <span className="font-mono-nums text-[var(--ps-panel-text)]">{historyCount}</span>
         </div>
       </AccordionCard>

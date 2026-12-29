@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, Search, Terminal, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
 
 export interface WorkspaceCommandEntry {
   id: string;
@@ -26,29 +27,23 @@ interface CommandBarProps {
 }
 
 function loadCommandHistory(): CommandHistoryItem[] {
-  try {
-    const raw = window.localStorage.getItem(CMD_HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item): CommandHistoryItem | null => {
-        if (typeof item === 'string') {
-          return { command: item, executedAt: Date.now() };
-        }
-        if (item && typeof item.command === 'string') {
-          return {
-            command: item.command,
-            executedAt: typeof item.executedAt === 'number' ? item.executedAt : Date.now(),
-          };
-        }
-        return null;
-      })
-      .filter((item): item is CommandHistoryItem => item !== null)
-      .slice(0, MAX_COMMAND_HISTORY);
-  } catch {
-    return [];
-  }
+  const parsed = readSafeStorageJson<unknown>(CMD_HISTORY_KEY, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((item): CommandHistoryItem | null => {
+      if (typeof item === 'string') {
+        return { command: item, executedAt: Date.now() };
+      }
+      if (item && typeof item.command === 'string') {
+        return {
+          command: item.command,
+          executedAt: typeof item.executedAt === 'number' ? item.executedAt : Date.now(),
+        };
+      }
+      return null;
+    })
+    .filter((item): item is CommandHistoryItem => item !== null)
+    .slice(0, MAX_COMMAND_HISTORY);
 }
 
 function formatHistoryTime(ts: number): string {
@@ -96,11 +91,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({ visible, commands, input
 
   const persistHistory = (items: CommandHistoryItem[]) => {
     setHistory(items);
-    try {
-      window.localStorage.setItem(CMD_HISTORY_KEY, JSON.stringify(items));
-    } catch {
-      // ignore storage errors
-    }
+    writeSafeStorageJson(CMD_HISTORY_KEY, items);
   };
 
   const executeEntry = (entry: WorkspaceCommandEntry) => {

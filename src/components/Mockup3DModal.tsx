@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
@@ -32,6 +33,8 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
     addLayer,
     showToast,
   } = useEditor();
+  useModalEscape(open, onClose);
+
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<ReturnType<typeof createMockupSceneController> | null>(null);
@@ -153,6 +156,7 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
     <div
       className="fixed inset-0 z-50 flex flex-col bg-[#0c0f15] text-zinc-100 select-none"
       role="dialog"
+      aria-modal="true"
       aria-label="3D Product Mockup & Extrusion Studio"
     >
       {/* Top Studio Bar */}

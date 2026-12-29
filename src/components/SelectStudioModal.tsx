@@ -449,6 +449,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Select Engine & Matting Studio"
     >
       <div className="w-full max-w-5xl rounded-2xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">

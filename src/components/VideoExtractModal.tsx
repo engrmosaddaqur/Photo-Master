@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { Film, Layers, Lock, Play, Sparkles, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -35,6 +36,8 @@ export const VideoExtractModal: React.FC = () => {
     setRightPanelTab,
     showToast,
   } = useEditor();
+  useModalEscape(videoExtractModalOpen, () => setVideoExtractModalOpen(false));
+
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -205,6 +208,9 @@ export const VideoExtractModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Video Frame Extractor"
       onClick={() => setVideoExtractModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
     >

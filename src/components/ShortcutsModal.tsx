@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, RotateCcw, Search, X } from 'lucide-react';
+import { Download, Keyboard, RotateCcw, Search, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { KEYBOARD_SHORTCUTS, ShortcutDefinition } from './GlobalShortcuts';
 import {
   CustomShortcutMap,
@@ -12,6 +13,7 @@ import {
   resolveEffectiveShortcutKeys,
   saveCustomShortcut,
 } from '../services/shortcutCustomizer';
+import { downloadShortcutsCheatSheet } from '../services/shortcutsCheatSheet';
 
 export function filterShortcuts(
   query: string,
@@ -44,7 +46,7 @@ const CATEGORIES: ShortcutDefinition['category'][] = [
 ];
 
 export const ShortcutsModal: React.FC = () => {
-  const { shortcutsModalOpen, setShortcutsModalOpen } = useEditor();
+  const { shortcutsModalOpen, setShortcutsModalOpen, language } = useEditor();
   const [query, setQuery] = useState('');
   const [customMap, setCustomMap] = useState<CustomShortcutMap>(() => loadCustomShortcuts());
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -114,6 +116,9 @@ export const ShortcutsModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={translate(language, 'shortcuts.title')}
       onClick={() => setShortcutsModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
     >
@@ -128,7 +133,7 @@ export const ShortcutsModal: React.FC = () => {
               <Keyboard className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-display font-semibold">Keyboard Shortcuts</h2>
+              <h2 className="text-base font-display font-semibold">{translate(language, 'shortcuts.title')}</h2>
               <p className="text-xs text-zinc-500">
                 Click any shortcut badge to remap · Press{' '}
                 <kbd className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono-nums text-[10px]">
@@ -150,12 +155,23 @@ export const ShortcutsModal: React.FC = () => {
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
-                Reset All ({customCount})
+                {translate(language, 'shortcuts.resetAll')} ({customCount})
               </button>
             )}
             <button
               type="button"
+              onClick={() => downloadShortcutsCheatSheet(effectiveShortcuts, CATEGORIES)}
+              aria-label="Download Printable Shortcuts Cheat Sheet"
+              title="Download printable offline HTML cheat sheet"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-[11px] font-semibold text-sky-400 cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              {translate(language, 'shortcuts.cheatSheet')}
+            </button>
+            <button
+              type="button"
               onClick={() => setShortcutsModalOpen(false)}
+              aria-label={translate(language, 'shortcuts.close')}
               className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -172,7 +188,7 @@ export const ShortcutsModal: React.FC = () => {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search ${KEYBOARD_SHORTCUTS.length} shortcuts (e.g. Undo, Crop, Ctrl, Export, B)...`}
+              placeholder={translate(language, 'shortcuts.searchPlaceholder')}
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-500"
             />
           </div>

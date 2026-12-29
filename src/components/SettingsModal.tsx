@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useMemo, useRef } from 'react';
 import {
   Cpu,
@@ -24,7 +25,7 @@ import {
   ThemeMode,
   WorkspacePlatformMode,
 } from '../types/editor';
-import { LANGUAGE_OPTIONS } from '../i18n/translations';
+import { LANGUAGE_OPTIONS, translate } from '../i18n/translations';
 import { detectGpuCapabilities } from '../preset-engine/webglEngine';
 import {
   GpuComputeCapabilities,
@@ -63,6 +64,8 @@ export const SettingsModal: React.FC = () => {
     importWorkspaceSync,
     showToast,
   } = useEditor();
+  useModalEscape(settingsModalOpen, () => setSettingsModalOpen(false));
+
 
   const syncImportRef = useRef<HTMLInputElement | null>(null);
   const gpuInfo = useMemo(() => detectGpuCapabilities(), [settingsModalOpen]);
@@ -106,6 +109,9 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={translate(language, 'settings.title')}
       onClick={() => setSettingsModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
     >
@@ -120,7 +126,7 @@ export const SettingsModal: React.FC = () => {
               <Settings className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-display font-semibold">Studio Settings</h2>
+              <h2 className="text-base font-display font-semibold">{translate(language, 'settings.title')}</h2>
               <p className="text-xs text-zinc-500">
                 Performance, language, stylus response & cross-device sync
               </p>
@@ -424,7 +430,7 @@ export const SettingsModal: React.FC = () => {
 };
 
 const DiagnosticsBenchmarkSection: React.FC = () => {
-  const { restoreRecoveryCheckpoint } = useEditor();
+  const { restoreRecoveryCheckpoint, language } = useEditor();
   const [report, setReport] = React.useState<BenchmarkReport | null>(null);
   const workerStats = getCompositorWorkerStats();
   const binStats = getBinaryHistoryStats();
@@ -478,7 +484,7 @@ const DiagnosticsBenchmarkSection: React.FC = () => {
           </div>
         </div>
       )}
-      <RecoveryBackupsSection onRestoreCheckpoint={restoreRecoveryCheckpoint} />
+      <RecoveryBackupsSection onRestoreCheckpoint={restoreRecoveryCheckpoint} language={language} />
     </div>
   );
 };

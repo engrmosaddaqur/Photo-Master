@@ -428,6 +428,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({ onOpenWorkspaceMan
   return (
     <div
       data-startup-screen="true"
+      data-cad-shell="true"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);

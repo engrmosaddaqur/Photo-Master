@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React from 'react';
 import { X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -5,10 +6,15 @@ import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 
 export const AboutModal: React.FC = () => {
   const { aboutModalOpen, setAboutModalOpen, allPresets } = useEditor();
+  useModalEscape(aboutModalOpen, () => setAboutModalOpen(false));
+
   if (!aboutModalOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div role="dialog"
+      aria-modal="true"
+      aria-label="About PHOTO MASTER"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800">
           <span className="text-sm font-display font-semibold">About PHOTO MASTER</span>

@@ -33,6 +33,7 @@ import {
   parsePmPackBundle,
 } from '../services/bundlePackager';
 import { GuidedTourModal } from './GuidedTourModal';
+import { translate } from '../i18n/translations';
 import { RightPanelTab, ToolId } from '../types/editor';
 
 type HomeNavSection = 'home' | 'learn' | 'your-files' | 'sample-photos' | 'templates';
@@ -166,6 +167,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
     setRightPanelTab,
     setRightPanelCollapsed,
     openBatchModal,
+    language,
     showToast,
   } = useEditor();
 
@@ -232,6 +234,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
 
   return (
     <div
+      data-cad-shell="true"
       className="flex-1 flex min-h-0 overflow-hidden bg-zinc-100 dark:bg-[#19191b] text-zinc-900 dark:text-zinc-100 relative"
       onDragOver={(e) => {
         e.preventDefault();
@@ -271,14 +274,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             onClick={() => setNewDocModalOpen(true)}
             className="w-full py-2 px-4 rounded-full bg-[#1473e6] hover:bg-[#0d66d0] text-white text-xs font-semibold transition-colors shadow-xs"
           >
-            New file
+            {translate(language, 'home.newFile')}
           </button>
           <button
             type="button"
             onClick={onOpenFileDialog}
             className="w-full py-1.5 px-4 rounded-full text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-[#323237] text-xs font-medium transition-colors"
           >
-            Open...
+            {translate(language, 'home.open')}
           </button>
         </div>
 
@@ -306,7 +309,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             }`}
           >
             <Home className="w-4 h-4 shrink-0" />
-            <span>Home</span>
+            <span>{translate(language, 'home.navHome')}</span>
           </button>
           <button
             type="button"
@@ -318,11 +321,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             }`}
           >
             <Lightbulb className="w-4 h-4 shrink-0" />
-            <span>Learn</span>
+            <span>{translate(language, 'home.navLearn')}</span>
           </button>
 
           <div className="pt-4 pb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-            Files
+            {translate(language, 'home.filesSection')}
           </div>
 
           <button
@@ -336,7 +339,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
           >
             <span className="flex items-center gap-2.5">
               <FolderOpen className="w-4 h-4 shrink-0" />
-              <span>Your files</span>
+              <span>{translate(language, 'home.yourFiles')}</span>
             </span>
             {savedProjects.length > 0 && (
               <span className="text-[10px] font-mono-nums text-zinc-400">{savedProjects.length}</span>
@@ -352,7 +355,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             }`}
           >
             <ImageIcon className="w-4 h-4 shrink-0" />
-            <span>Sample photos</span>
+            <span>{translate(language, 'home.samplePhotos')}</span>
           </button>
           <button
             type="button"
@@ -364,7 +367,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             }`}
           >
             <LayoutTemplate className="w-4 h-4 shrink-0" />
-            <span>Templates</span>
+            <span>{translate(language, 'home.templates')}</span>
           </button>
           <button
             type="button"
@@ -372,7 +375,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenFileDialog }) => {
             className="w-full px-3 py-2 rounded-md flex items-center gap-2.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-[#2c2c31] transition-colors whitespace-nowrap"
           >
             <Images className="w-4 h-4 shrink-0 text-sky-400" />
-            <span>Batch Studio</span>
+            <span>{translate(language, 'home.batchStudio')}</span>
           </button>
           <button
             type="button"

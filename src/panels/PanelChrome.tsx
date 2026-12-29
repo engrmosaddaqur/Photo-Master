@@ -143,7 +143,7 @@ const DEFAULT_SLOT: CloneSlotState = {
 /**
  * Authentic Photoshop CC Clone Source Panel matching Video 2 (`Panels_5636f1f6.mp4`).
  */
-export const CloneSourcePanel: React.FC = () => {
+export const CloneSourcePanel: React.FC = React.memo(() => {
   const {
     cloneShowOverlay,
     setCloneShowOverlay,
@@ -210,6 +210,7 @@ export const CloneSourcePanel: React.FC = () => {
             showToast(`Clone Source ${activeSlot + 1} transform reset`);
           }}
           title="Reset Transform"
+          aria-label="Reset Transform"
           className="p-1 rounded-xs hover:bg-black/10 dark:hover:bg-white/10 text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]"
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -264,6 +265,8 @@ export const CloneSourcePanel: React.FC = () => {
             type="button"
             onClick={() => patchSlot({ linkScale: !current.linkScale })}
             title="Maintain Aspect Ratio"
+            aria-label="Maintain Aspect Ratio"
+            aria-pressed={current.linkScale}
             className="p-0.5 rounded-xs text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]"
           >
             {current.linkScale ? <Link2 className="w-3 h-3" /> : <Unlink2 className="w-3 h-3 opacity-50" />}
@@ -303,6 +306,8 @@ export const CloneSourcePanel: React.FC = () => {
               type="button"
               onClick={() => patchSlot({ flipH: !current.flipH })}
               title="Flip Horizontal"
+              aria-label="Flip Horizontal"
+              aria-pressed={current.flipH}
               className={`p-1 rounded-xs border ${
                 current.flipH
                   ? 'bg-[var(--ps-panel-row-active)] border-[#8a8a8a] text-white'
@@ -315,6 +320,8 @@ export const CloneSourcePanel: React.FC = () => {
               type="button"
               onClick={() => patchSlot({ flipV: !current.flipV })}
               title="Flip Vertical"
+              aria-label="Flip Vertical"
+              aria-pressed={current.flipV}
               className={`p-1 rounded-xs border ${
                 current.flipV
                   ? 'bg-[var(--ps-panel-row-active)] border-[#8a8a8a] text-white'
@@ -435,4 +442,4 @@ export const CloneSourcePanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

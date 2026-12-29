@@ -21,7 +21,7 @@ import { useEditor } from '../state/EditorContext';
 import { FILTER_SCRIPT_PRESETS, validateFilterScript } from '../services/filterScriptSandbox';
 import { PanelMenuButton, PanelMenuItem } from './PanelChrome';
 
-export const ChannelsPanel: React.FC = () => {
+export const ChannelsPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     channelVisibility,
@@ -169,6 +169,8 @@ export const ChannelsPanel: React.FC = () => {
                 soloChannel('all');
               }}
               title="Show RGB Composite"
+              aria-label="Show RGB Composite"
+              aria-pressed={isAllRgb}
               className="w-8 h-full flex items-center justify-center border-r border-[var(--ps-panel-border)] shrink-0 text-[var(--ps-panel-text)]"
             >
               {isAllRgb ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-40" />}
@@ -216,6 +218,8 @@ export const ChannelsPanel: React.FC = () => {
                     toggleChannel(ch.key);
                   }}
                   title={visible ? `Hide ${ch.label} channel` : `Show ${ch.label} channel`}
+                  aria-label={visible ? `Hide ${ch.label} channel` : `Show ${ch.label} channel`}
+                  aria-pressed={visible}
                   className="w-8 h-full flex items-center justify-center border-r border-[var(--ps-panel-border)] shrink-0 text-[var(--ps-panel-text)]"
                 >
                   {visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-40" />}
@@ -268,6 +272,7 @@ export const ChannelsPanel: React.FC = () => {
                       loadSavedSelectionChannel(ch.id);
                     }}
                     title="Load selection onto canvas"
+                    aria-label={`Load selection ${ch.name}`}
                     className="px-1.5 py-0.5 rounded-xs bg-black/20 hover:bg-[#1473e6] hover:text-white text-[10px]"
                   >
                     Load
@@ -279,6 +284,7 @@ export const ChannelsPanel: React.FC = () => {
                       deleteSavedSelectionChannel(ch.id);
                     }}
                     title="Delete Alpha channel"
+                    aria-label={`Delete Alpha channel ${ch.name}`}
                     className="p-0.5 text-[var(--ps-panel-muted)] hover:text-rose-400"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -422,6 +428,7 @@ export const ChannelsPanel: React.FC = () => {
           disabled={!activeAlpha}
           onClick={() => activeAlpha && loadSavedSelectionChannel(activeAlpha.id)}
           title="Load channel as selection"
+          aria-label="Load channel as selection"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <CircleDashed className="w-3.5 h-3.5" />
@@ -434,6 +441,7 @@ export const ChannelsPanel: React.FC = () => {
             setChannelName('');
           }}
           title="Save selection as channel"
+          aria-label="Save selection as channel"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <svg viewBox="0 0 18 14" className="w-4 h-3.5 fill-current">
@@ -447,6 +455,7 @@ export const ChannelsPanel: React.FC = () => {
             saveActiveSelectionChannel(`Alpha ${(activeDoc.savedChannels?.length ?? 0) + 1}`);
           }}
           title="Create new channel"
+          aria-label="Create new channel"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <FilePlus2 className="w-3.5 h-3.5" />
@@ -461,6 +470,7 @@ export const ChannelsPanel: React.FC = () => {
             }
           }}
           title="Delete current channel"
+          aria-label="Delete current channel"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:text-rose-400 hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -468,9 +478,9 @@ export const ChannelsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 
-export const PathsPanel: React.FC = () => {
+export const PathsPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     setActiveTool,
@@ -744,6 +754,7 @@ export const PathsPanel: React.FC = () => {
           disabled={!activePath}
           onClick={() => activePath && fillSavedPath(activePath.id)}
           title="Fill path with foreground color"
+          aria-label="Fill path with foreground color"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <Circle className="w-3.5 h-3.5 fill-current" />
@@ -753,6 +764,7 @@ export const PathsPanel: React.FC = () => {
           disabled={!activePath}
           onClick={() => activePath && strokeSavedPath(activePath.id)}
           title="Stroke path with brush"
+          aria-label="Stroke path with brush"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <Circle className="w-3.5 h-3.5" />
@@ -762,6 +774,7 @@ export const PathsPanel: React.FC = () => {
           disabled={!activePath}
           onClick={() => activePath && selectionFromSavedPath(activePath.id)}
           title="Load path as a selection"
+          aria-label="Load path as a selection"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <CircleDashed className="w-3.5 h-3.5" />
@@ -770,6 +783,7 @@ export const PathsPanel: React.FC = () => {
           type="button"
           onClick={() => showToast('Select the Pen Tool (P) to draw a work path')}
           title="Make work path from selection"
+          aria-label="Make work path from selection"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10"
         >
           <CheckSquare className="w-3.5 h-3.5" />
@@ -779,6 +793,7 @@ export const PathsPanel: React.FC = () => {
           disabled={!activePath}
           onClick={() => activePath && convertPathToVectorMask(activePath.id)}
           title="Add a vector mask"
+          aria-label="Add a vector mask"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <svg viewBox="0 0 18 14" className="w-4 h-3.5 fill-current">
@@ -792,6 +807,7 @@ export const PathsPanel: React.FC = () => {
             setActiveTool('pen');
           }}
           title="Create new path"
+          aria-label="Create new path"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:bg-black/15 dark:hover:bg-white/10"
         >
           <FilePlus2 className="w-3.5 h-3.5" />
@@ -801,6 +817,7 @@ export const PathsPanel: React.FC = () => {
           disabled={!activePath}
           onClick={() => activePath && deleteSavedPath(activePath.id)}
           title="Delete current path"
+          aria-label="Delete current path"
           className="p-1 rounded-xs text-[var(--ps-panel-text)] hover:text-rose-400 hover:bg-black/15 dark:hover:bg-white/10 disabled:opacity-35"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -808,9 +825,9 @@ export const PathsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 
-export const ActionsPanel: React.FC = () => {
+export const ActionsPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     actionMacros,
@@ -1024,4 +1041,4 @@ export const ActionsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

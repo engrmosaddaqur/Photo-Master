@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { Aperture, Check, RotateCcw, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -20,6 +21,8 @@ export const RawDevelopModal: React.FC = () => {
     openDevelopedRawDocument,
     showToast,
   } = useEditor();
+  useModalEscape(rawDevelopModalOpen, () => setRawDevelopModalOpen(false));
+
 
   const [settings, setSettings] = useState<RawDevelopSettings>(DEFAULT_RAW_DEVELOP_SETTINGS);
   const [isApplying, setIsApplying] = useState(false);
@@ -132,6 +135,7 @@ export const RawDevelopModal: React.FC = () => {
       onClick={() => setRawDevelopModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Camera RAW Develop Studio"
     >
       <div

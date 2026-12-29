@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { Combine, Layers, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -27,6 +28,8 @@ export const MultiPhotoMergeModal: React.FC = () => {
     setCameraBracketPhotos,
     showToast,
   } = useEditor();
+  useModalEscape(multiMergeModalOpen, () => setMultiMergeModalOpen(false));
+
 
   const [mode, setMode] = useState<MergeMode>('hdr');
   const [frames, setFrames] = useState<MergeSourceFrame[]>([]);
@@ -204,6 +207,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
       onClick={() => setMultiMergeModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Multi-Photo Merge Studio"
     >
       <div

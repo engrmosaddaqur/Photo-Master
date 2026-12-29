@@ -15,6 +15,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { HistoryEntry } from '../types/editor';
 
 export function summarizeHistoryEntry(entry: HistoryEntry, presetName?: string): string {
@@ -46,7 +47,7 @@ export function summarizeHistoryEntry(entry: HistoryEntry, presetName?: string):
   return parts.join(' · ') || 'Base original image';
 }
 
-export const HistoryPanel: React.FC = () => {
+export const HistoryPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     allPresets,
@@ -61,6 +62,7 @@ export const HistoryPanel: React.FC = () => {
     globalHistoryIndex,
     jumpToGlobalHistory,
     truncateGlobalFutureHistory,
+    language,
   } = useEditor();
 
   const [snapshotName, setSnapshotName] = useState('');
@@ -88,10 +90,10 @@ export const HistoryPanel: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="font-semibold flex items-center gap-1.5">
             <HistoryIcon className="w-3.5 h-3.5 text-sky-400" />
-            <span>History Manager</span>
+            <span>{translate(language, 'history.title')}</span>
           </div>
           <span className="font-mono-nums text-[10px] text-[var(--ps-panel-muted)]">
-            Step {activeIndex + 1} / {Math.max(1, totalSteps)}
+            {translate(language, 'history.step')} {activeIndex + 1} / {Math.max(1, totalSteps)}
           </span>
         </div>
 
@@ -106,7 +108,7 @@ export const HistoryPanel: React.FC = () => {
                 : 'text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
             }`}
           >
-            Global ({globalHistory.length})
+            {translate(language, 'history.global')} ({globalHistory.length})
           </button>
           <button
             type="button"
@@ -117,7 +119,7 @@ export const HistoryPanel: React.FC = () => {
                 : 'text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]'
             }`}
           >
-            Photo ({activeDoc.history.length})
+            {translate(language, 'history.photo')} ({activeDoc.history.length})
           </button>
         </div>
 
@@ -128,18 +130,20 @@ export const HistoryPanel: React.FC = () => {
             onClick={undo}
             disabled={!canUndo}
             title="Step Back (Ctrl+Z)"
+            aria-label="Step Back"
             className="py-1 px-1.5 rounded-xs bg-[var(--ps-panel-bg)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] disabled:opacity-35 flex items-center justify-center gap-1 font-medium text-[10px]"
           >
-            <Undo2 className="w-3 h-3" /> Back
+            <Undo2 className="w-3 h-3" /> {translate(language, 'history.back')}
           </button>
           <button
             type="button"
             onClick={redo}
             disabled={!canRedo}
             title="Step Forward (Ctrl+Shift+Z)"
+            aria-label="Step Forward"
             className="py-1 px-1.5 rounded-xs bg-[var(--ps-panel-bg)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] disabled:opacity-35 flex items-center justify-center gap-1 font-medium text-[10px]"
           >
-            <Redo2 className="w-3 h-3" /> Next
+            <Redo2 className="w-3 h-3" /> {translate(language, 'history.next')}
           </button>
           <button
             type="button"
@@ -148,7 +152,7 @@ export const HistoryPanel: React.FC = () => {
             title="Jump back to initial opened state"
             className="py-1 px-1.5 rounded-xs bg-[var(--ps-panel-bg)] border border-[var(--ps-panel-border)] hover:bg-[var(--ps-panel-row-hover)] disabled:opacity-35 flex items-center justify-center gap-1 font-medium text-[10px]"
           >
-            <RotateCcw className="w-3 h-3" /> Orig
+            <RotateCcw className="w-3 h-3" /> {translate(language, 'history.original')}
           </button>
           <button
             type="button"
@@ -156,7 +160,7 @@ export const HistoryPanel: React.FC = () => {
             title="Bookmark current edit state as a named snapshot"
             className="py-1 px-1.5 rounded-xs bg-[#1473e6] hover:bg-[#0d66d0] text-white font-semibold flex items-center justify-center gap-1 text-[10px]"
           >
-            <Camera className="w-3 h-3" /> Snap
+            <Camera className="w-3 h-3" /> {translate(language, 'history.snap')}
           </button>
         </div>
 
@@ -166,7 +170,7 @@ export const HistoryPanel: React.FC = () => {
               type="text"
               value={snapshotName}
               onChange={(e) => setSnapshotName(e.target.value)}
-              placeholder="Checkpoint name..."
+              placeholder={translate(language, 'history.checkpointPlaceholder')}
               autoFocus
               className="ps-panel-input flex-1 px-2 py-1 rounded-xs text-[10px] focus:outline-none focus:border-[#1473e6]"
             />
@@ -174,7 +178,7 @@ export const HistoryPanel: React.FC = () => {
               type="submit"
               className="px-2.5 py-1 rounded-xs bg-[#1473e6] text-white font-semibold text-[10px]"
             >
-              Save
+              {translate(language, 'history.save')}
             </button>
           </form>
         )}
@@ -309,4 +313,4 @@ export const HistoryPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

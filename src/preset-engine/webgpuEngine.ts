@@ -13,6 +13,75 @@ export interface GpuComputeCapabilities {
   maxStorageBufferMb: number;
 }
 
+interface WebGpuAdapterInfo {
+  description?: string;
+  architecture?: string;
+  vendor?: string;
+}
+
+interface WebGpuBuffer {
+  mapAsync(mode: number): Promise<void>;
+  getMappedRange(): ArrayBuffer;
+  unmap(): void;
+  destroy(): void;
+}
+
+interface WebGpuComputePass {
+  setPipeline(pipeline: unknown): void;
+  setBindGroup(index: number, bindGroup: unknown): void;
+  dispatchWorkgroups(x: number, y?: number, z?: number): void;
+  end(): void;
+}
+
+interface WebGpuCommandEncoder {
+  beginComputePass(): WebGpuComputePass;
+  copyBufferToBuffer(
+    source: WebGpuBuffer,
+    sourceOffset: number,
+    destination: WebGpuBuffer,
+    destinationOffset: number,
+    size: number
+  ): void;
+  finish(): unknown;
+}
+
+interface WebGpuDevice {
+  queue: {
+    writeBuffer(
+      buffer: WebGpuBuffer,
+      bufferOffset: number,
+      data: ArrayBufferLike,
+      dataOffset?: number,
+      size?: number
+    ): void;
+    submit(commandBuffers: unknown[]): void;
+  };
+  createBuffer(descriptor: { size: number; usage: number }): WebGpuBuffer;
+  createShaderModule(descriptor: { code: string }): unknown;
+  createComputePipeline(descriptor: {
+    layout: 'auto';
+    compute: { module: unknown; entryPoint: string };
+  }): { getBindGroupLayout(index: number): unknown };
+  createBindGroup(descriptor: {
+    layout: unknown;
+    entries: Array<{ binding: number; resource: { buffer: WebGpuBuffer } }>;
+  }): unknown;
+  createCommandEncoder(): WebGpuCommandEncoder;
+}
+
+interface WebGpuAdapter {
+  info?: WebGpuAdapterInfo;
+  limits?: { maxStorageBufferBindingSize?: number };
+  requestAdapterInfo?: () => Promise<WebGpuAdapterInfo>;
+  requestDevice(): Promise<WebGpuDevice | null>;
+}
+
+interface NavigatorWithGpu {
+  gpu?: {
+    requestAdapter(options?: { powerPreference?: 'high-performance' | 'low-power' }): Promise<WebGpuAdapter | null>;
+  };
+}
+
 const WGSL_GRADE_SHADER = /* wgsl */ `
 struct GradeUniforms {
   width: u32,
@@ -90,7 +159,8 @@ export function isWebGpuPreferred(): boolean {
 }
 
 export async function probeGpuComputeCapabilities(): Promise<GpuComputeCapabilities> {
-  const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { gpu?: any }) : undefined;
+  const nav =
+    typeof navigator !== 'undefined' ? (navigator as unknown as NavigatorWithGpu) : undefined;
   let hasWebGpu = false;
   let adapterName = 'Software / Worker Fallback';
   let maxStorageBufferMb = 0;
@@ -156,7 +226,8 @@ export async function applyWebGpuComputeFilterBuffer(
   const warmth = Math.max(-50, Math.min(50, params.warmth ?? 0)) / 260;
   const vignette = Math.max(0, Math.min(100, params.vignette ?? 0)) / 100;
 
-  const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { gpu?: any }) : undefined;
+  const nav =
+    typeof navigator !== 'undefined' ? (navigator as unknown as NavigatorWithGpu) : undefined;
   if (cachedWebGpuPreferred && nav?.gpu && typeof nav.gpu.requestAdapter === 'function') {
     try {
       const adapter = await nav.gpu.requestAdapter({ powerPreference: 'high-performance' });

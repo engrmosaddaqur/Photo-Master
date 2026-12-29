@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readSafeStorageString, writeSafeStorageString } from '../services/safeStorage';
 import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { buildOnionSkinLayers, evaluateLayersAtFrame } from '../services/animationEngine';
@@ -36,6 +37,7 @@ import { CanvasInteractionHud } from './canvas/CanvasInteractionHud';
 import { FreeTransformOverlay } from './canvas/FreeTransformOverlay';
 import { deriveInteractionHudState } from './canvas/canvasHudHelpers';
 import { hexToRgbTuple, shiftHexHue } from './canvas/canvasColorUtils';
+import { clampZoomLevel, computeFitZoomScale } from './canvas/canvasViewportMath';
 import { sharedCanvasRenderScheduler } from '../layers/renderScheduler';
 import { recordRasterLayerDelta } from '../layers/rasterHistoryHelper';
 import { NewGuideModal } from './canvas/NewGuideModal';
@@ -266,12 +268,8 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
   const brushHudMountRef = useRef(true);
   const [hudCollapsed, setHudCollapsed] = useState<boolean>(false);
   const [canvasBackdrop, setCanvasBackdrop] = useState<CanvasBackdropMode>(() => {
-    try {
-      const saved = window.localStorage.getItem(BACKDROP_STORAGE_KEY);
-      if (saved === 'dark' || saved === 'neutral' || saved === 'checker') return saved;
-    } catch {
-      // ignore storage errors
-    }
+    const saved = readSafeStorageString(BACKDROP_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'neutral' || saved === 'checker') return saved;
     return 'dark';
   });
   const [guidesLocked, setGuidesLocked] = useState<boolean>(false);
@@ -373,11 +371,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     setCanvasBackdrop((prev) => {
       const next: CanvasBackdropMode =
         prev === 'dark' ? 'neutral' : prev === 'neutral' ? 'checker' : 'dark';
-      try {
-        window.localStorage.setItem(BACKDROP_STORAGE_KEY, next);
-      } catch {
-        // ignore storage errors
-      }
+      writeSafeStorageString(BACKDROP_STORAGE_KEY, next);
       return next;
     });
   }, []);
@@ -393,10 +387,14 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       return;
     }
     const rulerInset = showRulers && !compact ? 20 : 0;
-    const availW = Math.max(120, vp.clientWidth - rulerInset - 40);
-    const availH = Math.max(120, vp.clientHeight - rulerInset - 48);
-    const scale = Math.min(availW / cv.offsetWidth, availH / cv.offsetHeight);
-    setZoom(Math.max(0.1, Math.min(8, Number(scale.toFixed(2)))));
+    const fit = computeFitZoomScale(
+      cv.offsetWidth,
+      cv.offsetHeight,
+      vp.clientWidth - rulerInset,
+      vp.clientHeight - rulerInset,
+      24
+    );
+    setZoom(fit);
   }, [compact, setPan, setZoom, showRulers]);
 
   // Measure viewport & rendered canvas bounding box for zoom/pan-synced rulers
@@ -985,7 +983,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const rawDelta = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
     if (rawDelta === 0) return;
     const factor = rawDelta < 0 ? 1.12 : 1 / 1.12;
-    const nextZoom = Math.max(0.15, Math.min(8, Number((zoom * factor).toFixed(3))));
+    const nextZoom = clampZoomLevel(zoom * factor);
     setZoom(nextZoom);
   };
 
@@ -1089,7 +1087,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     if (e.target === e.currentTarget && e.button !== 2) {
       if (contextMenu) setContextMenu(null);
       if (activeTool === 'zoom') {
-        setZoom(Math.max(0.15, Math.min(8, Number((e.altKey ? zoom / 1.25 : zoom * 1.25).toFixed(3)))));
+        setZoom(clampZoomLevel(e.altKey ? zoom / 1.25 : zoom * 1.25));
         return;
       }
       if (e.button === 1 || activeTool === 'hand') {
@@ -1120,10 +1118,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
         const pts = Array.from(touchPointersRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const scale = dist / pinchStateRef.current.initialDistance;
-        const nextZoom = Math.max(
-          0.15,
-          Math.min(8, Number((pinchStateRef.current.initialZoom * scale).toFixed(3)))
-        );
+        const nextZoom = clampZoomLevel(pinchStateRef.current.initialZoom * scale);
         setZoom(nextZoom);
         return;
       }
@@ -1176,7 +1171,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
     const docNorm = mapDisplayNormToDocNorm(norm.x, norm.y, activeDoc.crop, activeDoc.transform);
 
     if (activeTool === 'zoom') {
-      setZoom(Math.max(0.15, Math.min(8, e.altKey ? zoom / 1.25 : zoom * 1.25)));
+      setZoom(clampZoomLevel(e.altKey ? zoom / 1.25 : zoom * 1.25));
       return;
     }
 
@@ -3084,7 +3079,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 aria-label="Canvas Zoom Out"
                 title="Zoom Out"
-                onClick={() => setZoom(Math.max(0.1, Number((zoom / 1.25).toFixed(2))))}
+                onClick={() => setZoom(clampZoomLevel(zoom / 1.25))}
                 className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
@@ -3104,7 +3099,7 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
                 type="button"
                 aria-label="Canvas Zoom In"
                 title="Zoom In"
-                onClick={() => setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2))))}
+                onClick={() => setZoom(clampZoomLevel(zoom * 1.25))}
                 className="w-6 h-6 rounded-xs flex items-center justify-center hover:bg-[var(--ws-hover)] hover:text-[var(--ws-text)] transition-colors"
               >
                 <ZoomIn className="w-3.5 h-3.5" />

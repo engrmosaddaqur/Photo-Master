@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Film, Printer, Sparkles, X } from 'lucide-react';
+import { BookmarkPlus, Download, Film, Printer, Sparkles, Trash2, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 import {
   ExportFormat,
@@ -9,7 +10,13 @@ import {
   formatExportFilename,
   triggerBlobDownload,
 } from '../export/exporter';
-
+import {
+  BUILTIN_EXPORT_PRESETS,
+  SavedExportPreset,
+  deleteCustomExportPreset,
+  loadCustomExportPresets,
+  saveCustomExportPreset,
+} from '../services/exportPresetsStore';
 import { PrintIccProfile } from '../services/proFormats';
 
 const TEMPLATE_TOKENS = ['{name}', '{preset}', '{w}', '{h}', '{date}'];
@@ -23,6 +30,7 @@ export const ExportModal: React.FC = () => {
     setPrintModalOpen,
     exportPmasterFile,
     applyLayerMotionPreset,
+    language,
     showToast,
   } = useEditor();
   const [format, setFormat] = useState<ExportFormat>('jpeg');
@@ -48,6 +56,22 @@ export const ExportModal: React.FC = () => {
   const [gifFps, setGifFps] = useState<12 | 24 | 30 | 60>(activeDoc?.animation?.fps ?? 24);
   const [gifFrames, setGifFrames] = useState<number>(activeDoc?.animation?.totalFrames ?? 24);
   const [gifLoop, setGifLoop] = useState<boolean>(activeDoc?.animation?.loop ?? true);
+  const [customExportPresets, setCustomExportPresets] = useState<SavedExportPreset[]>(() =>
+    loadCustomExportPresets()
+  );
+  const [exportPresetName, setExportPresetName] = useState<string>('');
+  const [savingExportPreset, setSavingExportPreset] = useState<boolean>(false);
+
+  const applyExportPreset = (preset: SavedExportPreset) => {
+    setFormat(preset.format);
+    setQuality(preset.quality);
+    setDimPresetId(preset.dimPresetId);
+    setFilenameTemplate(preset.filenameTemplate);
+    setDpi(preset.dpi);
+    setTransparentBg(preset.transparentBg);
+    setOutputSharpen(preset.outputSharpen);
+    showToast(`Applied export preset "${preset.name}"`);
+  };
 
   useEffect(() => {
     if (!exportModalOpen) return;
@@ -158,12 +182,15 @@ export const ExportModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div role="dialog"
+      aria-modal="true"
+      aria-label={translate(language, 'export.title')}
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] studio-modal-enter">
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
           <div>
             <h2 className="text-base font-display font-semibold text-zinc-900 dark:text-zinc-100">
-              Export Photograph
+              {translate(language, 'export.title')}
             </h2>
             <p className="text-xs text-zinc-500 mt-0.5">
               {activeDoc.name} · {activePreset ? activePreset.name : 'Manual Grade'}
@@ -171,7 +198,7 @@ export const ExportModal: React.FC = () => {
           </div>
           <button
             type="button"
-            aria-label="Close export"
+            aria-label={translate(language, 'export.close')}
             onClick={() => setExportModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >
@@ -180,6 +207,95 @@ export const ExportModal: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-4 text-sm overflow-y-auto flex-1">
+          {/* Saved Export Presets */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                {translate(language, 'export.presets')}
+              </label>
+              <button
+                type="button"
+                onClick={() => setSavingExportPreset((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:text-sky-300"
+              >
+                <BookmarkPlus className="w-3 h-3" />
+                {savingExportPreset
+                  ? translate(language, 'export.cancel')
+                  : translate(language, 'export.saveCurrent')}
+              </button>
+            </div>
+            {savingExportPreset && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const res = saveCustomExportPreset({
+                    name: exportPresetName,
+                    format,
+                    quality,
+                    dimPresetId,
+                    filenameTemplate,
+                    dpi,
+                    transparentBg,
+                    outputSharpen,
+                  });
+                  if (res.saved) {
+                    setCustomExportPresets(res.presets);
+                    setExportPresetName('');
+                    setSavingExportPreset(false);
+                    showToast(`Saved export preset "${res.saved.name}"`);
+                  } else if (res.error) {
+                    showToast(res.error);
+                  }
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={exportPresetName}
+                  onChange={(e) => setExportPresetName(e.target.value)}
+                  placeholder={translate(language, 'export.presetPlaceholder')}
+                  aria-label="Export Preset Name"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shrink-0"
+                >
+                  {translate(language, 'export.save')}
+                </button>
+              </form>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              {[...BUILTIN_EXPORT_PRESETS, ...customExportPresets].map((preset) => (
+                <div
+                  key={preset.id}
+                  className="inline-flex items-center rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800/80 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyExportPreset(preset)}
+                    className="px-2 py-1 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-300 transition-colors"
+                  >
+                    {preset.name}
+                  </button>
+                  {!preset.builtIn && (
+                    <button
+                      type="button"
+                      aria-label={`Delete export preset ${preset.name}`}
+                      onClick={() => {
+                        setCustomExportPresets(deleteCustomExportPreset(preset.id));
+                        showToast(`Removed export preset "${preset.name}"`);
+                      }}
+                      className="px-1.5 py-1 border-l border-zinc-200 dark:border-zinc-700 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Format Grid */}
           <div>
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">

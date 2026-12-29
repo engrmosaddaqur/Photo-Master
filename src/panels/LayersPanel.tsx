@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { filterLayers } from './layerFilter';
 import {
   ArrowDown,
   ArrowUp,
@@ -37,6 +38,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate, TranslationKey } from '../i18n/translations';
 import { BlendIfConfig, BlendMode, LayerEffects, LayerItem, SmartFilterItem, SmartFilterKind } from '../types/editor';
 import { isBlendIfActive, PHOTOSHOP_BLEND_MODES } from '../services/blendEngine';
 import { PanelMenuButton, PanelMenuItem } from './PanelChrome';
@@ -90,12 +92,12 @@ type LayerFilterMode =
   | 'selected'
   | 'artboard';
 
-const LAYER_KIND_BUTTONS: Array<{ id: LayerFilterKind; label: string; title: string }> = [
-  { id: 'image', label: 'Pixel', title: 'Filter for pixel layers' },
-  { id: 'adjustment', label: 'Adj', title: 'Filter for adjustment layers' },
-  { id: 'text', label: 'Type', title: 'Filter for type layers' },
-  { id: 'shape', label: 'Shape', title: 'Filter for shape layers' },
-  { id: 'smart-object', label: 'SO', title: 'Filter for Smart Objects' },
+const LAYER_KIND_BUTTONS: Array<{ id: LayerFilterKind; labelKey: TranslationKey; title: string }> = [
+  { id: 'image', labelKey: 'layers.kindPixel', title: 'Filter for pixel layers' },
+  { id: 'adjustment', labelKey: 'layers.kindAdj', title: 'Filter for adjustment layers' },
+  { id: 'text', labelKey: 'layers.kindType', title: 'Filter for type layers' },
+  { id: 'shape', labelKey: 'layers.kindShape', title: 'Filter for shape layers' },
+  { id: 'smart-object', labelKey: 'layers.kindSmart', title: 'Filter for Smart Objects' },
 ];
 
 interface ContextMenuState {
@@ -113,9 +115,10 @@ function hasActiveLayerEffects(fx?: LayerEffects): boolean {
   );
 }
 
-export const LayersPanel: React.FC = () => {
+export const LayersPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
+    language,
     selectLayer,
     addLayer,
     duplicateLayer,
@@ -218,20 +221,17 @@ export const LayersPanel: React.FC = () => {
   const filteredLayers = useMemo(() => {
     if (!activeDoc) return [];
     let list = activeDoc.layers;
+    let typeFilter: 'all' | LayerItem['type'] = 'all';
     if (filterEnabled) {
       if (filterMode === 'effect') {
         list = list.filter((l) => hasActiveLayerEffects(l.effects));
       } else if (filterMode === 'smart-object' || layerFilter === 'smart-object') {
         list = list.filter((l) => Boolean(l.isSmartObject));
-      } else if (layerFilter !== 'all') {
-        list = list.filter((l) => l.type === layerFilter);
+      } else {
+        typeFilter = layerFilter;
       }
     }
-    const q = layerSearch.trim().toLowerCase();
-    if (q) {
-      list = list.filter((l) => l.name.toLowerCase().includes(q));
-    }
-    return list;
+    return filterLayers(list, { type: typeFilter, query: layerSearch });
   }, [activeDoc, filterEnabled, filterMode, layerFilter, layerSearch]);
 
   if (!activeDoc) return null;
@@ -464,12 +464,14 @@ export const LayersPanel: React.FC = () => {
             <div className="flex items-center gap-0.5 flex-1 justify-between">
               {LAYER_KIND_BUTTONS.map((f) => {
                 const isActive = filterEnabled && layerFilter === f.id;
+                const localizedLabel = translate(language, f.labelKey);
                 return (
                   <button
                     key={f.id}
                     type="button"
-                    title={f.title}
+                    title={`${localizedLabel} — ${f.title}`}
                     aria-label={f.title}
+                    aria-pressed={isActive}
                     onClick={() => {
                       if (layerFilter === f.id) {
                         setLayerFilter('all');
@@ -662,6 +664,7 @@ export const LayersPanel: React.FC = () => {
               type="button"
               onClick={() => layerImageInputRef.current?.click()}
               title="Stack one or more images onto the canvas as compositing layers"
+              aria-label="Stack Images as Layers"
               className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#3d3d3d] hover:bg-sky-500 hover:text-white border border-zinc-300 dark:border-[#555555] text-zinc-700 dark:text-zinc-200 text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
               <ImagePlus className="w-3 h-3" /> Stack Images
@@ -670,6 +673,8 @@ export const LayersPanel: React.FC = () => {
               type="button"
               onClick={() => toggleClippingMask(selectedLayer.id)}
               title="Clip this layer to the silhouette of the layer directly beneath it"
+              aria-label="Toggle Clipping Mask"
+              aria-pressed={Boolean(selectedLayer.clippingMask)}
               className={`px-1.5 py-0.5 rounded-xs border text-[10px] flex items-center gap-0.5 transition-colors whitespace-nowrap shrink-0 ${
                 selectedLayer.clippingMask
                   ? 'bg-sky-500 text-white border-sky-400 font-semibold'
@@ -686,6 +691,7 @@ export const LayersPanel: React.FC = () => {
                 setRightPanelTab('timeline');
               }}
               title="Open Motion Timeline to animate selected layer"
+              aria-label="Animate Selected Layer"
               className="px-1.5 py-0.5 rounded-xs bg-zinc-200/80 dark:bg-[#3d3d3d] hover:bg-sky-500 hover:text-white border border-zinc-300 dark:border-[#555555] text-zinc-700 dark:text-zinc-200 text-[10px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
               <Film className="w-3 h-3" /> Animate
@@ -699,6 +705,7 @@ export const LayersPanel: React.FC = () => {
               onClick={() => handleAutoBlend()}
               disabled={isBlending}
               title="Automatically calibrate blend mode and opacity across stacked layers"
+              aria-label="Auto-Blend Stacked Layers"
               className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-sky-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-sky-400/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Blend className="w-3 h-3 text-sky-400" />
@@ -708,6 +715,7 @@ export const LayersPanel: React.FC = () => {
               type="button"
               onClick={() => void runFrequencySeparation()}
               title="Split Portrait into Low Frequency (Tone) & High Frequency (Texture) Retouch Layers"
+              aria-label="Run Frequency Separation"
               className="px-2 py-1 rounded-sm bg-zinc-100 dark:bg-[#19191b] hover:bg-sky-500/15 border border-zinc-200 dark:border-[#3c3c40] hover:border-sky-500/50 text-zinc-700 dark:text-zinc-200 font-medium text-[10px] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
             >
               Freq Sep
@@ -719,6 +727,8 @@ export const LayersPanel: React.FC = () => {
                 setIsPaintingMask(next);
                 if (next) setActiveTool('brush');
               }}
+              aria-label="Toggle Paint Mask Mode"
+              aria-pressed={isPaintingMask}
               className={`flex-1 py-1 px-1.5 rounded-sm border text-[10px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                 isPaintingMask
                   ? 'bg-sky-500 text-white border-sky-400 font-semibold'
@@ -1734,6 +1744,7 @@ export const LayersPanel: React.FC = () => {
             </button>
             <button
               type="button"
+              aria-label="Create a New Group"
               onClick={groupSelectedLayer}
               title="Create a New Group"
               className="p-1 rounded-xs hover:bg-zinc-200 dark:hover:bg-[#5c5c5c] text-zinc-700 dark:text-zinc-100"
@@ -2255,4 +2266,4 @@ export const LayersPanel: React.FC = () => {
       )}
     </div>
   );
-};
+});

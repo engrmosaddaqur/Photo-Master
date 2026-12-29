@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
@@ -53,6 +54,8 @@ export const PrintModal: React.FC = () => {
     setResolutionModalOpen,
     showToast,
   } = useEditor();
+  useModalEscape(printModalOpen, () => setPrintModalOpen(false));
+
 
   const [settings, setSettings] = useState<PrintSettings>(() => loadSavedPrintSettings());
   const [paperStandard, setPaperStandard] = useState<PrintPaperStandard>(() => {

@@ -61,7 +61,90 @@ export type TranslationKey =
   | 'studio.guidedLessons'
   | 'studio.smartGuides'
   | 'studio.flattenPolygon'
-  | 'studio.gridSnap';
+  | 'studio.gridSnap'
+  | 'drafting.general'
+  | 'drafting.activeLayer'
+  | 'drafting.activePreset'
+  | 'drafting.bitDepth'
+  | 'drafting.file'
+  | 'drafting.aids'
+  | 'drafting.grid'
+  | 'drafting.snap'
+  | 'drafting.rulers'
+  | 'drafting.polar'
+  | 'drafting.osnap'
+  | 'drafting.gsnap'
+  | 'drafting.tileScale'
+  | 'drafting.stats'
+  | 'drafting.dimensions'
+  | 'drafting.layers'
+  | 'drafting.tileGrid'
+  | 'drafting.mipLevels'
+  | 'drafting.history'
+  | 'drafting.noSelection'
+  | 'recovery.title'
+  | 'recovery.importJson'
+  | 'recovery.exportJson'
+  | 'recovery.clearAll'
+  | 'recovery.restore'
+  | 'recovery.restoreLatest'
+  | 'recovery.confirmRestore'
+  | 'recovery.cancel'
+  | 'recovery.manage'
+  | 'recovery.empty'
+  | 'storage.title'
+  | 'storage.recovery'
+  | 'storage.workspace'
+  | 'storage.prefs'
+  | 'storage.keys'
+  | 'storage.compact'
+  | 'storage.nearLimit'
+  | 'pwa.offlineMode'
+  | 'pwa.backOnline'
+  | 'pwa.installApp'
+  | 'pwa.installIos'
+  | 'pwa.iosTitle'
+  | 'pwa.gotIt'
+  | 'home.newFile'
+  | 'home.open'
+  | 'home.navHome'
+  | 'home.navLearn'
+  | 'home.filesSection'
+  | 'home.yourFiles'
+  | 'home.samplePhotos'
+  | 'home.templates'
+  | 'home.batchStudio'
+  | 'export.title'
+  | 'export.presets'
+  | 'export.saveCurrent'
+  | 'export.cancel'
+  | 'export.save'
+  | 'export.presetPlaceholder'
+  | 'export.close'
+  | 'shortcuts.title'
+  | 'shortcuts.cheatSheet'
+  | 'shortcuts.resetAll'
+  | 'shortcuts.searchPlaceholder'
+  | 'shortcuts.close'
+  | 'history.title'
+  | 'history.step'
+  | 'history.global'
+  | 'history.photo'
+  | 'history.back'
+  | 'history.next'
+  | 'history.original'
+  | 'history.snap'
+  | 'history.checkpointPlaceholder'
+  | 'history.save'
+  | 'layers.kindPixel'
+  | 'layers.kindAdj'
+  | 'layers.kindType'
+  | 'layers.kindShape'
+  | 'layers.kindSmart'
+  | 'adjustments.lightTone'
+  | 'adjustments.colorBalance'
+  | 'adjustments.detailOptics'
+  | 'adjustments.toneCurves';
 
 const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
   en: {
@@ -114,6 +197,89 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'studio.smartGuides': 'Smart Guides',
     'studio.flattenPolygon': 'Flatten Polygon',
     'studio.gridSnap': 'Grid Snap',
+    'drafting.general': 'General',
+    'drafting.activeLayer': 'Active Layer',
+    'drafting.activePreset': 'Active Preset',
+    'drafting.bitDepth': 'Bit Depth',
+    'drafting.file': 'File',
+    'drafting.aids': 'Drafting Aids',
+    'drafting.grid': 'Grid',
+    'drafting.snap': 'Snap',
+    'drafting.rulers': 'Rulers',
+    'drafting.polar': 'Polar',
+    'drafting.osnap': 'OSNAP',
+    'drafting.gsnap': 'G-Snap',
+    'drafting.tileScale': 'Tile Scale',
+    'drafting.stats': 'Document Statistics',
+    'drafting.dimensions': 'Dimensions',
+    'drafting.layers': 'Layers',
+    'drafting.tileGrid': 'Tile Grid',
+    'drafting.mipLevels': 'Mip Levels',
+    'drafting.history': 'History',
+    'drafting.noSelection': 'No Selection',
+    'recovery.title': 'Recovery & Local Backups',
+    'recovery.importJson': 'Import JSON',
+    'recovery.exportJson': 'Export JSON',
+    'recovery.clearAll': 'Clear All',
+    'recovery.restore': 'Restore',
+    'recovery.restoreLatest': 'Restore Latest',
+    'recovery.confirmRestore': 'Confirm Restore',
+    'recovery.cancel': 'Cancel',
+    'recovery.manage': 'Manage',
+    'recovery.empty': 'No rolling crash-recovery checkpoints saved yet. Edits autosave locally every few seconds.',
+    'storage.title': 'Offline Local Storage',
+    'storage.recovery': 'Recovery',
+    'storage.workspace': 'Workspace',
+    'storage.prefs': 'Prefs',
+    'storage.keys': 'keys',
+    'storage.compact': 'Compact Old Data',
+    'storage.nearLimit': 'Storage nearing browser limit — compact old checkpoints.',
+    'pwa.offlineMode': 'Offline Mode — Local Studio Engine Active',
+    'pwa.backOnline': 'Back online',
+    'pwa.installApp': 'Install App',
+    'pwa.installIos': 'Install on iOS',
+    'pwa.iosTitle': 'Install PHOTO MASTER on iPhone / iPad',
+    'pwa.gotIt': 'Got it',
+    'home.newFile': 'New file',
+    'home.open': 'Open...',
+    'home.navHome': 'Home',
+    'home.navLearn': 'Learn',
+    'home.filesSection': 'Files',
+    'home.yourFiles': 'Your files',
+    'home.samplePhotos': 'Sample photos',
+    'home.templates': 'Templates',
+    'home.batchStudio': 'Batch Studio',
+    'export.title': 'Export Photograph',
+    'export.presets': 'Export Presets',
+    'export.saveCurrent': 'Save Current',
+    'export.cancel': 'Cancel',
+    'export.save': 'Save',
+    'export.presetPlaceholder': 'Preset name (e.g. Blog WebP 85%)',
+    'export.close': 'Close export',
+    'shortcuts.title': 'Keyboard Shortcuts',
+    'shortcuts.cheatSheet': 'Cheat Sheet',
+    'shortcuts.resetAll': 'Reset All',
+    'shortcuts.searchPlaceholder': 'Search shortcuts (e.g. Undo, Crop, Ctrl, Export, B)...',
+    'shortcuts.close': 'Close Keyboard Shortcuts',
+    'history.title': 'History Manager',
+    'history.step': 'Step',
+    'history.global': 'Global',
+    'history.photo': 'Photo',
+    'history.back': 'Back',
+    'history.next': 'Next',
+    'history.original': 'Orig',
+    'history.snap': 'Snap',
+    'history.checkpointPlaceholder': 'Checkpoint name...',
+    'history.save': 'Save',
+    'layers.kindPixel': 'Pixel',
+    'layers.kindAdj': 'Adj',
+    'layers.kindType': 'Type',
+    'layers.kindShape': 'Shape',
+    'layers.kindSmart': 'SO',
+    'adjustments.lightTone': 'Light & Tone',
+    'adjustments.colorBalance': 'Color & Balance',
+    'adjustments.detailOptics': 'Detail & Optics',
+    'adjustments.toneCurves': 'Tone Curves & Levels',
   },
   bn: {
     'app.title': 'PHOTO MASTER',
@@ -165,6 +331,89 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'studio.smartGuides': 'স্মার্ট গাইড',
     'studio.flattenPolygon': 'পলিগন ফ্ল্যাটেন',
     'studio.gridSnap': 'গ্রিড স্ন্যাপ',
+    'drafting.general': 'সাধারণ',
+    'drafting.activeLayer': 'সক্রিয় লেয়ার',
+    'drafting.activePreset': 'সক্রিয় প্রিসেট',
+    'drafting.bitDepth': 'বিট ডেপথ',
+    'drafting.file': 'ফাইল',
+    'drafting.aids': 'ড্রাফটিং সহায়তা',
+    'drafting.grid': 'গ্রিড',
+    'drafting.snap': 'স্ন্যাপ',
+    'drafting.rulers': 'রুলার',
+    'drafting.polar': 'পোলার',
+    'drafting.osnap': 'OSNAP',
+    'drafting.gsnap': 'G-Snap',
+    'drafting.tileScale': 'টাইল স্কেল',
+    'drafting.stats': 'ডকুমেন্ট পরিসংখ্যান',
+    'drafting.dimensions': 'মাপ',
+    'drafting.layers': 'লেয়ার',
+    'drafting.tileGrid': 'টাইল গ্রিড',
+    'drafting.mipLevels': 'মিপ লেভেল',
+    'drafting.history': 'ইতিহাস',
+    'drafting.noSelection': 'কোনো নির্বাচন নেই',
+    'recovery.title': 'রিকভারি ও লোকাল ব্যাকআপ',
+    'recovery.importJson': 'JSON আমদানি',
+    'recovery.exportJson': 'JSON এক্সপোর্ট',
+    'recovery.clearAll': 'সব মুছুন',
+    'recovery.restore': 'পুনরুদ্ধার',
+    'recovery.restoreLatest': 'সর্বশেষ পুনরুদ্ধার',
+    'recovery.confirmRestore': 'পুনরুদ্ধার নিশ্চিত করুন',
+    'recovery.cancel': 'বাতিল',
+    'recovery.manage': 'পরিচালনা',
+    'recovery.empty': 'এখনো কোনো লোকাল ক্র্যাশ-রিকভারি চেকপয়েন্ট সংরক্ষিত নেই। সম্পাদনা প্রতি কয়েক সেকেন্ডে অটোসেভ হয়।',
+    'storage.title': 'অফলাইন লোকাল স্টোরেজ',
+    'storage.recovery': 'রিকভারি',
+    'storage.workspace': 'ওয়ার্কস্পেস',
+    'storage.prefs': 'পছন্দ',
+    'storage.keys': 'টি কী',
+    'storage.compact': 'পুরনো ডেটা ছাঁটাই',
+    'storage.nearLimit': 'স্টোরেজ সীমার কাছাকাছি — পুরনো চেকপয়েন্ট ছাঁটাই করুন।',
+    'pwa.offlineMode': 'অফলাইন মোড — লোকাল স্টুডিও ইঞ্জিন সক্রিয়',
+    'pwa.backOnline': 'আবার অনলাইনে যুক্ত হয়েছে',
+    'pwa.installApp': 'অ্যাপ ইনস্টল',
+    'pwa.installIos': 'iOS-এ ইনস্টল',
+    'pwa.iosTitle': 'iPhone / iPad-এ PHOTO MASTER ইনস্টল করুন',
+    'pwa.gotIt': 'বুঝেছি',
+    'home.newFile': 'নতুন ফাইল',
+    'home.open': 'খুলুন...',
+    'home.navHome': 'হোম',
+    'home.navLearn': 'শিখুন',
+    'home.filesSection': 'ফাইলসমূহ',
+    'home.yourFiles': 'আপনার ফাইল',
+    'home.samplePhotos': 'নমুনা ছবি',
+    'home.templates': 'টেমপ্লেট',
+    'home.batchStudio': 'ব্যাচ স্টুডিও',
+    'export.title': 'ছবি এক্সপোর্ট করুন',
+    'export.presets': 'এক্সপোর্ট প্রিসেট',
+    'export.saveCurrent': 'বর্তমান সংরক্ষণ',
+    'export.cancel': 'বাতিল',
+    'export.save': 'সংরক্ষণ',
+    'export.presetPlaceholder': 'প্রিসেটের নাম (যেমন Blog WebP 85%)',
+    'export.close': 'এক্সপোর্ট বন্ধ করুন',
+    'shortcuts.title': 'কীবোর্ড শর্টকাট',
+    'shortcuts.cheatSheet': 'চিট শিট',
+    'shortcuts.resetAll': 'সব রিসেট',
+    'shortcuts.searchPlaceholder': 'শর্টকাট খুঁজুন (যেমন Undo, Crop, Ctrl, Export)...',
+    'shortcuts.close': 'কীবোর্ড শর্টকাট বন্ধ করুন',
+    'history.title': 'হিস্ট্রি ম্যানেজার',
+    'history.step': 'ধাপ',
+    'history.global': 'গ্লোবাল',
+    'history.photo': 'ছবি',
+    'history.back': 'পিছনে',
+    'history.next': 'সামনে',
+    'history.original': 'মূল',
+    'history.snap': 'স্ন্যাপ',
+    'history.checkpointPlaceholder': 'চেকপয়েন্টের নাম...',
+    'history.save': 'সংরক্ষণ',
+    'layers.kindPixel': 'পিক্সেল',
+    'layers.kindAdj': 'সমন্বয়',
+    'layers.kindType': 'টাইপ',
+    'layers.kindShape': 'আকৃতি',
+    'layers.kindSmart': 'স্মার্ট',
+    'adjustments.lightTone': 'আলো ও টোন',
+    'adjustments.colorBalance': 'রঙ ও ভারসাম্য',
+    'adjustments.detailOptics': 'বিশদ ও অপটিক্স',
+    'adjustments.toneCurves': 'টোন কার্ভ ও লেভেল',
   },
   es: {
     'app.title': 'PHOTO MASTER',
@@ -216,6 +465,89 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'studio.smartGuides': 'Guías Inteligentes',
     'studio.flattenPolygon': 'Aplanar a Polígono',
     'studio.gridSnap': 'Ajuste a Cuadrícula',
+    'drafting.general': 'General',
+    'drafting.activeLayer': 'Capa Activa',
+    'drafting.activePreset': 'Ajuste Activo',
+    'drafting.bitDepth': 'Profundidad de Bits',
+    'drafting.file': 'Archivo',
+    'drafting.aids': 'Ayudas de Dibujo',
+    'drafting.grid': 'Cuadrícula',
+    'drafting.snap': 'Ajuste',
+    'drafting.rulers': 'Reglas',
+    'drafting.polar': 'Polar',
+    'drafting.osnap': 'OSNAP',
+    'drafting.gsnap': 'G-Snap',
+    'drafting.tileScale': 'Escala de Teselas',
+    'drafting.stats': 'Estadísticas',
+    'drafting.dimensions': 'Dimensiones',
+    'drafting.layers': 'Capas',
+    'drafting.tileGrid': 'Red de Teselas',
+    'drafting.mipLevels': 'Niveles Mip',
+    'drafting.history': 'Historial',
+    'drafting.noSelection': 'Sin Selección',
+    'recovery.title': 'Recuperación y Copias Locales',
+    'recovery.importJson': 'Importar JSON',
+    'recovery.exportJson': 'Exportar JSON',
+    'recovery.clearAll': 'Borrar Todo',
+    'recovery.restore': 'Restaurar',
+    'recovery.restoreLatest': 'Restaurar Último',
+    'recovery.confirmRestore': 'Confirmar Restauración',
+    'recovery.cancel': 'Cancelar',
+    'recovery.manage': 'Gestionar',
+    'recovery.empty': 'Aún no hay puntos de recuperación locales. Los cambios se guardan automáticamente cada pocos segundos.',
+    'storage.title': 'Almacenamiento Local Offline',
+    'storage.recovery': 'Recuperación',
+    'storage.workspace': 'Espacio',
+    'storage.prefs': 'Prefs',
+    'storage.keys': 'claves',
+    'storage.compact': 'Compactar Antiguos',
+    'storage.nearLimit': 'Almacenamiento cerca del límite — compacta puntos antiguos.',
+    'pwa.offlineMode': 'Modo Sin Conexión — Motor Local Activo',
+    'pwa.backOnline': 'De nuevo en línea',
+    'pwa.installApp': 'Instalar App',
+    'pwa.installIos': 'Instalar en iOS',
+    'pwa.iosTitle': 'Instalar PHOTO MASTER en iPhone / iPad',
+    'pwa.gotIt': 'Entendido',
+    'home.newFile': 'Nuevo archivo',
+    'home.open': 'Abrir...',
+    'home.navHome': 'Inicio',
+    'home.navLearn': 'Aprender',
+    'home.filesSection': 'Archivos',
+    'home.yourFiles': 'Tus archivos',
+    'home.samplePhotos': 'Fotos de muestra',
+    'home.templates': 'Plantillas',
+    'home.batchStudio': 'Estudio por lotes',
+    'export.title': 'Exportar Fotografía',
+    'export.presets': 'Ajustes de Exportación',
+    'export.saveCurrent': 'Guardar Actual',
+    'export.cancel': 'Cancelar',
+    'export.save': 'Guardar',
+    'export.presetPlaceholder': 'Nombre (ej. Blog WebP 85%)',
+    'export.close': 'Cerrar exportación',
+    'shortcuts.title': 'Atajos de Teclado',
+    'shortcuts.cheatSheet': 'Hoja de Atajos',
+    'shortcuts.resetAll': 'Restablecer Todo',
+    'shortcuts.searchPlaceholder': 'Buscar atajos (ej. Undo, Crop, Ctrl, Export)...',
+    'shortcuts.close': 'Cerrar Atajos de Teclado',
+    'history.title': 'Gestor de Historial',
+    'history.step': 'Paso',
+    'history.global': 'Global',
+    'history.photo': 'Foto',
+    'history.back': 'Atrás',
+    'history.next': 'Sig.',
+    'history.original': 'Orig.',
+    'history.snap': 'Snap',
+    'history.checkpointPlaceholder': 'Nombre del punto...',
+    'history.save': 'Guardar',
+    'layers.kindPixel': 'Píxel',
+    'layers.kindAdj': 'Ajuste',
+    'layers.kindType': 'Texto',
+    'layers.kindShape': 'Forma',
+    'layers.kindSmart': 'Obj. Int.',
+    'adjustments.lightTone': 'Luz y Tono',
+    'adjustments.colorBalance': 'Color y Equilibrio',
+    'adjustments.detailOptics': 'Detalle y Óptica',
+    'adjustments.toneCurves': 'Curvas de Tono y Niveles',
   },
   ar: {
     'app.title': 'PHOTO MASTER',
@@ -267,6 +599,89 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'studio.smartGuides': 'أدلة ذكية',
     'studio.flattenPolygon': 'تحويل إلى مضلع',
     'studio.gridSnap': 'محاذاة للشبكة',
+    'drafting.general': 'عام',
+    'drafting.activeLayer': 'الطبقة النشطة',
+    'drafting.activePreset': 'الإعداد النشط',
+    'drafting.bitDepth': 'عمق البت',
+    'drafting.file': 'الملف',
+    'drafting.aids': 'أدوات الرسم المساعدة',
+    'drafting.grid': 'الشبكة',
+    'drafting.snap': 'محاذاة',
+    'drafting.rulers': 'المساطر',
+    'drafting.polar': 'قطبي',
+    'drafting.osnap': 'OSNAP',
+    'drafting.gsnap': 'G-Snap',
+    'drafting.tileScale': 'مقياس المربعات',
+    'drafting.stats': 'إحصائيات المستند',
+    'drafting.dimensions': 'الأبعاد',
+    'drafting.layers': 'الطبقات',
+    'drafting.tileGrid': 'شبكة المربعات',
+    'drafting.mipLevels': 'مستويات Mip',
+    'drafting.history': 'السجل',
+    'drafting.noSelection': 'لا يوجد تحديد',
+    'recovery.title': 'الاسترداد والنسخ المحلية',
+    'recovery.importJson': 'استيراد JSON',
+    'recovery.exportJson': 'تصدير JSON',
+    'recovery.clearAll': 'مسح الكل',
+    'recovery.restore': 'استعادة',
+    'recovery.restoreLatest': 'استعادة الأحدث',
+    'recovery.confirmRestore': 'تأكيد الاستعادة',
+    'recovery.cancel': 'إلغاء',
+    'recovery.manage': 'إدارة',
+    'recovery.empty': 'لا توجد نقاط استرداد محلية محفوظة بعد. يتم الحفظ التلقائي كل بضع ثوانٍ.',
+    'storage.title': 'التخزين المحلي بدون إنترنت',
+    'storage.recovery': 'الاسترداد',
+    'storage.workspace': 'مساحة العمل',
+    'storage.prefs': 'التفضيلات',
+    'storage.keys': 'مفاتيح',
+    'storage.compact': 'ضغط البيانات القديمة',
+    'storage.nearLimit': 'التخزين يقترب من الحد — اضغط نقاط الاسترداد القديمة.',
+    'pwa.offlineMode': 'وضع عدم الاتصال — المحرك المحلي نشط',
+    'pwa.backOnline': 'عاد الاتصال بالإنترنت',
+    'pwa.installApp': 'تثبيت التطبيق',
+    'pwa.installIos': 'تثبيت على iOS',
+    'pwa.iosTitle': 'تثبيت PHOTO MASTER على iPhone / iPad',
+    'pwa.gotIt': 'فهمت',
+    'home.newFile': 'ملف جديد',
+    'home.open': 'فتح...',
+    'home.navHome': 'الرئيسية',
+    'home.navLearn': 'تعلّم',
+    'home.filesSection': 'الملفات',
+    'home.yourFiles': 'ملفاتك',
+    'home.samplePhotos': 'صور نموذجية',
+    'home.templates': 'القوالب',
+    'home.batchStudio': 'المعالجة الدفعية',
+    'export.title': 'تصدير الصورة',
+    'export.presets': 'إعدادات التصدير المسبقة',
+    'export.saveCurrent': 'حفظ الحالي',
+    'export.cancel': 'إلغاء',
+    'export.save': 'حفظ',
+    'export.presetPlaceholder': 'اسم الإعداد (مثل Blog WebP 85%)',
+    'export.close': 'إغلاق التصدير',
+    'shortcuts.title': 'اختصارات لوحة المفاتيح',
+    'shortcuts.cheatSheet': 'ورقة الاختصارات',
+    'shortcuts.resetAll': 'إعادة ضبط الكل',
+    'shortcuts.searchPlaceholder': 'ابحث في الاختصارات (مثل Undo, Crop, Ctrl)...',
+    'shortcuts.close': 'إغلاق اختصارات لوحة المفاتيح',
+    'history.title': 'مدير السجل',
+    'history.step': 'خطوة',
+    'history.global': 'عام',
+    'history.photo': 'صورة',
+    'history.back': 'رجوع',
+    'history.next': 'التالي',
+    'history.original': 'الأصل',
+    'history.snap': 'لقطة',
+    'history.checkpointPlaceholder': 'اسم نقطة الحفظ...',
+    'history.save': 'حفظ',
+    'layers.kindPixel': 'بكسل',
+    'layers.kindAdj': 'ضبط',
+    'layers.kindType': 'نص',
+    'layers.kindShape': 'شكل',
+    'layers.kindSmart': 'ذكي',
+    'adjustments.lightTone': 'الإضاءة والدرجة',
+    'adjustments.colorBalance': 'اللون والتوازن',
+    'adjustments.detailOptics': 'التفاصيل والبصريات',
+    'adjustments.toneCurves': 'منحنيات الدرجة والمستويات',
   },
 };
 

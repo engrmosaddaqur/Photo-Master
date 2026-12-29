@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AiDenoiseResult, useEditor } from '../state/EditorContext';
+import { translate, TranslationKey } from '../i18n/translations';
 import {
   DEFAULT_HSL_MIXER,
   DEFAULT_PARAMETERS,
@@ -44,10 +45,12 @@ const HSL_CHANNELS: Array<{ key: HslChannelKey; label: string; dotClass: string 
 
 const SLIDER_GROUPS: Array<{
   title: string;
+  titleKey: TranslationKey;
   items: Array<{ key: keyof PresetParameters; label: string; min: number; max: number }>;
 }> = [
   {
     title: 'Light & Tone',
+    titleKey: 'adjustments.lightTone',
     items: [
       { key: 'exposure', label: 'Exposure', min: -50, max: 50 },
       { key: 'brightness', label: 'Brightness', min: -50, max: 50 },
@@ -60,6 +63,7 @@ const SLIDER_GROUPS: Array<{
   },
   {
     title: 'Color & Balance',
+    titleKey: 'adjustments.colorBalance',
     items: [
       { key: 'temperature', label: 'Temperature', min: -50, max: 50 },
       { key: 'tint', label: 'Tint', min: -40, max: 40 },
@@ -70,6 +74,7 @@ const SLIDER_GROUPS: Array<{
   },
   {
     title: 'Detail & Optics',
+    titleKey: 'adjustments.detailOptics',
     items: [
       { key: 'clarity', label: 'Clarity', min: -30, max: 50 },
       { key: 'sharpen', label: 'Sharpen', min: 0, max: 60 },
@@ -80,6 +85,7 @@ const SLIDER_GROUPS: Array<{
   },
   {
     title: 'Tone Curves & Levels',
+    titleKey: 'adjustments.toneCurves',
     items: [
       { key: 'curveShadows', label: 'Shadow Curve', min: -30, max: 30 },
       { key: 'curveMidtones', label: 'Midtone Curve', min: -30, max: 30 },
@@ -88,7 +94,7 @@ const SLIDER_GROUPS: Array<{
   },
 ];
 
-export const AdjustmentsPanel: React.FC = () => {
+export const AdjustmentsPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     manualAdjustments,
@@ -103,6 +109,7 @@ export const AdjustmentsPanel: React.FC = () => {
     isProcessingAi,
     aiError,
     clearAiError,
+    language,
   } = useEditor();
 
   const [aiDenoiseInfo, setAiDenoiseInfo] = useState<AiDenoiseResult | null>(null);
@@ -260,7 +267,9 @@ export const AdjustmentsPanel: React.FC = () => {
       <div className="flex items-center justify-between">
         <span className="font-semibold text-zinc-900 dark:text-zinc-100">Manual Adjustments</span>
         <button
+          type="button"
           onClick={resetAllEdits}
+          aria-label="Reset All Adjustments"
           title="Revert all adjustments to the original image state without clearing history"
           className="text-[11px] text-zinc-500 hover:text-sky-400 flex items-center gap-1"
         >
@@ -279,7 +288,8 @@ export const AdjustmentsPanel: React.FC = () => {
             type="button"
             onClick={handleRunAiDenoise}
             disabled={!activeDoc || isProcessingAi}
-            className="px-2 py-1 rounded bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-zinc-950 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium text-[11px] flex items-center gap-1 transition-colors"
+            aria-label="Analyze Noise with AI Denoise"
             title="Analyze low-light sensor noise and edge detail using Gemini AI"
           >
             {isProcessingAi ? (
@@ -378,6 +388,7 @@ export const AdjustmentsPanel: React.FC = () => {
             onClick={handleAutoLensFix}
             disabled={!activeDoc}
             className="px-2 py-1 rounded bg-zinc-200 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white dark:hover:bg-sky-500 disabled:opacity-50 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] flex items-center gap-1 transition-colors"
+            aria-label="Auto-Fix Lens Correction from EXIF"
             title="Automatically calibrate distortion, chromatic aberration, and vignette recovery from EXIF camera data"
           >
             <Camera className="w-3 h-3" /> Auto-Fix EXIF
@@ -833,7 +844,7 @@ export const AdjustmentsPanel: React.FC = () => {
 
       {SLIDER_GROUPS.map((group) => (
         <div key={group.title} className="space-y-2.5 pt-2 border-t border-zinc-200 dark:border-zinc-800">
-          <div className="font-medium text-zinc-600 dark:text-zinc-400">{group.title}</div>
+          <div className="font-medium text-zinc-600 dark:text-zinc-400">{translate(language, group.titleKey)}</div>
           {group.items.map((item) => {
             const val = (manualAdjustments[item.key] as number | undefined) ?? 0;
             return (
@@ -1074,4 +1085,4 @@ export const AdjustmentsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

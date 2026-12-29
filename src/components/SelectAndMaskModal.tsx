@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, RotateCcw, Sliders, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -18,6 +19,8 @@ export const SelectAndMaskModal: React.FC = () => {
     applySelectAndMaskResult,
     showToast,
   } = useEditor();
+  useModalEscape(selectAndMaskModalOpen, () => setSelectAndMaskModalOpen(false));
+
 
   const [edgeRadius, setEdgeRadius] = useState<number>(3);
   const [smooth, setSmooth] = useState<number>(4);
@@ -198,6 +201,7 @@ export const SelectAndMaskModal: React.FC = () => {
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Select and Mask Workspace"
     >
       <div className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-zinc-900 dark:text-zinc-100 studio-modal-enter">

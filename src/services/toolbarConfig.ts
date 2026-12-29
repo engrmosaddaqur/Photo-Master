@@ -1,3 +1,5 @@
+import { readSafeStorageJson, writeSafeStorageJson } from './safeStorage';
+
 export type ToolbarId =
   | 'tools'
   | 'modify'
@@ -361,24 +363,13 @@ export const TOOLBAR_STORAGE_KEY = 'photomaster_toolbars_v3';
 export function loadPersistedToolbarConfigs(
   legacy?: { showLeftToolbar?: boolean; showBottomFilmstrip?: boolean }
 ): ToolbarConfigMap {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return normalizeToolbarConfigs(null, legacy);
-  }
-  try {
-    const raw = window.localStorage.getItem(TOOLBAR_STORAGE_KEY);
-    if (!raw) return normalizeToolbarConfigs(null, legacy);
-    const parsed = JSON.parse(raw) as Partial<Record<ToolbarId, Partial<ToolbarConfig>>>;
-    return normalizeToolbarConfigs(parsed, legacy);
-  } catch {
-    return normalizeToolbarConfigs(null, legacy);
-  }
+  const parsed = readSafeStorageJson<Partial<Record<ToolbarId, Partial<ToolbarConfig>>> | null>(
+    TOOLBAR_STORAGE_KEY,
+    null
+  );
+  return normalizeToolbarConfigs(parsed, legacy);
 }
 
 export function savePersistedToolbarConfigs(configs: ToolbarConfigMap): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(TOOLBAR_STORAGE_KEY, JSON.stringify(configs));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeSafeStorageJson(TOOLBAR_STORAGE_KEY, configs);
 }

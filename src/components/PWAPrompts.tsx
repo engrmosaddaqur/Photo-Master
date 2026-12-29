@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { Download, WifiOff } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Wifi, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
 import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
+import { translate } from '../i18n/translations';
+import { AppLanguage } from '../types/editor';
 
-export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+export const PWAInstallButton: React.FC<{ compact?: boolean; language?: AppLanguage }> = ({
+  compact = false,
+  language = 'en',
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -24,7 +29,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         }
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
-        <span>Install App</span>
+        <span>{translate(language, 'pwa.installApp')}</span>
       </button>
     );
   }
@@ -42,7 +47,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           }
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>Install on iOS</span>
+          <span>{translate(language, 'pwa.installIos')}</span>
         </button>
 
         {showIOSGuide && (
@@ -62,7 +67,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
                   className="w-8 h-8 rounded-lg object-cover shrink-0 ring-1 ring-white/10"
                 />
                 <h3 className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
-                  Install PHOTO MASTER on iPhone / iPad
+                  {translate(language, 'pwa.iosTitle')}
                 </h3>
               </div>
               <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
@@ -74,7 +79,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
                 onClick={() => setShowIOSGuide(false)}
                 className="mt-4 w-full rounded-xl bg-sky-500 hover:bg-sky-400 py-2 text-xs font-semibold text-zinc-950"
               >
-                Got it
+                {translate(language, 'pwa.gotIt')}
               </button>
             </div>
           </div>
@@ -86,18 +91,48 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
   return null;
 };
 
-export const OfflineIndicator: React.FC = () => {
+export const OfflineIndicator: React.FC<{ language?: AppLanguage }> = ({ language = 'en' }) => {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+  const prevOnlineRef = useRef<boolean>(isOnline);
+  const [showReconnected, setShowReconnected] = useState(false);
+
+  useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (!wasOnline && isOnline) {
+      setShowReconnected(true);
+      const timer = window.setTimeout(() => setShowReconnected(false), 3000);
+      return () => window.clearTimeout(timer);
+    }
+    if (!isOnline) {
+      setShowReconnected(false);
+    }
+    return undefined;
+  }, [isOnline]);
+
+  if (isOnline && !showReconnected) return null;
+
+  if (showReconnected) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed bottom-12 left-4 z-[60] flex items-center gap-2 rounded-xl border border-emerald-400/70 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
+      >
+        <Wifi className="w-3.5 h-3.5 shrink-0" />
+        <span>{translate(language, 'pwa.backOnline')}</span>
+      </div>
+    );
+  }
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-12 left-4 z-[60] flex items-center gap-2 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-lg"
+      className="fixed bottom-12 left-4 z-[60] flex items-center gap-2 rounded-xl border border-[#38bdf8]/70 bg-[#0284c7] px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode — Local Studio Engine Active</span>
+      <span>{translate(language, 'pwa.offlineMode')}</span>
     </div>
   );
 };

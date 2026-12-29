@@ -173,7 +173,17 @@ export async function readPwaShareTargetFiles(): Promise<File[]> {
   if (typeof window === 'undefined') return [];
   try {
     const url = new URL(window.location.href);
-    if (url.searchParams.get('share-target') !== '1' || typeof caches === 'undefined') {
+    const hasShareStatus =
+      url.searchParams.has('share-empty') || url.searchParams.has('share-error');
+    if (url.searchParams.get('share-target') !== '1') {
+      if (hasShareStatus) {
+        url.searchParams.delete('share-empty');
+        url.searchParams.delete('share-error');
+        window.history.replaceState({}, '', url.toString());
+      }
+      return [];
+    }
+    if (typeof caches === 'undefined') {
       return [];
     }
     const cache = await caches.open('pmaster-share-target');
@@ -183,11 +193,16 @@ export async function readPwaShareTargetFiles(): Promise<File[]> {
       const resp = await cache.match(req);
       if (!resp) continue;
       const blob = await resp.blob();
-      const rawName = decodeURIComponent(req.url.split('/').pop() || 'shared-photo.png');
-      files.push(new File([blob], rawName, { type: blob.type || 'image/png' }));
+      const headerName = resp.headers.get('X-Share-Filename');
+      const fallbackName = req.url.split('/').pop() || 'shared-photo.png';
+      const rawName = decodeURIComponent(headerName || fallbackName);
+      files.push(new File([blob], rawName, { type: blob.type || resp.headers.get('Content-Type') || 'image/png' }));
       await cache.delete(req);
     }
     url.searchParams.delete('share-target');
+    url.searchParams.delete('title');
+    url.searchParams.delete('text');
+    url.searchParams.delete('url');
     window.history.replaceState({}, '', url.toString());
     return files;
   } catch {

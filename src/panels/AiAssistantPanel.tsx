@@ -32,7 +32,7 @@ const QUICK_PROMPTS = [
   'Apply a warm vintage look',
 ];
 
-export const AiAssistantPanel: React.FC = () => {
+export const AiAssistantPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     isProcessingAi,
@@ -577,4 +577,4 @@ export const AiAssistantPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

@@ -40,7 +40,7 @@ const BEZIER_PRESETS: Array<{ label: string; bezier: [number, number, number, nu
   { label: 'Decel', bezier: [0.05, 0.7, 0.1, 1] },
 ];
 
-export const TimelinePanel: React.FC = () => {
+export const TimelinePanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     activeAnimationFrame,
@@ -516,4 +516,4 @@ export const TimelinePanel: React.FC = () => {
       </button>
     </div>
   );
-};
+});

@@ -1,4 +1,5 @@
 import { CrashRecoverySnapshot, PhotoDocument } from '../types/editor';
+import { readSafeStorageJson, removeSafeStorageKey, writeSafeStorageJson } from './safeStorage';
 
 export const BLOB_TOKEN_PREFIX = 'pmblob://';
 export const MAX_DEDUP_HISTORY_ENTRIES = 50;
@@ -225,13 +226,7 @@ export async function saveCrashRecoverySnapshot(doc: PhotoDocument): Promise<Cra
     }
   }
 
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(CRASH_RECOVERY_KEY, JSON.stringify(snapshot));
-    }
-  } catch {
-    // Ignore localStorage quota overflow when OPFS holds full snapshot
-  }
+  writeSafeStorageJson(CRASH_RECOVERY_KEY, snapshot);
   return snapshot;
 }
 
@@ -253,18 +248,9 @@ export async function loadCrashRecoverySnapshot(): Promise<CrashRecoverySnapshot
     }
   }
 
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(CRASH_RECOVERY_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as CrashRecoverySnapshot;
-        if (parsed?.document) {
-          return { ...parsed, document: await hydrateDocumentFromOpfs(parsed.document) };
-        }
-      }
-    }
-  } catch {
-    // Ignore malformed JSON
+  const stored = readSafeStorageJson<CrashRecoverySnapshot | null>(CRASH_RECOVERY_KEY, null);
+  if (stored?.document) {
+    return { ...stored, document: await hydrateDocumentFromOpfs(stored.document) };
   }
 
   if (memoryCrashSnapshot) {
@@ -286,11 +272,5 @@ export async function clearCrashRecoverySnapshot(): Promise<void> {
       // Ignore if absent
     }
   }
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(CRASH_RECOVERY_KEY);
-    }
-  } catch {
-    // Ignore
-  }
+  removeSafeStorageKey(CRASH_RECOVERY_KEY);
 }

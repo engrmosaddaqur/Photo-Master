@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -86,15 +86,34 @@ import { DevPipelineModal, DevPipelineTab } from './DevPipelineModal';
 import { GuidedTourModal } from './GuidedTourModal';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
 import { exportDocumentBlob, triggerBlobDownload } from '../export/exporter';
-import { AiAssistantPanel } from '../panels/AiAssistantPanel';
 import { AdjustmentsPanel } from '../panels/AdjustmentsPanel';
 import { LayersPanel } from '../panels/LayersPanel';
 import { HistoryPanel } from '../panels/HistoryPanel';
-import { TimelinePanel } from '../panels/TimelinePanel';
 import { PresetsPanel } from '../panels/PresetsPanel';
 import { ColorPanel, NavigatorPanel, PropertiesPanel } from '../panels/PropertiesHistoryColorPanels';
-import { ActionsPanel, ChannelsPanel, PathsPanel } from '../panels/StudioToolsPanels';
 import { AndroidTabId, PresetCategory, ToolId } from '../types/editor';
+
+const AiAssistantPanel = lazy(() =>
+  import('../panels/AiAssistantPanel').then((m) => ({ default: m.AiAssistantPanel }))
+);
+const TimelinePanel = lazy(() =>
+  import('../panels/TimelinePanel').then((m) => ({ default: m.TimelinePanel }))
+);
+const ActionsPanel = lazy(() =>
+  import('../panels/StudioToolsPanels').then((m) => ({ default: m.ActionsPanel }))
+);
+const ChannelsPanel = lazy(() =>
+  import('../panels/StudioToolsPanels').then((m) => ({ default: m.ChannelsPanel }))
+);
+const PathsPanel = lazy(() =>
+  import('../panels/StudioToolsPanels').then((m) => ({ default: m.PathsPanel }))
+);
+
+const MobilePanelFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-6 text-xs text-sky-300/80">
+    Loading panel…
+  </div>
+);
 
 type AndroidDrawerTool =
   | 'none'
@@ -467,7 +486,7 @@ export const AndroidWorkspace: React.FC = () => {
       activeTool === 'clone-stamp';
 
     return (
-      <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-[#141416] text-zinc-900 dark:text-zinc-100 select-none">
+      <div data-android-workspace="true" className="min-h-screen flex flex-col bg-zinc-50 dark:bg-[#141416] text-zinc-900 dark:text-zinc-100 select-none">
         {/* Clean Icon-Only Top Bar */}
         <header className="h-14 px-2 flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.08] bg-white/95 dark:bg-[#1a1a1d]/95 backdrop-blur-md sticky top-0 z-30">
           <button
@@ -731,6 +750,7 @@ export const AndroidWorkspace: React.FC = () => {
                 <button
                   key={act.id}
                   type="button"
+                  aria-label={act.label}
                   onClick={act.onClick}
                   className={`min-h-[60px] px-1.5 rounded-2xl border flex flex-col items-center justify-center gap-1 active:scale-95 transition-all ${
                     act.accent || act.active
@@ -811,18 +831,20 @@ export const AndroidWorkspace: React.FC = () => {
               </button>
             </div>
             <div className="flex-1 overflow-auto">
-              {drawerTool === 'presets' && <PresetsPanel />}
-              {drawerTool === 'adjust' && <AdjustmentsPanel />}
-              {drawerTool === 'layers' && <LayersPanel />}
-              {drawerTool === 'properties' && <PropertiesPanel />}
-              {drawerTool === 'color' && <ColorPanel />}
-              {drawerTool === 'channels' && <ChannelsPanel />}
-              {drawerTool === 'paths' && <PathsPanel />}
-              {drawerTool === 'actions' && <ActionsPanel />}
-              {drawerTool === 'animate' && <TimelinePanel />}
-              {drawerTool === 'history' && <HistoryPanel />}
-              {drawerTool === 'navigator' && <NavigatorPanel />}
-              {drawerTool === 'ai' && <AiAssistantPanel />}
+              <Suspense fallback={<MobilePanelFallback />}>
+                {drawerTool === 'presets' && <PresetsPanel />}
+                {drawerTool === 'adjust' && <AdjustmentsPanel />}
+                {drawerTool === 'layers' && <LayersPanel />}
+                {drawerTool === 'properties' && <PropertiesPanel />}
+                {drawerTool === 'color' && <ColorPanel />}
+                {drawerTool === 'channels' && <ChannelsPanel />}
+                {drawerTool === 'paths' && <PathsPanel />}
+                {drawerTool === 'actions' && <ActionsPanel />}
+                {drawerTool === 'animate' && <TimelinePanel />}
+                {drawerTool === 'history' && <HistoryPanel />}
+                {drawerTool === 'navigator' && <NavigatorPanel />}
+                {drawerTool === 'ai' && <AiAssistantPanel />}
+              </Suspense>
             </div>
           </div>
         )}
@@ -838,7 +860,7 @@ export const AndroidWorkspace: React.FC = () => {
   const isHomeLaunchpad = androidTab === 'home';
 
   return (
-    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-[#141416] text-zinc-900 dark:text-zinc-100 pb-20">
+    <div data-android-workspace="true" className="min-h-screen flex flex-col bg-zinc-50 dark:bg-[#141416] text-zinc-900 dark:text-zinc-100 pb-20">
       {/* Minimal Top App Bar (matches SR Master simplicity) */}
       <header className="h-14 px-4 flex items-center justify-between border-b border-zinc-200 dark:border-white/[0.06] bg-white/95 dark:bg-[#1a1a1d]/95 backdrop-blur-md sticky top-0 z-30">
         <button
@@ -1111,7 +1133,9 @@ export const AndroidWorkspace: React.FC = () => {
                 </button>
               )}
             </div>
-            <AiAssistantPanel />
+            <Suspense fallback={<MobilePanelFallback />}>
+              <AiAssistantPanel />
+            </Suspense>
           </div>
         )}
 

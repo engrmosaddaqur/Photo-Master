@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
@@ -133,6 +134,8 @@ export const BatchProcessModal: React.FC = () => {
     openBatchProcessedDocuments,
     showToast,
   } = useEditor();
+  useModalEscape(batchModalOpen, () => setBatchModalOpen(false));
+
 
   // Queue & filter state
   const [uploadedItems, setUploadedItems] = useState<BatchSourceItem[]>([]);
@@ -644,7 +647,10 @@ export const BatchProcessModal: React.FC = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+    <div role="dialog"
+      aria-modal="true"
+      aria-label="Batch Image Processor"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div className="w-full max-w-6xl max-h-[94vh] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-zinc-900 dark:text-zinc-100 studio-modal-enter">
         {/* Universal Studio Header */}
         <div className="px-4 sm:px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0 flex-wrap">
@@ -2029,7 +2035,14 @@ export const BatchProcessModal: React.FC = () => {
                       Cancel
                     </button>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-label="Batch processing progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progress.total ? Math.round((progress.done / progress.total) * 100) : 0}
+                    className="w-full h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"
+                  >
                     <div
                       className="h-full bg-sky-500 transition-all"
                       style={{

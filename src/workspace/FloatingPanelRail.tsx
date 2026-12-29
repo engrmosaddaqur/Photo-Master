@@ -5,6 +5,7 @@ import { ChevronsLeft, ChevronsRight, PanelRight, X } from 'lucide-react';
 import { RightPanelTab } from '../types/editor';
 import { renderStudioPanel } from './studioPanels';
 import { CanvasErrorBoundary } from '../components/CanvasErrorBoundary';
+import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
 
 export const PANEL_RAIL_STORAGE_KEY = 'photomaster_panel_rail_v1';
 const STRIP_WIDTH = 36;
@@ -56,36 +57,30 @@ export function shouldSnapRailToRightEdge(clientX: number, viewportW: number): b
 
 export function loadFloatingPanelRailState(): FloatingPanelRailState {
   if (typeof window === 'undefined') return DEFAULT_PANEL_RAIL_STATE;
-  try {
-    const raw = window.localStorage.getItem(PANEL_RAIL_STORAGE_KEY);
-    if (!raw) return DEFAULT_PANEL_RAIL_STATE;
-    const parsed = JSON.parse(raw) as Partial<FloatingPanelRailState>;
-    const clamped = clampFloatingRailPosition(
-      typeof parsed.x === 'number' ? parsed.x : window.innerWidth - 52,
-      typeof parsed.y === 'number' ? parsed.y : 96,
-      window.innerWidth || 1280,
-      window.innerHeight || 800
-    );
-    return {
-      floating: Boolean(parsed.floating),
-      x: clamped.x,
-      y: clamped.y,
-      linkedExpanded: Boolean(parsed.linkedExpanded),
-      activeFloatingPanel: (parsed.activeFloatingPanel as RightPanelTab | null) ?? null,
-      lastPanelId: (parsed.lastPanelId as RightPanelTab) || 'layers',
-    };
-  } catch {
-    return DEFAULT_PANEL_RAIL_STATE;
-  }
+  const parsed = readSafeStorageJson<Partial<FloatingPanelRailState> | null>(
+    PANEL_RAIL_STORAGE_KEY,
+    null
+  );
+  if (!parsed) return DEFAULT_PANEL_RAIL_STATE;
+  const clamped = clampFloatingRailPosition(
+    typeof parsed.x === 'number' ? parsed.x : window.innerWidth - 52,
+    typeof parsed.y === 'number' ? parsed.y : 96,
+    window.innerWidth || 1280,
+    window.innerHeight || 800
+  );
+  return {
+    floating: Boolean(parsed.floating),
+    x: clamped.x,
+    y: clamped.y,
+    linkedExpanded: Boolean(parsed.linkedExpanded),
+    activeFloatingPanel: (parsed.activeFloatingPanel as RightPanelTab | null) ?? null,
+    lastPanelId: (parsed.lastPanelId as RightPanelTab) || 'layers',
+  };
 }
 
 export function saveFloatingPanelRailState(state: FloatingPanelRailState): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PANEL_RAIL_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeSafeStorageJson(PANEL_RAIL_STORAGE_KEY, state);
 }
 
 export interface FloatingPanelRailProps {

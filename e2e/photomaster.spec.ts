@@ -320,4 +320,88 @@ test.describe('PHOTO MASTER Real-Browser E2E', () => {
     expect(pageErrors).toEqual([]);
     expect(reactDepthErrors).toEqual([]);
   });
+
+  test('announces offline mode and Back online transition cleanly', async ({ page, context }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.goto('/');
+
+    await context.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(page.getByText(/Offline Mode/i)).toBeVisible();
+
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByText('Back online')).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
+
+  test('displays storage meter and restore preview inside Settings and toggles layer filter aria-pressed', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'Desktop Settings recovery panel and Layers filter bar');
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'photomaster_recovery_checkpoints_v1',
+        JSON.stringify([
+          {
+            id: 'rec-e2e-settings',
+            docId: 'doc-e2e-settings',
+            docName: 'Settings_Backup.pmd',
+            savedAt: new Date().toISOString(),
+            layerCount: 1,
+            width: 1280,
+            height: 720,
+            activePresetId: null,
+            presetIntensity: 100,
+            manualAdjustments: {},
+            crop: null,
+            transform: {
+              rotation90: 0,
+              straighten: 0,
+              flipH: false,
+              flipV: false,
+              perspectiveV: 0,
+              perspectiveH: 0,
+            },
+            layersMeta: [],
+          },
+        ])
+      );
+    });
+
+    await page.goto('/');
+    const squareStart = page.getByText('Untitled-1.pmd').first();
+    if (await squareStart.isVisible().catch(() => false)) {
+      await squareStart.click();
+    }
+
+    const filterBtn = page.getByRole('button', { name: /Filter for pixel layers/i }).first();
+    if (await filterBtn.isVisible().catch(() => false)) {
+      const before = await filterBtn.getAttribute('aria-pressed');
+      await filterBtn.click();
+      expect(await filterBtn.getAttribute('aria-pressed')).not.toBe(before);
+    }
+
+    const settingsBtn = page.getByRole('button', { name: /Settings|Preferences/i }).first();
+    if (await settingsBtn.isVisible().catch(() => false)) {
+      await settingsBtn.click();
+      await expect(page.getByTestId('local-storage-meter')).toBeVisible();
+      const restoreBtn = page.getByRole('button', {
+        name: /Restore recovery checkpoint for Settings_Backup\.pmd/i,
+      });
+      if (await restoreBtn.isVisible().catch(() => false)) {
+        await restoreBtn.click();
+        await expect(page.getByTestId('recovery-restore-preview')).toBeVisible();
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
 });

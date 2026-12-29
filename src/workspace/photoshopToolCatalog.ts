@@ -1,4 +1,5 @@
 import React from 'react';
+import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
 import {
   Bandage,
   Blend,
@@ -321,53 +322,30 @@ export const TOOL_HIDDEN_SLOTS_KEY = 'photomaster_hidden_tool_slots_v1';
 
 export function loadPersistedSlotSelections(): Record<string, string> {
   const defaults = getDefaultSlotSelections();
-  if (typeof window === 'undefined') return defaults;
-  try {
-    const raw = window.localStorage.getItem(TOOL_SLOT_SELECTIONS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    for (const slot of PHOTOSHOP_TOOL_SLOTS) {
-      const candidate = parsed[slot.slotId];
-      if (typeof candidate === 'string' && slot.items.some((i) => i.id === candidate)) {
-        defaults[slot.slotId] = candidate;
-      }
+  const parsed = readSafeStorageJson<Record<string, unknown> | null>(TOOL_SLOT_SELECTIONS_KEY, null);
+  if (!parsed || typeof parsed !== 'object') return defaults;
+  for (const slot of PHOTOSHOP_TOOL_SLOTS) {
+    const candidate = parsed[slot.slotId];
+    if (typeof candidate === 'string' && slot.items.some((i) => i.id === candidate)) {
+      defaults[slot.slotId] = candidate;
     }
-    return defaults;
-  } catch {
-    return defaults;
   }
+  return defaults;
 }
 
 export function savePersistedSlotSelections(selections: Record<string, string>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(TOOL_SLOT_SELECTIONS_KEY, JSON.stringify(selections));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeSafeStorageJson(TOOL_SLOT_SELECTIONS_KEY, selections);
 }
 
 export function loadHiddenToolSlots(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(TOOL_HIDDEN_SLOTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const validIds = new Set(PHOTOSHOP_TOOL_SLOTS.map((s) => s.slotId));
-    return parsed.filter((id): id is string => typeof id === 'string' && validIds.has(id));
-  } catch {
-    return [];
-  }
+  const parsed = readSafeStorageJson<unknown>(TOOL_HIDDEN_SLOTS_KEY, null);
+  if (!Array.isArray(parsed)) return [];
+  const validIds = new Set(PHOTOSHOP_TOOL_SLOTS.map((s) => s.slotId));
+  return parsed.filter((id): id is string => typeof id === 'string' && validIds.has(id));
 }
 
 export function saveHiddenToolSlots(hiddenSlotIds: string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(TOOL_HIDDEN_SLOTS_KEY, JSON.stringify(hiddenSlotIds));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeSafeStorageJson(TOOL_HIDDEN_SLOTS_KEY, hiddenSlotIds);
 }
 
 export function getNextToolInSlot(

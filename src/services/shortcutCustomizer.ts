@@ -4,6 +4,12 @@
  * normalization, conflict detection, and single/global reset helpers.
  */
 
+import {
+  readSafeStorageJson,
+  removeSafeStorageKey,
+  writeSafeStorageJson,
+} from './safeStorage';
+
 export const CUSTOM_SHORTCUTS_STORAGE_KEY = 'photomaster_custom_shortcuts_v1';
 
 export type CustomShortcutMap = Record<string, string[]>;
@@ -30,37 +36,25 @@ export function normalizeShortcutCombo(keys: string[]): string {
 }
 
 export function loadCustomShortcuts(): CustomShortcutMap {
-  try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const clean: CustomShortcutMap = {};
-    for (const [id, val] of Object.entries(parsed)) {
-      if (Array.isArray(val) && val.every((x) => typeof x === 'string' && x.trim().length > 0)) {
-        clean[id] = val.map((x) => x.trim());
-      }
+  const parsed = readSafeStorageJson<unknown>(CUSTOM_SHORTCUTS_STORAGE_KEY, null);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const clean: CustomShortcutMap = {};
+  for (const [id, val] of Object.entries(parsed)) {
+    if (Array.isArray(val) && val.every((x) => typeof x === 'string' && x.trim().length > 0)) {
+      clean[id] = val.map((x) => x.trim());
     }
-    return clean;
-  } catch {
-    return {};
   }
+  return clean;
 }
 
 function persistCustomShortcuts(map: CustomShortcutMap): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    if (Object.keys(map).length === 0) {
-      localStorage.removeItem(CUSTOM_SHORTCUTS_STORAGE_KEY);
-    } else {
-      localStorage.setItem(CUSTOM_SHORTCUTS_STORAGE_KEY, JSON.stringify(map));
-    }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('photomaster:shortcuts-updated', { detail: map }));
-    }
-  } catch {
-    // Ignore storage quota or private-mode restrictions
+  if (Object.keys(map).length === 0) {
+    removeSafeStorageKey(CUSTOM_SHORTCUTS_STORAGE_KEY);
+  } else {
+    writeSafeStorageJson(CUSTOM_SHORTCUTS_STORAGE_KEY, map);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('photomaster:shortcuts-updated', { detail: map }));
   }
 }
 

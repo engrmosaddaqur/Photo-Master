@@ -17,6 +17,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
 
 export type QuickAccessActionId =
   | 'new'
@@ -67,26 +68,15 @@ export const QAT_CATALOG: QuickAccessActionMeta[] = [
 const VALID_IDS = new Set<string>(QAT_CATALOG.map((item) => item.id));
 
 export function loadQuickAccessConfig(): QuickAccessActionId[] {
-  try {
-    const raw = window.localStorage.getItem(QAT_STORAGE_KEY);
-    if (!raw) return [...DEFAULT_QAT_ORDER];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...DEFAULT_QAT_ORDER];
-    const valid = parsed.filter(
-      (id): id is QuickAccessActionId => typeof id === 'string' && VALID_IDS.has(id)
-    );
-    return valid;
-  } catch {
-    return [...DEFAULT_QAT_ORDER];
-  }
+  const parsed = readSafeStorageJson<unknown>(QAT_STORAGE_KEY, null);
+  if (!Array.isArray(parsed)) return [...DEFAULT_QAT_ORDER];
+  return parsed.filter(
+    (id): id is QuickAccessActionId => typeof id === 'string' && VALID_IDS.has(id)
+  );
 }
 
 export function saveQuickAccessConfig(ids: QuickAccessActionId[]): void {
-  try {
-    window.localStorage.setItem(QAT_STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    // ignore storage quota errors
-  }
+  writeSafeStorageJson(QAT_STORAGE_KEY, ids);
 }
 
 export interface QuickAccessToolbarProps {

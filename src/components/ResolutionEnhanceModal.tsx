@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -39,6 +40,8 @@ export const ResolutionEnhanceModal: React.FC = () => {
     analyzeAiResolution,
     isProcessingAi,
   } = useEditor();
+  useModalEscape(resolutionModalOpen, () => setResolutionModalOpen(false));
+
 
   const [presetId, setPresetId] = useState<ResolutionEnhancePresetId>('hd-clarity');
   const [scale, setScale] = useState<ResolutionScaleMode>('2x');

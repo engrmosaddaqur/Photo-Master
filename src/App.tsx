@@ -1,13 +1,28 @@
 import React, { Suspense, lazy } from 'react';
 import { EditorProvider, useEditor } from './state/EditorContext';
-import { DesktopWorkspace } from './components/DesktopWorkspace';
-import { AndroidWorkspace } from './components/AndroidWorkspace';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
 import { OfflineIndicator } from './components/PWAPrompts';
 import { UniversalDialogManager } from './components/UniversalDialogManager';
 import { UniversalFileDialog } from './components/UniversalFileDialog';
 import { CanvasErrorBoundary } from './components/CanvasErrorBoundary';
-import { DetachedPanelView } from './workspace/DetachedPanelView';
+import { useClipboardImagePaste } from './hooks/useClipboardImagePaste';
+import { usePwaFileLaunchQueue } from './hooks/usePwaFileLaunchQueue';
+
+const DesktopWorkspace = lazy(() =>
+  import('./components/DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace }))
+);
+const AndroidWorkspace = lazy(() =>
+  import('./components/AndroidWorkspace').then((m) => ({ default: m.AndroidWorkspace }))
+);
+const DetachedPanelView = lazy(() =>
+  import('./workspace/DetachedPanelView').then((m) => ({ default: m.DetachedPanelView }))
+);
+
+const WorkspaceShellFallback: React.FC = () => (
+  <div className="min-h-screen w-full bg-[#050b12] flex items-center justify-center text-sky-300 text-xs font-medium tracking-wide">
+    Loading studio workspace…
+  </div>
+);
 
 const BeforeAfterModal = lazy(() =>
   import('./components/BeforeAfterModal').then((m) => ({ default: m.BeforeAfterModal }))
@@ -77,19 +92,41 @@ const Mockup3DModal = lazy(() =>
 );
 
 const WorkspaceRouter: React.FC = () => {
-  const { isAndroidLayout, toastMessage, mockup3dModalOpen, setMockup3dModalOpen } = useEditor();
+  const {
+    isAndroidLayout,
+    language,
+    toastMessage,
+    mockup3dModalOpen,
+    setMockup3dModalOpen,
+    importImageFiles,
+    showToast,
+  } = useEditor();
+
+  useClipboardImagePaste((files) => {
+    void importImageFiles(files);
+    showToast(`Pasted ${files.length} image${files.length === 1 ? '' : 's'} from clipboard`);
+  });
+
+  usePwaFileLaunchQueue((files) => {
+    void importImageFiles(files);
+    showToast(`Opened ${files.length} launched file${files.length === 1 ? '' : 's'}`);
+  });
 
   return (
     <>
       <GlobalShortcuts />
       <CanvasErrorBoundary label={isAndroidLayout ? 'Mobile Workspace' : 'Desktop Workspace'}>
-        {isAndroidLayout ? <AndroidWorkspace /> : <DesktopWorkspace />}
+        <Suspense fallback={<WorkspaceShellFallback />}>
+          {isAndroidLayout ? <AndroidWorkspace /> : <DesktopWorkspace />}
+        </Suspense>
       </CanvasErrorBoundary>
       <CanvasErrorBoundary label="Editor Modals" compact>
         <Suspense fallback={null}>
           <BeforeAfterModal />
           <ExportModal />
-          <BatchProcessModal />
+          <CanvasErrorBoundary compact label="Batch Process Studio">
+            <BatchProcessModal />
+          </CanvasErrorBoundary>
           <WorkflowModal />
           <AboutModal />
           <ShortcutsModal />
@@ -103,8 +140,12 @@ const WorkspaceRouter: React.FC = () => {
           <MeshWarpModal />
           <ContentAwareScaleModal />
           <ColorRangeModal />
-          <SelectAndMaskModal />
-          <RawDevelopModal />
+          <CanvasErrorBoundary compact label="Select and Mask Studio">
+            <SelectAndMaskModal />
+          </CanvasErrorBoundary>
+          <CanvasErrorBoundary compact label="RAW Develop Studio">
+            <RawDevelopModal />
+          </CanvasErrorBoundary>
           <MultiPhotoMergeModal />
           <VideoExtractModal />
           <PrintModal />
@@ -122,7 +163,7 @@ const WorkspaceRouter: React.FC = () => {
       )}
       <UniversalFileDialog />
       <UniversalDialogManager />
-      <OfflineIndicator />
+      <OfflineIndicator language={language} />
 
       {toastMessage && (
         <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-zinc-100 dark:text-zinc-950 text-xs font-medium shadow-2xl border border-zinc-700/40 pointer-events-none studio-toast-enter">
@@ -142,7 +183,11 @@ export default function App() {
   return (
     <EditorProvider>
       {detachedPanelId ? (
-        <DetachedPanelView panelId={detachedPanelId} />
+        <CanvasErrorBoundary compact label="Detached Panel">
+          <Suspense fallback={<WorkspaceShellFallback />}>
+            <DetachedPanelView panelId={detachedPanelId} />
+          </Suspense>
+        </CanvasErrorBoundary>
       ) : (
         <WorkspaceRouter />
       )}

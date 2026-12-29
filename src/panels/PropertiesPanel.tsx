@@ -16,7 +16,7 @@ import {
 
 const TYPOGRAPHIC_GLYPHS = ['©', '™', '®', '—', '•', '→', '★', '°', '§', '†', '‡', '≈', '≠', '≤', '≥', '½', '€', '£', '¥', 'ƒ'];
 
-export const PropertiesPanel: React.FC = () => {
+export const PropertiesPanel: React.FC = React.memo(() => {
   const {
     activeDoc,
     activePreset,
@@ -49,6 +49,7 @@ export const PropertiesPanel: React.FC = () => {
     setShowRulers,
     snapModes,
     toggleSnapModeFlag,
+    language,
   } = useEditor();
 
   if (!activeDoc) return null;
@@ -79,6 +80,7 @@ export const PropertiesPanel: React.FC = () => {
         snapModes={snapModes}
         onToggleSnapMode={(flag) => toggleSnapModeFlag(flag)}
         onSelectLayer={(id) => selectLayer(id)}
+        language={language}
       />
 
       {/* Prepress Proofing & ICC LUT Card */}
@@ -659,6 +661,7 @@ export const PropertiesPanel: React.FC = () => {
                           )
                         }
                         title={`Insert glyph ${glyph}`}
+                        aria-label={`Insert glyph ${glyph}`}
                         className="py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-white border border-zinc-200 dark:border-zinc-700 text-[11px] font-medium"
                       >
                         {glyph}
@@ -1193,5 +1196,5 @@ export const PropertiesPanel: React.FC = () => {
       )}
     </div>
   );
-};
+});
 

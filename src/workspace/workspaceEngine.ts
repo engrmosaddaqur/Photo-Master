@@ -1,4 +1,5 @@
 import { RightPanelTab } from '../types/editor';
+import { readSafeStorageJson, readSafeStorageString, writeSafeStorageJson } from '../services/safeStorage';
 
 export type WToolbarId =
   | 'standard'
@@ -500,10 +501,9 @@ export function createDefaultWorkspaceState(): WorkspaceEngineState {
 
 export function loadWorkspaceState(): WorkspaceEngineState {
   const fallback = createDefaultWorkspaceState();
-  if (typeof window === 'undefined' || !window.localStorage) return fallback;
+  const raw = readSafeStorageString(WORKSPACE_STORAGE_KEY);
+  if (!raw) return fallback;
   try {
-    const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<WorkspaceEngineState>;
     if (!parsed || typeof parsed !== 'object') return fallback;
 
@@ -604,12 +604,7 @@ export function loadWorkspaceState(): WorkspaceEngineState {
 }
 
 export function saveWorkspaceState(state: WorkspaceEngineState): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore quota errors
-  }
+  writeSafeStorageJson(WORKSPACE_STORAGE_KEY, state);
 }
 
 function removeFromOrder(order: RightPanelTab[], id: RightPanelTab): RightPanelTab[] {
@@ -1265,25 +1260,13 @@ export const W_WORKSPACE_PRESETS: WWorkspacePresetMeta[] = [
 export const CUSTOM_WORKSPACE_PRESET_KEY = 'photomaster_custom_workspace_preset_v1';
 
 export function saveCustomWorkspacePreset(state: WorkspaceEngineState): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(CUSTOM_WORKSPACE_PRESET_KEY, JSON.stringify(state));
-  } catch {
-    // ignore quota errors
-  }
+  writeSafeStorageJson(CUSTOM_WORKSPACE_PRESET_KEY, state);
 }
 
 export function loadCustomWorkspacePreset(): WorkspaceEngineState | null {
-  if (typeof window === 'undefined' || !window.localStorage) return null;
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_WORKSPACE_PRESET_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as WorkspaceEngineState;
-    if (!parsed || !parsed.toolbars || !parsed.panels) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  const parsed = readSafeStorageJson<WorkspaceEngineState | null>(CUSTOM_WORKSPACE_PRESET_KEY, null);
+  if (!parsed || !parsed.toolbars || !parsed.panels) return null;
+  return parsed;
 }
 
 export function applyWorkspacePreset(

@@ -195,6 +195,7 @@ export const FilterGalleryModal: React.FC<{
     <div
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
       role="dialog"
+      aria-modal="true"
       aria-label="Filter Gallery & Pipeline Studio"
       onClick={onClose}
     >

@@ -1,5 +1,6 @@
 import { PhotoDocument, PresetDefinition } from '../types/editor';
 import { dehydrateDocumentWithOpfs, hydrateDocumentFromOpfs } from './opfsStorage';
+import { readSafeStorageJson, writeSafeStorageJson, writeSafeStorageString } from './safeStorage';
 
 const DB_NAME = 'photo_master_db';
 const DB_VERSION = 1;
@@ -80,11 +81,7 @@ const MEMORY_META_FALLBACK = new Map<string, string>();
 export async function saveMetaValue<T>(key: string, value: T): Promise<void> {
   const serialized = JSON.stringify(value);
   MEMORY_META_FALLBACK.set(key, serialized);
-  try {
-    localStorage.setItem(`pm_${key}`, serialized);
-  } catch {
-    // ignore
-  }
+  writeSafeStorageString(`pm_${key}`, serialized);
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -99,12 +96,9 @@ export async function saveMetaValue<T>(key: string, value: T): Promise<void> {
 }
 
 export function loadLocalMeta<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(`pm_${key}`);
-    if (raw) return JSON.parse(raw) as T;
-  } catch {
-    // fallback to memory map
-  }
+  const sentinel = Symbol('missing');
+  const stored = readSafeStorageJson<T | typeof sentinel>(`pm_${key}`, sentinel);
+  if (stored !== sentinel) return stored;
   const mem = MEMORY_META_FALLBACK.get(key);
   if (mem !== undefined) {
     try {
@@ -117,11 +111,7 @@ export function loadLocalMeta<T>(key: string, fallback: T): T {
 }
 
 export function saveCustomPresetsLocal(presets: PresetDefinition[]): void {
-  try {
-    localStorage.setItem('pm_custom_presets', JSON.stringify(presets));
-  } catch {
-    // ignore
-  }
+  writeSafeStorageJson('pm_custom_presets', presets);
 }
 
 export function loadCustomPresetsLocal(): PresetDefinition[] {

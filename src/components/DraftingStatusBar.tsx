@@ -1,7 +1,8 @@
 import React from 'react';
 import { Compass, Crosshair, Grid3x3, Magnet, Moon, Ruler, Sun } from 'lucide-react';
-import { SnapModeFlags, ThemeMode } from '../types/editor';
+import { AppLanguage, SnapModeFlags, ThemeMode } from '../types/editor';
 import { clampZoomLevel, formatCursorCoordinate } from './canvas/canvasViewportMath';
+import { translate } from '../i18n/translations';
 
 export interface DraftingStatusBarProps {
   activeTool: string;
@@ -27,6 +28,7 @@ export interface DraftingStatusBarProps {
   hasActiveDoc: boolean;
   onZoomChange: (nextZoom: number) => void;
   onResetZoom: () => void;
+  language?: AppLanguage;
 }
 
 const statusToggleCls = (on: boolean) =>
@@ -65,6 +67,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
   hasActiveDoc,
   onZoomChange,
   onResetZoom,
+  language = 'en',
 }) => (
   <footer
     data-testid="drafting-status-bar"
@@ -93,7 +96,9 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
           <span aria-hidden="true" className="hidden xl:inline">·</span>
           <span className="hidden xl:inline shrink-0">{estDocSizeMb} MB</span>
           <span aria-hidden="true" className="hidden xl:inline">·</span>
-          <span className="hidden xl:inline shrink-0">{layerCount} layers</span>
+          <span className="hidden xl:inline shrink-0">
+            {layerCount} {translate(language, 'drafting.layers').toLowerCase()}
+          </span>
         </>
       )}
     </div>
@@ -108,7 +113,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
         className={statusToggleCls(showRulers)}
       >
         <Ruler className="w-3 h-3" />
-        <span className="hidden lg:inline">Rulers</span>
+        <span className="hidden lg:inline">{translate(language, 'drafting.rulers')}</span>
       </button>
       <button
         type="button"
@@ -119,7 +124,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
         className={statusToggleCls(showGrid)}
       >
         <Grid3x3 className="w-3 h-3" />
-        <span className="hidden lg:inline">Grid</span>
+        <span className="hidden lg:inline">{translate(language, 'drafting.grid')}</span>
       </button>
       <button
         type="button"
@@ -130,7 +135,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
         className={statusToggleCls(snapToGuides)}
       >
         <Magnet className="w-3 h-3" />
-        <span className="hidden lg:inline">Snap</span>
+        <span className="hidden lg:inline">{translate(language, 'drafting.snap')}</span>
       </button>
       <button
         type="button"
@@ -141,7 +146,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
         className={`hidden sm:flex ${statusToggleCls(snapModes.polar)}`}
       >
         <Compass className="w-3 h-3" />
-        <span className="hidden xl:inline">Polar</span>
+        <span className="hidden xl:inline">{translate(language, 'drafting.polar')}</span>
       </button>
       <button
         type="button"
@@ -152,7 +157,7 @@ export const DraftingStatusBar: React.FC<DraftingStatusBarProps> = ({
         className={`hidden sm:flex ${statusToggleCls(snapModes.endpoint)}`}
       >
         <Crosshair className="w-3 h-3" />
-        <span className="hidden xl:inline">OSNAP</span>
+        <span className="hidden xl:inline">{translate(language, 'drafting.osnap')}</span>
       </button>
       <button
         type="button"

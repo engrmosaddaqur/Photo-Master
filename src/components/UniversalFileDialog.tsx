@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readSafeStorageString, writeSafeStorageString } from '../services/safeStorage';
 import {
   AlertTriangle,
   ArrowUp,
@@ -188,12 +189,8 @@ function formatBytes(bytes: number): string {
 }
 
 function loadRememberedFormat(): UniversalSaveFormat {
-  try {
-    const raw = window.localStorage.getItem(LAST_FORMAT_KEY);
-    if (raw && SAVE_FORMATS.some((f) => f.id === raw)) return raw as UniversalSaveFormat;
-  } catch {
-    // ignore storage failures
-  }
+  const raw = readSafeStorageString(LAST_FORMAT_KEY);
+  if (raw && SAVE_FORMATS.some((f) => f.id === raw)) return raw as UniversalSaveFormat;
   return 'pmd';
 }
 
@@ -406,11 +403,7 @@ export const UniversalFileDialog: React.FC = () => {
       setIsBusy(true);
       setOverwriteTargetName(null);
       try {
-        try {
-          window.localStorage.setItem(LAST_FORMAT_KEY, saveFormat);
-        } catch {
-          // ignore storage errors
-        }
+        writeSafeStorageString(LAST_FORMAT_KEY, saveFormat);
 
         let writtenBytes = 0;
         if (saveFormat === 'pmd') {

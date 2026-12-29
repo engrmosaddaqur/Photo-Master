@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readSafeStorageJson, readSafeStorageString, writeSafeStorageJson, writeSafeStorageString } from '../services/safeStorage';
 import {
   AlertTriangle,
   Check,
@@ -110,7 +111,12 @@ import { CommandBar, WorkspaceCommandEntry } from '../workspace/CommandBar';
 import { FloatingPanelRail } from '../workspace/FloatingPanelRail';
 import { DraftingStatusBar } from './DraftingStatusBar';
 import { RecoveryBanner } from './RecoveryBanner';
-import { listRecoveryCheckpoints, RecoveryCheckpoint } from '../services/recoveryStore';
+import { clampZoomLevel, estimateDocumentMemoryMb } from './canvas/canvasViewportMath';
+import {
+  notifyRecoveryCheckpointsChanged,
+  useRecoveryCheckpointsSync,
+} from '../hooks/useRecoveryCheckpointsSync';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 
 type TopMenuKey =
   | 'file'
@@ -160,24 +166,12 @@ export const DesktopWorkspace: React.FC = () => {
   const [activePanelDrag, setActivePanelDrag] = useState<ActivePanelDrag | null>(null);
   const [floatingZOrder, setFloatingZOrder] = useState<string[]>([]);
   const [activePreset, setActivePreset] = useState<WWorkspacePresetId>(() => {
-    try {
-      const saved = window.localStorage.getItem(ACTIVE_PRESET_KEY) as WWorkspacePresetId | null;
-      return saved && W_WORKSPACE_PRESETS.some((p) => p.id === saved) ? saved : 'graphic-design';
-    } catch {
-      return 'graphic-design';
-    }
+    const saved = readSafeStorageString(ACTIVE_PRESET_KEY) as WWorkspacePresetId | null;
+    return saved && W_WORKSPACE_PRESETS.some((p) => p.id === saved) ? saved : 'graphic-design';
   });
   const [commandBarVisible, setCommandBarVisible] = useState<boolean>(() => {
-    try {
-      const raw = window.localStorage.getItem(UI_PREFS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { commandBar?: boolean };
-        if (typeof parsed.commandBar === 'boolean') return parsed.commandBar;
-      }
-    } catch {
-      // ignore
-    }
-    return true;
+    const parsed = readSafeStorageJson<{ commandBar?: boolean } | null>(UI_PREFS_KEY, null);
+    return typeof parsed?.commandBar === 'boolean' ? parsed.commandBar : true;
   });
   const [layoutViewMode, setLayoutViewMode] = useState<LayoutViewMode>('model');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -240,27 +234,19 @@ export const DesktopWorkspace: React.FC = () => {
   }, [ws]);
 
   const [recoveryBannerDismissed, setRecoveryBannerDismissed] = useState(false);
-  const [pendingCheckpoints, setPendingCheckpoints] = useState<RecoveryCheckpoint[]>(() =>
-    listRecoveryCheckpoints()
+  const { checkpoints: pendingCheckpoints, refresh: refreshCheckpoints } =
+    useRecoveryCheckpointsSync();
+  const hasUnsavedChanges = ed.documents.some(
+    (doc) => doc.isDraft || doc.historyIndex > 0
   );
+  useUnsavedChangesGuard(hasUnsavedChanges);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(ACTIVE_PRESET_KEY, activePreset);
-    } catch {
-      // ignore
-    }
+    writeSafeStorageString(ACTIVE_PRESET_KEY, activePreset);
   }, [activePreset]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        UI_PREFS_KEY,
-        JSON.stringify({ commandBar: commandBarVisible })
-      );
-    } catch {
-      // ignore
-    }
+    writeSafeStorageJson(UI_PREFS_KEY, { commandBar: commandBarVisible });
   }, [commandBarVisible]);
 
   useEffect(() => {
@@ -284,19 +270,12 @@ export const DesktopWorkspace: React.FC = () => {
           ? prev
           : next
       );
-      try {
-        window.localStorage.setItem(
-          'photomaster_window_state_v1',
-          JSON.stringify({
-            ...next,
-            screenX: window.screenX,
-            screenY: window.screenY,
-            savedAt: Date.now(),
-          })
-        );
-      } catch {
-        // ignore storage errors
-      }
+      writeSafeStorageJson('photomaster_window_state_v1', {
+        ...next,
+        screenX: window.screenX,
+        screenY: window.screenY,
+        savedAt: Date.now(),
+      });
     };
     onResize();
     document.addEventListener('fullscreenchange', onFsChange);
@@ -717,9 +696,12 @@ export const DesktopWorkspace: React.FC = () => {
 
   const estDocSizeMb = useMemo(() => {
     if (!activeDoc) return '0.0';
-    const bytesPerChannel = (activeDoc.bitDepth ?? 8) / 8;
-    const rawBytes = activeDoc.width * activeDoc.height * 4 * bytesPerChannel * Math.max(1, activeDoc.layers.length * 0.45 + 0.55);
-    return (rawBytes / (1024 * 1024)).toFixed(1);
+    return estimateDocumentMemoryMb(
+      activeDoc.width,
+      activeDoc.height,
+      activeDoc.bitDepth ?? 8,
+      activeDoc.layers.length
+    );
   }, [activeDoc]);
 
   const commandEntries = useMemo<WorkspaceCommandEntry[]>(() => {
@@ -741,8 +723,8 @@ export const DesktopWorkspace: React.FC = () => {
       { id: 'cmd-print', command: 'PRINT PREVIEW', label: 'Open Print & Multi-page Layout', category: 'Command', shortcut: 'Ctrl+P', run: () => ed.openPrintModal() },
       { id: 'cmd-batch', command: 'BATCH PROCESS', label: 'Batch Image Processor', category: 'Command', run: () => ed.openBatchModal() },
       { id: 'cmd-fit', command: 'FIT SCREEN', label: 'Reset Zoom to 100%', category: 'View', shortcut: 'Ctrl+0', run: () => { ed.setZoom(1); ed.setPan({ x: 0, y: 0 }); } },
-      { id: 'cmd-zoom-in', command: 'ZOOM IN', label: 'Zoom In Canvas', category: 'View', shortcut: 'Ctrl++', run: () => ed.setZoom(Math.min(8, Number((ed.zoom * 1.25).toFixed(2)))) },
-      { id: 'cmd-zoom-out', command: 'ZOOM OUT', label: 'Zoom Out Canvas', category: 'View', shortcut: 'Ctrl+-', run: () => ed.setZoom(Math.max(0.1, Number((ed.zoom / 1.25).toFixed(2)))) },
+      { id: 'cmd-zoom-in', command: 'ZOOM IN', label: 'Zoom In Canvas', category: 'View', shortcut: 'Ctrl++', run: () => ed.setZoom(clampZoomLevel(ed.zoom * 1.25)) },
+      { id: 'cmd-zoom-out', command: 'ZOOM OUT', label: 'Zoom Out Canvas', category: 'View', shortcut: 'Ctrl+-', run: () => ed.setZoom(clampZoomLevel(ed.zoom / 1.25)) },
       { id: 'cmd-grid', command: 'TOGGLE GRID', label: 'Show / Hide Grid', category: 'View', shortcut: "Ctrl+'", run: () => ed.setShowGrid(!ed.showGrid) },
       { id: 'cmd-rulers', command: 'TOGGLE RULERS', label: 'Show / Hide Rulers', category: 'View', shortcut: 'Ctrl+R', run: () => ed.setShowRulers(!ed.showRulers) },
       { id: 'cmd-snap', command: 'TOGGLE SNAP', label: 'Enable / Disable Snap', category: 'View', run: () => ed.setSnapToGuides(!ed.snapToGuides) },
@@ -807,7 +789,7 @@ export const DesktopWorkspace: React.FC = () => {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="h-[100dvh] w-full max-w-[100vw] overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
+    <div data-cad-shell="true" className="h-[100dvh] w-full max-w-[100vw] overflow-hidden flex flex-col bg-[var(--ws-canvas)] text-[var(--ws-text)] select-none">
       {/* 1. TITLE BAR (fit-to-screen; hidden in fullscreen-menus and presentation mode) */}
       {!isPresentation && !isFullscreenMenus && (
         <header className="h-10 px-2 sm:px-3 border-b border-[var(--ws-border)] bg-[var(--ws-header)] flex items-center justify-between gap-2 shrink-0 z-[65] overflow-hidden">
@@ -1012,10 +994,12 @@ export const DesktopWorkspace: React.FC = () => {
         <RecoveryBanner
           checkpoint={pendingCheckpoints[0]}
           totalCount={pendingCheckpoints.length}
+          language={ed.language}
           onRestore={(cp) => {
             const ok = ed.restoreRecoveryCheckpoint(cp);
             if (ok) {
-              setPendingCheckpoints(listRecoveryCheckpoints());
+              refreshCheckpoints();
+              notifyRecoveryCheckpointsChanged();
               setRecoveryBannerDismissed(true);
             }
           }}
@@ -1498,6 +1482,7 @@ export const DesktopWorkspace: React.FC = () => {
               </AnimatePresence>
               <button
                 type="button"
+                aria-label="New Document"
                 title="New Document (Ctrl+N)"
                 onClick={() => ed.setNewDocModalOpen(true)}
                 className="h-6 px-1.5 rounded-xs text-[var(--ws-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-hover)] flex items-center shrink-0"
@@ -2316,6 +2301,7 @@ export const DesktopWorkspace: React.FC = () => {
             ed.setZoom(1);
             ed.setPan({ x: 0, y: 0 });
           }}
+          language={ed.language}
         />
       )}
     </div>

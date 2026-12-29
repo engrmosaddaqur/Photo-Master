@@ -6,6 +6,7 @@ import { ToolId } from '../types/editor';
 import { ToolbarId } from '../services/toolbarConfig';
 import { openUniversalOpenDialog } from './UniversalFileDialog';
 import { getNextToolInSlot } from '../workspace/photoshopToolCatalog';
+import { clampZoomLevel } from './canvas/canvasViewportMath';
 
 export interface ShortcutDefinition {
   id: string;
@@ -816,10 +817,10 @@ export const GlobalShortcuts: React.FC = () => {
           break;
         }
         case 'zoom-in':
-          setZoom(Math.min(8, Number((zoom * 1.2).toFixed(2))));
+          setZoom(clampZoomLevel(zoom * 1.2));
           break;
         case 'zoom-out':
-          setZoom(Math.max(0.15, Number((zoom / 1.2).toFixed(2))));
+          setZoom(clampZoomLevel(zoom / 1.2));
           break;
         case 'zoom-reset':
           setZoom(1);

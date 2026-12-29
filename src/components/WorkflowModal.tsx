@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronRight, Sparkles, Wand2, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -19,6 +20,8 @@ export const WorkflowModal: React.FC = () => {
     recommendations,
     isRecommending,
   } = useEditor();
+  useModalEscape(Boolean(workflowModalType), () => setWorkflowModalType(null));
+
 
   const [step, setStep] = useState(1);
 
@@ -45,7 +48,10 @@ export const WorkflowModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div role="dialog"
+      aria-modal="true"
+      aria-label="Workflow"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
           <div>

@@ -25,7 +25,7 @@ import {
 } from '../services/bundlePackager';
 import { PresetCategory, PresetDefinition } from '../types/editor';
 
-export const PresetsPanel: React.FC = () => {
+export const PresetsPanel: React.FC = React.memo(() => {
   const {
     allPresets,
     customPresets,
@@ -770,4 +770,4 @@ export const PresetsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});

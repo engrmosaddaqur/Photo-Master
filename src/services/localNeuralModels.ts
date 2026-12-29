@@ -4,6 +4,7 @@
  * Archive Film Dust/Scratch Restoration, and pluggable local ONNX backend adapter.
  */
 import { decontaminateAlphaEdges, fastGuidedFilterGray } from './highSpeedEngine';
+import { readSafeStorageJson, writeSafeStorageJson } from './safeStorage';
 
 export type ExternalMattingBackend = (
   rgba: Uint8ClampedArray,
@@ -198,20 +199,11 @@ const MODEL_CACHE_KEY = 'pm_local_neural_models_v1';
 const memoryModelCache = new Set<LocalNeuralModelId>();
 
 export function getInstalledLocalModels(): LocalNeuralModelId[] {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(MODEL_CACHE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((id): id is LocalNeuralModelId =>
-            LOCAL_NEURAL_MODELS.some((m) => m.id === id)
-          );
-        }
-      }
-    }
-  } catch {
-    // ignore storage limits
+  const parsed = readSafeStorageJson<unknown>(MODEL_CACHE_KEY, null);
+  if (Array.isArray(parsed)) {
+    return parsed.filter((id): id is LocalNeuralModelId =>
+      LOCAL_NEURAL_MODELS.some((m) => m.id === id)
+    );
   }
   return Array.from(memoryModelCache);
 }
@@ -250,14 +242,8 @@ export async function installLocalNeuralModel(
   }
 
   memoryModelCache.add(modelId);
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const next = Array.from(new Set([...getInstalledLocalModels(), modelId]));
-      localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify(next));
-    }
-  } catch {
-    // ignore
-  }
+  const next = Array.from(new Set([...getInstalledLocalModels(), modelId]));
+  writeSafeStorageJson(MODEL_CACHE_KEY, next);
   onProgress?.(100);
   return true;
 }
@@ -275,14 +261,8 @@ export async function removeLocalNeuralModel(modelId: LocalNeuralModelId): Promi
   } catch {
     // ignore
   }
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const next = getInstalledLocalModels().filter((id) => id !== modelId);
-      localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify(next));
-    }
-  } catch {
-    // ignore
-  }
+  const next = getInstalledLocalModels().filter((id) => id !== modelId);
+  writeSafeStorageJson(MODEL_CACHE_KEY, next);
 }
 
 export interface DepthBokehOptions {

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { clampZoomLevel } from './canvas/canvasViewportMath';
+import { readSafeStorageString, writeSafeStorageString } from '../services/safeStorage';
 import {
   ArrowDown,
   ArrowUp,
@@ -182,24 +184,16 @@ export const UniversalRibbon: React.FC<UniversalRibbonProps> = ({
   } = useEditor();
 
   const [activeTab, setActiveTab] = useState<RibbonTabId>('home');
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(RIBBON_COLLAPSE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [collapsed, setCollapsed] = useState<boolean>(
+    () => readSafeStorageString(RIBBON_COLLAPSE_KEY) === '1'
+  );
 
   if (!activeDoc) return null;
 
   const toggleCollapse = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem(RIBBON_COLLAPSE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
+      writeSafeStorageString(RIBBON_COLLAPSE_KEY, next ? '1' : '0');
       return next;
     });
   };
@@ -429,8 +423,8 @@ export const UniversalRibbon: React.FC<UniversalRibbonProps> = ({
         id: 'v-zoom',
         label: 'Zoom',
         items: [
-          { id: 'v-zin', label: 'Zoom In', icon: <ZoomIn className="w-3.5 h-3.5" />, onClick: () => setZoom(Math.min(8, Number((zoom * 1.25).toFixed(2)))) },
-          { id: 'v-zout', label: 'Zoom Out', icon: <ZoomOut className="w-3.5 h-3.5" />, onClick: () => setZoom(Math.max(0.15, Number((zoom / 1.25).toFixed(2)))) },
+          { id: 'v-zin', label: 'Zoom In', icon: <ZoomIn className="w-3.5 h-3.5" />, onClick: () => setZoom(clampZoomLevel(zoom * 1.25)) },
+          { id: 'v-zout', label: 'Zoom Out', icon: <ZoomOut className="w-3.5 h-3.5" />, onClick: () => setZoom(clampZoomLevel(zoom / 1.25)) },
           { id: 'v-fit', label: '100% / Fit', icon: <Maximize2 className="w-3.5 h-3.5" />, onClick: () => { setZoom(1); setPan({ x: 0, y: 0 }); } },
         ],
       },

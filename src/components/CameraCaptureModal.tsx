@@ -1,3 +1,4 @@
+import { useModalEscape } from '../hooks/useModalEscape';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Focus, Grid3X3, Layers, RefreshCw, SunMedium, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -54,6 +55,7 @@ export const CameraCaptureModal: React.FC = () => {
     openHdrBracketInMerge,
     showToast,
   } = useEditor();
+
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [zebraEnabled, setZebraEnabled] = useState<boolean>(false);
@@ -80,6 +82,11 @@ export const CameraCaptureModal: React.FC = () => {
     }
     setIsReady(false);
   }, []);
+
+  useModalEscape(cameraModalOpen, () => {
+    stopStream();
+    setCameraModalOpen(false);
+  });
 
   const startCamera = useCallback(
     async (mode: 'environment' | 'user') => {
@@ -324,6 +331,9 @@ export const CameraCaptureModal: React.FC = () => {
         stopStream();
         setCameraModalOpen(false);
       }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Camera Capture"
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
     >
       <div

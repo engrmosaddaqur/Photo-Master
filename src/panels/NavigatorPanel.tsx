@@ -1,6 +1,6 @@
 import React from 'react';
 import { useEditor } from '../state/EditorContext';
-export const NavigatorPanel: React.FC = () => {
+export const NavigatorPanel: React.FC = React.memo(() => {
   const { activeDoc, zoom, setZoom, setPan } = useEditor();
   if (!activeDoc) return null;
 
@@ -35,6 +35,7 @@ export const NavigatorPanel: React.FC = () => {
         </div>
         <input
           type="range"
+          aria-label="Canvas Zoom"
           min={25}
           max={400}
           value={zoomPct}
@@ -67,5 +68,5 @@ export const NavigatorPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});
 

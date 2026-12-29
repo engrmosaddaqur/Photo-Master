@@ -17,6 +17,7 @@ export default defineConfig(() => {
         includeAssets: [
           'favicon-32x32.png',
           'apple-touch-icon.png',
+          'sw-share-target.js',
           'assets/aistudio/Photo_Master_Neon_Lens_Icon_eea1fce2.png',
         ],
         manifest: {
@@ -25,8 +26,8 @@ export default defineConfig(() => {
           short_name: 'PHOTO MASTER',
           description:
             'Preset-first AI photo editor & professional graphic design studio by Mosaddaq — One Photo. One Preset. Professional Results.',
-          theme_color: '#09090b',
-          background_color: '#09090b',
+          theme_color: '#0b1623',
+          background_color: '#050b12',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -93,6 +94,7 @@ export default defineConfig(() => {
           },
         },
         workbox: {
+          importScripts: ['/sw-share-target.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//],
@@ -105,7 +107,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -130,6 +132,39 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules')) {
+              if (id.includes('three')) return 'vendor-3d';
+              if (id.includes('react') || id.includes('scheduler')) return 'vendor-react';
+              if (id.includes('lucide-react')) return 'vendor-icons';
+              if (id.includes('motion')) return 'vendor-motion';
+            }
+            if (id.includes('/src/presets/')) {
+              return 'data-presets';
+            }
+            if (id.includes('/src/services/pixelTools') || id.includes('/src/services/selectEngine') || id.includes('/src/services/filterPipeline')) {
+              return 'engine-pixel';
+            }
+            if (id.includes('/src/services/rawDecoder')) {
+              return 'engine-raw';
+            }
+            if (id.includes('/src/services/printEngine')) {
+              return 'engine-print';
+            }
+            if (id.includes('/src/services/proFormats')) {
+              return 'engine-formats';
+            }
+            if (id.includes('/src/workspace/ToolbarSystem')) {
+              return 'ui-toolbar-system';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

@@ -1,4 +1,5 @@
 import { ColorBitDepth } from '../types/editor';
+import { readSafeStorageJson, writeSafeStorageJson } from './safeStorage';
 
 export type UniversalRuntimeTarget = 'tauri-desktop' | 'capacitor-android' | 'pwa-installed' | 'web-browser';
 
@@ -146,27 +147,18 @@ export function createDefaultVirtualFs(): VirtualFsState {
 }
 
 export function loadVirtualFs(): VirtualFsState {
-  try {
-    const raw = window.localStorage.getItem(VIRTUAL_FS_STORAGE_KEY);
-    if (!raw) return createDefaultVirtualFs();
-    const parsed = JSON.parse(raw) as Partial<VirtualFsState>;
-    const folders = Array.isArray(parsed?.folders) ? parsed.folders : [];
-    const files = Array.isArray(parsed?.files) ? parsed.files : [];
-    if (!folders.some((f) => f.id === VFS_ROOT_ID)) {
-      return createDefaultVirtualFs();
-    }
-    return { folders, files };
-  } catch {
+  const parsed = readSafeStorageJson<Partial<VirtualFsState> | null>(VIRTUAL_FS_STORAGE_KEY, null);
+  if (!parsed) return createDefaultVirtualFs();
+  const folders = Array.isArray(parsed.folders) ? parsed.folders : [];
+  const files = Array.isArray(parsed.files) ? parsed.files : [];
+  if (!folders.some((f) => f.id === VFS_ROOT_ID)) {
     return createDefaultVirtualFs();
   }
+  return { folders, files };
 }
 
 export function saveVirtualFs(state: VirtualFsState): void {
-  try {
-    window.localStorage.setItem(VIRTUAL_FS_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore storage quota errors
-  }
+  writeSafeStorageJson(VIRTUAL_FS_STORAGE_KEY, state);
 }
 
 export function getFolderBreadcrumbs(state: VirtualFsState, folderId: string): VirtualFolderRecord[] {

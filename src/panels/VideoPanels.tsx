@@ -49,7 +49,7 @@ function rgbToCmyk(r: number, g: number, b: number): [number, number, number, nu
  * Photoshop CC Info Panel — displays live cursor X/Y, document metrics,
  * Color Sampler probes (#1..#10 RGB/CMYK/HEX), and Ruler distance/angle.
  */
-export const InfoPanel: React.FC = () => {
+export const InfoPanel: React.FC = React.memo(() => {
   const { activeDoc, colorSamplerProbes, sampledColor, brushColor } = useEditor();
   const [cursor, setCursor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [ruler, setRuler] = useState<RulerMetrics | null>(null);
@@ -298,12 +298,12 @@ export const InfoPanel: React.FC = () => {
       )}
     </div>
   );
-};
+});
 
 /**
  * Photoshop CC Notes Panel — edit author, text, delete individual pins, and Clear All.
  */
-export const NotesPanel: React.FC = () => {
+export const NotesPanel: React.FC = React.memo(() => {
   const [notes, setNotes] = useState<SyncedNotePin[]>([]);
   const [author, setAuthor] = useState<string>('Designer');
   const [noteColor, setNoteColor] = useState<string>('#facc15');
@@ -400,12 +400,12 @@ export const NotesPanel: React.FC = () => {
       )}
     </div>
   );
-};
+});
 
 /**
  * Photoshop CC Brush Settings Panel — wired directly to EditorContext's live brush engine.
  */
-export const BrushSettingsPanel: React.FC = () => {
+export const BrushSettingsPanel: React.FC = React.memo(() => {
   const {
     brushPresets,
     activeBrushPresetId,
@@ -615,4 +615,4 @@ export const BrushSettingsPanel: React.FC = () => {
       </div>
     </div>
   );
-};
+});
