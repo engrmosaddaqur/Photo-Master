@@ -144,7 +144,26 @@ export type TranslationKey =
   | 'adjustments.lightTone'
   | 'adjustments.colorBalance'
   | 'adjustments.detailOptics'
-  | 'adjustments.toneCurves';
+  | 'adjustments.toneCurves'
+  | 'panel.navigator'
+  | 'panel.canvasZoom'
+  | 'panel.fit100'
+  | 'panel.colorSwatches'
+  | 'panel.prepressProofing'
+  | 'panel.exifMetadata'
+  | 'panel.metadataPrivacy'
+  | 'panel.copyAuditSummary'
+  | 'panel.summaryCopied'
+  | 'panel.ruler'
+  | 'panel.colorSamplers'
+  | 'panel.play'
+  | 'panel.pause'
+  | 'panel.channels'
+  | 'panel.paths'
+  | 'panel.actions'
+  | 'panel.presetsSearch'
+  | 'panel.clean'
+  | 'panel.sensitive';
 
 const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
   en: {
@@ -280,6 +299,25 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'adjustments.colorBalance': 'Color & Balance',
     'adjustments.detailOptics': 'Detail & Optics',
     'adjustments.toneCurves': 'Tone Curves & Levels',
+    'panel.navigator': 'Navigator',
+    'panel.canvasZoom': 'Canvas Zoom',
+    'panel.fit100': 'Fit 100%',
+    'panel.colorSwatches': 'Color & Swatches',
+    'panel.prepressProofing': 'Prepress Proofing & ICC LUT',
+    'panel.exifMetadata': 'EXIF Metadata',
+    'panel.metadataPrivacy': 'Metadata & Privacy',
+    'panel.copyAuditSummary': 'Copy Audit Summary',
+    'panel.summaryCopied': 'Summary Copied',
+    'panel.ruler': 'Ruler',
+    'panel.colorSamplers': 'Color Samplers',
+    'panel.play': 'Play',
+    'panel.pause': 'Pause',
+    'panel.channels': 'Color Channels',
+    'panel.paths': 'Paths',
+    'panel.actions': 'Actions',
+    'panel.presetsSearch': 'Search presets…',
+    'panel.clean': 'Clean',
+    'panel.sensitive': 'Sensitive',
   },
   bn: {
     'app.title': 'PHOTO MASTER',
@@ -414,6 +452,25 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'adjustments.colorBalance': 'রঙ ও ভারসাম্য',
     'adjustments.detailOptics': 'বিশদ ও অপটিক্স',
     'adjustments.toneCurves': 'টোন কার্ভ ও লেভেল',
+    'panel.navigator': 'নেভিগেটর',
+    'panel.canvasZoom': 'ক্যানভাস জুম',
+    'panel.fit100': 'ফিট ১০০%',
+    'panel.colorSwatches': 'রঙ ও সোয়াচ',
+    'panel.prepressProofing': 'প্রিপ্রেস প্রুফিং ও ICC LUT',
+    'panel.exifMetadata': 'EXIF মেটাডেটা',
+    'panel.metadataPrivacy': 'মেটাডেটা ও গোপনীয়তা',
+    'panel.copyAuditSummary': 'অডিট সারাংশ কপি করুন',
+    'panel.summaryCopied': 'সারাংশ কপি হয়েছে',
+    'panel.ruler': 'রুলার',
+    'panel.colorSamplers': 'কালার স্যাম্পলার',
+    'panel.play': 'চালান',
+    'panel.pause': 'বিরতি',
+    'panel.channels': 'কালার চ্যানেল',
+    'panel.paths': 'পাথ',
+    'panel.actions': 'অ্যাকশন',
+    'panel.presetsSearch': 'প্রিসেট খুঁজুন…',
+    'panel.clean': 'নিরাপদ',
+    'panel.sensitive': 'সংবেদনশীল',
   },
   es: {
     'app.title': 'PHOTO MASTER',
@@ -548,6 +605,25 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'adjustments.colorBalance': 'Color y Equilibrio',
     'adjustments.detailOptics': 'Detalle y Óptica',
     'adjustments.toneCurves': 'Curvas de Tono y Niveles',
+    'panel.navigator': 'Navegador',
+    'panel.canvasZoom': 'Zoom del Lienzo',
+    'panel.fit100': 'Ajustar 100%',
+    'panel.colorSwatches': 'Color y Muestras',
+    'panel.prepressProofing': 'Pruebas Preimpresión e ICC LUT',
+    'panel.exifMetadata': 'Metadatos EXIF',
+    'panel.metadataPrivacy': 'Metadatos y Privacidad',
+    'panel.copyAuditSummary': 'Copiar Resumen de Auditoría',
+    'panel.summaryCopied': 'Resumen Copiado',
+    'panel.ruler': 'Regla',
+    'panel.colorSamplers': 'Muestreadores de Color',
+    'panel.play': 'Reproducir',
+    'panel.pause': 'Pausar',
+    'panel.channels': 'Canales de Color',
+    'panel.paths': 'Trazados',
+    'panel.actions': 'Acciones',
+    'panel.presetsSearch': 'Buscar preajustes…',
+    'panel.clean': 'Limpio',
+    'panel.sensitive': 'Sensible',
   },
   ar: {
     'app.title': 'PHOTO MASTER',
@@ -682,6 +758,25 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'adjustments.colorBalance': 'اللون والتوازن',
     'adjustments.detailOptics': 'التفاصيل والبصريات',
     'adjustments.toneCurves': 'منحنيات الدرجة والمستويات',
+    'panel.navigator': 'المستكشف',
+    'panel.canvasZoom': 'تكبير اللوحة',
+    'panel.fit100': 'ملاءمة 100%',
+    'panel.colorSwatches': 'اللون والعينات',
+    'panel.prepressProofing': 'تدقيق الطباعة و ICC LUT',
+    'panel.exifMetadata': 'بيانات EXIF',
+    'panel.metadataPrivacy': 'البيانات الوصفية والخصوصية',
+    'panel.copyAuditSummary': 'نسخ ملخص التدقيق',
+    'panel.summaryCopied': 'تم نسخ الملخص',
+    'panel.ruler': 'المسطرة',
+    'panel.colorSamplers': 'عينات الألوان',
+    'panel.play': 'تشغيل',
+    'panel.pause': 'إيقاف مؤقت',
+    'panel.channels': 'قنوات الألوان',
+    'panel.paths': 'المسارات',
+    'panel.actions': 'الإجراءات',
+    'panel.presetsSearch': 'البحث في الإعدادات…',
+    'panel.clean': 'نظيف',
+    'panel.sensitive': 'حساس',
   },
 };
 

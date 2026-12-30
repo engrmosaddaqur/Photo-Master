@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import {
   Check,
   Cloud,
@@ -151,18 +153,8 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
     }
   }, [open, initialTab]);
 
-  // ESC close
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
   // Load proxy RGBA buffer from active document image
   useEffect(() => {
@@ -447,6 +439,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"

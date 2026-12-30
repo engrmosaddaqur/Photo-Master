@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import { Download, Keyboard, RotateCcw, Search, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
 import { translate } from '../i18n/translations';
@@ -52,6 +54,8 @@ export const ShortcutsModal: React.FC = () => {
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [conflictNote, setConflictNote] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  useModalEscape(shortcutsModalOpen && !recordingId, () => setShortcutsModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(shortcutsModalOpen);
 
   useEffect(() => {
     if (shortcutsModalOpen) {
@@ -116,6 +120,7 @@ export const ShortcutsModal: React.FC = () => {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={translate(language, 'shortcuts.title')}

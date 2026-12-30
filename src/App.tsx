@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { EditorProvider, useEditor } from './state/EditorContext';
 import { GlobalShortcuts } from './components/GlobalShortcuts';
 import { OfflineIndicator } from './components/PWAPrompts';
@@ -7,6 +7,7 @@ import { UniversalFileDialog } from './components/UniversalFileDialog';
 import { CanvasErrorBoundary } from './components/CanvasErrorBoundary';
 import { useClipboardImagePaste } from './hooks/useClipboardImagePaste';
 import { usePwaFileLaunchQueue } from './hooks/usePwaFileLaunchQueue';
+import { CanvasProofingOverlay } from './components/CanvasProofingOverlay';
 
 const DesktopWorkspace = lazy(() =>
   import('./components/DesktopWorkspace').then((m) => ({ default: m.DesktopWorkspace }))
@@ -90,6 +91,12 @@ const PrintModal = lazy(() =>
 const Mockup3DModal = lazy(() =>
   import('./components/Mockup3DModal').then((m) => ({ default: m.Mockup3DModal }))
 );
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const ComparisonLabModal = lazy(() =>
+  import('./components/ComparisonLabModal').then((m) => ({ default: m.ComparisonLabModal }))
+);
 
 const WorkspaceRouter: React.FC = () => {
   const {
@@ -106,6 +113,25 @@ const WorkspaceRouter: React.FC = () => {
     void importImageFiles(files);
     showToast(`Pasted ${files.length} image${files.length === 1 ? '' : 's'} from clipboard`);
   });
+
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [comparisonLabOpen, setComparisonLabOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    const onOpenLab = () => setComparisonLabOpen(true);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('photomaster-open-comparison-lab', onOpenLab);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('photomaster-open-comparison-lab', onOpenLab);
+    };
+  }, []);
 
   usePwaFileLaunchQueue((files) => {
     void importImageFiles(files);
@@ -161,6 +187,25 @@ const WorkspaceRouter: React.FC = () => {
           </Suspense>
         </CanvasErrorBoundary>
       )}
+      {commandPaletteOpen && (
+        <CanvasErrorBoundary compact label="Command Palette" onRecover={() => setCommandPaletteOpen(false)}>
+          <Suspense fallback={null}>
+            <CommandPaletteModal
+              open={commandPaletteOpen}
+              onClose={() => setCommandPaletteOpen(false)}
+              onOpenComparisonLab={() => setComparisonLabOpen(true)}
+            />
+          </Suspense>
+        </CanvasErrorBoundary>
+      )}
+      {comparisonLabOpen && (
+        <CanvasErrorBoundary compact label="Comparison Lab" onRecover={() => setComparisonLabOpen(false)}>
+          <Suspense fallback={null}>
+            <ComparisonLabModal open={comparisonLabOpen} onClose={() => setComparisonLabOpen(false)} />
+          </Suspense>
+        </CanvasErrorBoundary>
+      )}
+      <CanvasProofingOverlay />
       <UniversalFileDialog />
       <UniversalDialogManager />
       <OfflineIndicator language={language} />

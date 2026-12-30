@@ -229,9 +229,9 @@ export async function installLocalNeuralModel(
 
   onProgress?.(65);
   try {
-    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { storage?: { getDirectory?: () => Promise<any> } }) : undefined;
-    if (nav?.storage && typeof nav.storage.getDirectory === 'function') {
-      const root = await nav.storage.getDirectory();
+    const getDir = (navigator as unknown as OpfsNavigator)?.storage?.getDirectory;
+    if (typeof navigator !== 'undefined' && typeof getDir === 'function') {
+      const root = await getDir.call(navigator.storage);
       const handle = await root.getFileHandle(`${modelId}.onnx.bin`, { create: true });
       const writable = await handle.createWritable();
       await writable.write(kernelTensor.buffer);
@@ -248,12 +248,32 @@ export async function installLocalNeuralModel(
   return true;
 }
 
+interface OpfsWritableStream {
+  write: (data: BufferSource) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface OpfsFileHandle {
+  createWritable: () => Promise<OpfsWritableStream>;
+}
+
+interface OpfsDirectoryHandle {
+  getFileHandle: (name: string, options?: { create?: boolean }) => Promise<OpfsFileHandle>;
+  removeEntry?: (name: string) => Promise<void>;
+}
+
+interface OpfsNavigator {
+  storage?: {
+    getDirectory?: () => Promise<OpfsDirectoryHandle>;
+  };
+}
+
 export async function removeLocalNeuralModel(modelId: LocalNeuralModelId): Promise<void> {
   memoryModelCache.delete(modelId);
   try {
-    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { storage?: { getDirectory?: () => Promise<any> } }) : undefined;
-    if (nav?.storage && typeof nav.storage.getDirectory === 'function') {
-      const root = await nav.storage.getDirectory();
+    const getDir = (navigator as unknown as OpfsNavigator)?.storage?.getDirectory;
+    if (typeof navigator !== 'undefined' && typeof getDir === 'function') {
+      const root = await getDir.call(navigator.storage);
       if (typeof root.removeEntry === 'function') {
         await root.removeEntry(`${modelId}.onnx.bin`).catch(() => {});
       }

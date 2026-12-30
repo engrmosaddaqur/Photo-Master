@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Download, Film, Printer, Sparkles, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Download, Film, Printer, ShieldCheck, AlertTriangle, Sparkles, Trash2, X } from 'lucide-react';
+import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { auditDocumentMetadata } from '../services/metadataAudit';
 import { useEditor } from '../state/EditorContext';
 import { translate } from '../i18n/translations';
 import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
@@ -73,14 +76,8 @@ export const ExportModal: React.FC = () => {
     showToast(`Applied export preset "${preset.name}"`);
   };
 
-  useEffect(() => {
-    if (!exportModalOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExportModalOpen(false);
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [exportModalOpen, setExportModalOpen]);
+  useModalEscape(exportModalOpen, () => setExportModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(exportModalOpen);
 
   useEffect(() => {
     if (!activeDoc) return;
@@ -181,8 +178,11 @@ export const ExportModal: React.FC = () => {
     showToast(`Saved ${baseName}.pmd`);
   };
 
+  const metaAudit = auditDocumentMetadata(activeDoc);
+
   return (
-    <div role="dialog"
+    <div ref={dialogRef}
+      role="dialog"
       aria-modal="true"
       aria-label={translate(language, 'export.title')}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
@@ -495,16 +495,44 @@ export const ExportModal: React.FC = () => {
             )}
 
             {format === 'jpeg' && (
-              <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
-                <span>Preserve Camera EXIF Metadata</span>
-                <input
-                  type="checkbox"
-                  aria-label="Preserve Camera EXIF Metadata"
-                  checked={preserveExif}
-                  onChange={(e) => setPreserveExif(e.target.checked)}
-                  className="accent-sky-500 w-4 h-4"
-                />
-              </label>
+              <div
+                data-testid="export-privacy-control"
+                className={`p-2.5 rounded-xl border space-y-1.5 ${
+                  metaAudit.riskLevel === 'sensitive' && preserveExif
+                    ? 'bg-rose-500/10 border-rose-500/40'
+                    : 'bg-zinc-100/70 dark:bg-zinc-800/40 border-zinc-200 dark:border-zinc-700/70'
+                }`}
+              >
+                <label className="flex items-center justify-between text-xs text-zinc-700 dark:text-zinc-200 cursor-pointer gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    {metaAudit.riskLevel === 'sensitive' && preserveExif ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    Strip EXIF &amp; GPS Metadata
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label="Strip EXIF and GPS Metadata"
+                    checked={!preserveExif}
+                    onChange={(e) => setPreserveExif(!e.target.checked)}
+                    className="accent-sky-500 w-4 h-4"
+                  />
+                </label>
+                <div className="text-[10px] text-zinc-500 dark:text-zinc-400 flex items-center justify-between gap-2">
+                  <span>
+                    {metaAudit.riskLevel === 'sensitive'
+                      ? `GPS / location detected (${metaAudit.sensitiveCount} sensitive tag${metaAudit.sensitiveCount === 1 ? '' : 's'})`
+                      : metaAudit.riskLevel === 'info'
+                        ? `${metaAudit.sensitiveCount} camera/date tag${metaAudit.sensitiveCount === 1 ? '' : 's'} detected`
+                        : 'No sensitive camera or GPS tags found'}
+                  </span>
+                  <span className="font-mono-nums uppercase text-[9px] font-semibold">
+                    {preserveExif ? 'Keeping' : 'Stripped'}
+                  </span>
+                </div>
+              </div>
             )}
             {isAnimatedFormat && (
               <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">

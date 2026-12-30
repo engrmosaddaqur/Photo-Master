@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import {
   Check,
   Code2,
@@ -94,14 +96,8 @@ export const DevPipelineModal: React.FC<{
     setTab(initialTab);
   }, [initialTab, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
   const selectedLayer = useMemo(
     () =>
@@ -233,6 +229,7 @@ export const DevPipelineModal: React.FC<{
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"

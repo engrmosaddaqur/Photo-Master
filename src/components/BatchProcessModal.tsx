@@ -196,6 +196,7 @@ export const BatchProcessModal: React.FC = () => {
   const [bleedMm, setBleedMm] = useState<number>(0);
   const [cropMarks, setCropMarks] = useState<boolean>(false);
   const [syncExif, setSyncExif] = useState<boolean>(false);
+  const [stripMetadata, setStripMetadata] = useState<boolean>(true);
   const [exifDraft, setExifDraft] = useState<ExifMetadata>(() => ({
     captureDate: SAMPLE_PHOTOS[0].exif?.captureDate || '2026-12-07 10:30',
     location: SAMPLE_PHOTOS[0].exif?.location || '',
@@ -497,8 +498,9 @@ export const BatchProcessModal: React.FC = () => {
           position: watermarkPosition,
         }
       : undefined,
-    syncExif,
-    exifMetadata: syncExif ? exifDraft : undefined,
+    syncExif: stripMetadata ? false : syncExif,
+    stripMetadata,
+    exifMetadata: !stripMetadata && syncExif ? exifDraft : undefined,
     renameConfig,
   });
 
@@ -1914,12 +1916,28 @@ export const BatchProcessModal: React.FC = () => {
                     )}
                   </div>
 
-                  {/* EXIF Metadata Sync */}
+                  {/* EXIF Metadata Privacy Strip & Sync */}
                   <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 space-y-2.5">
-                    <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                    <label className="flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer">
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label="Strip EXIF and GPS metadata from batch exports"
+                          checked={stripMetadata}
+                          onChange={(e) => {
+                            setStripMetadata(e.target.checked);
+                            if (e.target.checked) setSyncExif(false);
+                          }}
+                          className="accent-sky-500 rounded"
+                        />
+                        <span>Strip EXIF &amp; GPS Metadata (Privacy Safe)</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 text-xs font-semibold ${stripMetadata ? 'opacity-45 pointer-events-none' : 'cursor-pointer'}`}>
                       <input
                         type="checkbox"
-                        checked={syncExif}
+                        checked={syncExif && !stripMetadata}
+                        disabled={stripMetadata}
                         onChange={(e) => setSyncExif(e.target.checked)}
                         className="accent-sky-500 rounded"
                       />
@@ -1927,7 +1945,7 @@ export const BatchProcessModal: React.FC = () => {
                       <span>Sync EXIF Metadata Across Queue</span>
                     </label>
 
-                    {syncExif && (
+                    {syncExif && !stripMetadata && (
                       <div className="space-y-2 pt-1 border-t border-zinc-200/80 dark:border-zinc-700/60">
                         <select
                           defaultValue=""

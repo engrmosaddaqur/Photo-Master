@@ -33,6 +33,7 @@ import {
 import { loadImageElement } from '../services/samplePhotos';
 import { analyzeLowLightNoiseProfile, LowLightNoiseProfile } from '../services/lensCorrection';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
+import { ColorGradingWheels } from '../components/ColorGradingWheels';
 
 const HSL_CHANNELS: Array<{ key: HslChannelKey; label: string; dotClass: string }> = [
   { key: 'reds', label: 'Red', dotClass: 'bg-red-500' },
@@ -841,6 +842,19 @@ export const AdjustmentsPanel: React.FC = React.memo(() => {
           </div>
         )}
       </div>
+
+      <ColorGradingWheels
+        manualAdjustments={manualAdjustments}
+        onUpdate={(patch) => {
+          (Object.keys(patch) as Array<keyof PresetParameters>).forEach((k) => {
+            const val = patch[k];
+            if (val !== undefined) {
+              updateManualAdjustment(k, val as PresetParameters[typeof k]);
+            }
+          });
+        }}
+        onCommit={(label) => commitAdjustmentHistory(label)}
+      />
 
       {SLIDER_GROUPS.map((group) => (
         <div key={group.title} className="space-y-2.5 pt-2 border-t border-zinc-200 dark:border-zinc-800">

@@ -9,6 +9,8 @@ import { useEffect, useRef } from 'react';
 export function useAccessibleDialog<T extends HTMLElement>(isOpen: boolean, onClose?: () => void) {
   const containerRef = useRef<T | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -24,8 +26,8 @@ export function useAccessibleDialog<T extends HTMLElement>(isOpen: boolean, onCl
     }
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && onClose) {
-        onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && onCloseRef.current) {
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && containerRef.current) {
@@ -52,7 +54,7 @@ export function useAccessibleDialog<T extends HTMLElement>(isOpen: boolean, onCl
       window.removeEventListener('keydown', handleKey);
       previousFocusRef.current?.focus?.();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   return containerRef;
 }

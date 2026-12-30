@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import {
   Check,
   Download,
@@ -63,14 +65,8 @@ export const FilterGalleryModal: React.FC<{
     });
   }, [search, category]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
   useEffect(() => {
     if (!open || !activeDoc) return;
@@ -193,6 +189,7 @@ export const FilterGalleryModal: React.FC<{
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
       role="dialog"
       aria-modal="true"

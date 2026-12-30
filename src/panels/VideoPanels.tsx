@@ -8,8 +8,15 @@ import {
   FlipHorizontal2,
   Sparkles,
   Check,
+  FileDown,
+  ShieldCheck,
+  AlertTriangle,
+  Copy,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
+import { downloadProofingReport } from '../services/proofingReport';
+import { auditDocumentMetadata } from '../services/metadataAudit';
 import { DocumentUnit, PressureCurveMode } from '../types/editor';
 import { formatRulerCoord } from '../services/rulerEngine';
 
@@ -50,9 +57,10 @@ function rgbToCmyk(r: number, g: number, b: number): [number, number, number, nu
  * Color Sampler probes (#1..#10 RGB/CMYK/HEX), and Ruler distance/angle.
  */
 export const InfoPanel: React.FC = React.memo(() => {
-  const { activeDoc, colorSamplerProbes, sampledColor, brushColor } = useEditor();
+  const { activeDoc, colorSamplerProbes, sampledColor, brushColor, showToast, language } = useEditor();
   const [cursor, setCursor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [ruler, setRuler] = useState<RulerMetrics | null>(null);
+  const [copiedAudit, setCopiedAudit] = useState(false);
 
   useEffect(() => {
     const onCursor = (ev: Event) => {
@@ -77,6 +85,18 @@ export const InfoPanel: React.FC = React.memo(() => {
   const ag = parseInt(cleanHex.slice(2, 4), 16) || 0;
   const ab = parseInt(cleanHex.slice(4, 6), 16) || 0;
   const [ac, am, ay, ak] = rgbToCmyk(ar, ag, ab);
+  const metaAudit = auditDocumentMetadata(activeDoc);
+
+  const handleCopyAudit = async () => {
+    try {
+      await navigator.clipboard?.writeText(metaAudit.summaryText);
+      setCopiedAudit(true);
+      showToast('Copied metadata audit summary');
+      window.setTimeout(() => setCopiedAudit(false), 1800);
+    } catch {
+      showToast('Clipboard unavailable');
+    }
+  };
 
   return (
     <div className="ps-panel h-full overflow-y-auto p-2.5 space-y-2.5 text-[11px] select-none">
@@ -161,7 +181,7 @@ export const InfoPanel: React.FC = React.memo(() => {
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
             <Ruler className="w-3 h-3" />
-            Ruler
+            {translate(language, 'panel.ruler')}
           </span>
           {ruler && (
             <button
@@ -246,7 +266,7 @@ export const InfoPanel: React.FC = React.memo(() => {
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
             <Crosshair className="w-3 h-3" />
-            Color Samplers ({colorSamplerProbes.length})
+            {translate(language, 'panel.colorSamplers')} ({colorSamplerProbes.length})
           </span>
           {colorSamplerProbes.length > 0 && (
             <button
@@ -289,6 +309,66 @@ export const InfoPanel: React.FC = React.memo(() => {
         )}
       </div>
 
+      {/* Metadata & Privacy Audit Inspector */}
+      {activeDoc && (
+        <div
+          data-testid="metadata-audit-card"
+          className="pt-2 border-t border-zinc-200 dark:border-[#34343a] space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+              {metaAudit.riskLevel === 'sensitive' ? (
+                <AlertTriangle className="w-3 h-3 text-rose-400" />
+              ) : (
+                <ShieldCheck className="w-3 h-3 text-sky-400" />
+              )}
+              {translate(language, 'panel.metadataPrivacy')}
+            </span>
+            <span
+              data-testid="metadata-audit-risk"
+              className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${
+                metaAudit.riskLevel === 'sensitive'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : metaAudit.riskLevel === 'info'
+                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+              }`}
+            >
+              {metaAudit.riskLevel === 'sensitive'
+                ? `${translate(language, 'panel.sensitive')} (${metaAudit.sensitiveCount})`
+                : metaAudit.riskLevel === 'info'
+                  ? `Info (${metaAudit.sensitiveCount})`
+                  : translate(language, 'panel.clean')}
+            </span>
+          </div>
+
+          <div className="space-y-1 rounded bg-zinc-100 dark:bg-[#0e1c2c]/70 border border-zinc-200 dark:border-[#1c334c] p-2">
+            {metaAudit.items.map((item) => (
+              <div key={item.label} className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-zinc-500 shrink-0">{item.label}</span>
+                <span
+                  className={`truncate font-mono-nums text-right ${
+                    item.sensitive ? 'text-rose-300 font-medium' : 'text-zinc-800 dark:text-slate-200'
+                  }`}
+                  title={item.value}
+                >
+                  {item.value}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyAudit()}
+            className="w-full py-1 px-2 rounded bg-zinc-100 dark:bg-[#0e1c2c] hover:bg-sky-500/20 border border-zinc-200 dark:border-[#1c334c] text-[10px] font-medium text-sky-400 inline-flex items-center justify-center gap-1"
+          >
+            {copiedAudit ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+            {copiedAudit ? translate(language, 'panel.summaryCopied') : translate(language, 'panel.copyAuditSummary')}
+          </button>
+        </div>
+      )}
+
       {/* Document Profile Line */}
       {activeDoc && (
         <div className="pt-1.5 border-t border-zinc-200 dark:border-[#34343a] flex justify-between font-mono-nums text-[10px] text-zinc-500">
@@ -304,19 +384,40 @@ export const InfoPanel: React.FC = React.memo(() => {
  * Photoshop CC Notes Panel — edit author, text, delete individual pins, and Clear All.
  */
 export const NotesPanel: React.FC = React.memo(() => {
+  const { activeDoc, showToast } = useEditor();
   const [notes, setNotes] = useState<SyncedNotePin[]>([]);
   const [author, setAuthor] = useState<string>('Designer');
   const [noteColor, setNoteColor] = useState<string>('#facc15');
+
+  const handleExportProof = () => {
+    downloadProofingReport({
+      documentName: activeDoc?.name ?? 'Untitled Project',
+      author,
+      noteColor,
+      width: activeDoc?.width,
+      height: activeDoc?.height,
+      previewDataUrl: activeDoc?.originalDataUrl ?? null,
+      notes,
+    });
+    showToast(`Exported proofing review sheet (${notes.length} pin${notes.length === 1 ? '' : 's'})`);
+  };
 
   useEffect(() => {
     const onSync = (ev: Event) => {
       const list = (ev as CustomEvent<SyncedNotePin[]>).detail;
       if (Array.isArray(list)) setNotes(list);
     };
+    const onExportReq = () => {
+      handleExportProof();
+    };
     window.addEventListener('photomaster-notes-sync', onSync);
+    window.addEventListener('photomaster-export-proof-sheet', onExportReq);
     window.dispatchEvent(new CustomEvent('photomaster-request-notes'));
-    return () => window.removeEventListener('photomaster-notes-sync', onSync);
-  }, []);
+    return () => {
+      window.removeEventListener('photomaster-notes-sync', onSync);
+      window.removeEventListener('photomaster-export-proof-sheet', onExportReq);
+    };
+  }, [activeDoc, author, noteColor, notes]);
 
   return (
     <div className="ps-panel h-full overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
@@ -337,6 +438,16 @@ export const NotesPanel: React.FC = React.memo(() => {
           title="Note Pin Color"
           className="w-5 h-5 rounded cursor-pointer bg-transparent shrink-0"
         />
+        <button
+          type="button"
+          onClick={handleExportProof}
+          title="Export printable client proofing review sheet (HTML)"
+          aria-label="Export Client Proofing Review Sheet"
+          className="px-1.5 py-0.5 rounded bg-sky-600/90 hover:bg-sky-500 text-white text-[10px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+        >
+          <FileDown className="w-3 h-3" />
+          Proof
+        </button>
         {notes.length > 0 && (
           <button
             type="button"

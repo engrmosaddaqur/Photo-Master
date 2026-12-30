@@ -18,6 +18,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { FILTER_SCRIPT_PRESETS, validateFilterScript } from '../services/filterScriptSandbox';
 import { PanelMenuButton, PanelMenuItem } from './PanelChrome';
 
@@ -31,6 +32,7 @@ export const ChannelsPanel: React.FC = React.memo(() => {
     loadSavedSelectionChannel,
     deleteSavedSelectionChannel,
     showToast,
+    language,
   } = useEditor();
   const [channelName, setChannelName] = useState('');
   const [selectedRow, setSelectedRow] = useState<'all' | 'r' | 'g' | 'b' | string>('all');
@@ -142,7 +144,7 @@ export const ChannelsPanel: React.FC = React.memo(() => {
       {/* Subtle Photoshop CC subheader + hamburger menu */}
       <div className="px-2.5 py-1 border-b border-[var(--ps-panel-border)] flex items-center justify-between bg-[var(--ps-panel-surface)] shrink-0">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-panel-muted)]">
-          Color Channels
+          {translate(language, 'panel.channels')}
         </span>
         <PanelMenuButton items={menuItems} title="Channels Panel Menu" />
       </div>
@@ -493,6 +495,7 @@ export const PathsPanel: React.FC = React.memo(() => {
     combinePathsBoolean,
     convertPathToVectorMask,
     showToast,
+    language,
   } = useEditor();
 
   const [pathAId, setPathAId] = useState<string>('');
@@ -561,7 +564,7 @@ export const PathsPanel: React.FC = React.memo(() => {
       {/* Header + Hamburger Menu */}
       <div className="px-2.5 py-1 border-b border-[var(--ps-panel-border)] flex items-center justify-between bg-[var(--ps-panel-surface)] shrink-0">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ps-panel-muted)]">
-          Vector Work Paths
+          {translate(language, 'panel.paths')}
         </span>
         <PanelMenuButton items={menuItems} title="Paths Panel Menu" />
       </div>
@@ -841,6 +844,7 @@ export const ActionsPanel: React.FC = React.memo(() => {
     importPatPatternFile,
     importedPatterns,
     runCustomFilterScript,
+    language,
   } = useEditor();
   const [macroName, setMacroName] = useState('');
   const [scriptCode, setScriptCode] = useState<string>(FILTER_SCRIPT_PRESETS[0].code);
@@ -852,7 +856,7 @@ export const ActionsPanel: React.FC = React.memo(() => {
         <div className="ps-panel-well p-2 rounded-xs space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[10px] uppercase tracking-wider text-[var(--ps-panel-muted)]">
-              Default Actions
+              {translate(language, 'panel.actions')}
             </span>
             {isRecordingAction && (
               <span className="text-[10px] font-semibold text-rose-400 flex items-center gap-1 animate-pulse">

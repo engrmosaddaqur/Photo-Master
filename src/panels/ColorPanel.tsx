@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Palette, Pipette } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { extractPaletteFromRgbaBuffer, rgbToHsbCmyk } from '../services/pixelTools';
 import { readSafeStorageJson, writeSafeStorageJson } from '../services/safeStorage';
+import {
+  evaluateWcagContrast,
+  normalizeHex,
+  suggestAccessibleTextColor,
+} from '../services/colorContrast';
 const SWATCHES = [
   '#ffffff', '#e4e4e7', '#71717a', '#18181b',
   '#f59e0b', '#fbbf24', '#ef4444', '#ec4899',
@@ -92,7 +98,7 @@ function hsvToHex(hDeg: number, s: number, v: number): string {
 }
 
 export const ColorPanel: React.FC = React.memo(() => {
-  const { brushColor, setBrushColor, sampledColor, showToast } = useEditor();
+  const { brushColor, setBrushColor, sampledColor, showToast, language } = useEditor();
   const readout = rgbToHsbCmyk(brushColor);
   const hsv = hexToHsv(brushColor);
   const [pickerMode, setPickerMode] = useState<'square' | 'wheel'>('square');
@@ -100,6 +106,8 @@ export const ColorPanel: React.FC = React.memo(() => {
   const [customSwatches, setCustomSwatches] = useState<string[]>(() =>
     readSafeStorageJson<string[]>('photomaster_custom_swatches', [])
   );
+  const [contrastBgHex, setContrastBgHex] = useState<string>('#0b1623');
+  const contrastEval = evaluateWcagContrast(brushColor, contrastBgHex);
 
   const handleSvPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -170,7 +178,9 @@ export const ColorPanel: React.FC = React.memo(() => {
   return (
     <div className="ps-panel p-3 space-y-3.5 text-xs overflow-y-auto h-full">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Color &amp; Swatches</span>
+        <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+          {translate(language, 'panel.colorSwatches')}
+        </span>
         <div className="flex items-center gap-1">
           <div className="flex items-center rounded-sm border border-zinc-200 dark:border-[#3c3c42] bg-zinc-100 dark:bg-[#19191b] overflow-hidden text-[10px]">
             <button
@@ -431,6 +441,76 @@ export const ColorPanel: React.FC = React.memo(() => {
                 </span>
               </button>
             ))}
+          </div>
+        </div>
+        {/* Live WCAG 2.1 Contrast Checker */}
+        <div
+          data-testid="wcag-contrast-checker"
+          className="mt-3 pt-2.5 border-t border-zinc-200 dark:border-zinc-800 space-y-2"
+        >
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-zinc-500 font-medium">WCAG Contrast</span>
+            <span
+              className={`font-mono-nums font-semibold px-1.5 py-0.5 rounded ${
+                contrastEval.aaaNormal
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : contrastEval.aaNormal
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : contrastEval.aaLarge
+                      ? 'bg-amber-500/20 text-amber-400'
+                      : 'bg-rose-500/20 text-rose-400'
+              }`}
+            >
+              {contrastEval.ratioLabel} · {contrastEval.grade}
+            </span>
+          </div>
+          <div
+            className="rounded-lg border border-zinc-300 dark:border-[#1c334c] px-2.5 py-2 flex items-center justify-between gap-2"
+            style={{ backgroundColor: contrastBgHex, color: brushColor }}
+          >
+            <span className="text-xs font-semibold truncate">Aa Sample Text</span>
+            <span className="text-[9px] font-mono-nums opacity-85">
+              {contrastEval.aaNormal ? 'AA ✓' : 'AA ✕'} · {contrastEval.aaaNormal ? 'AAA ✓' : 'AAA ✕'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-1 text-[10px] text-zinc-500 flex-1 min-w-0">
+              BG
+              <input
+                type="color"
+                aria-label="Contrast background color picker"
+                value={normalizeHex(contrastBgHex, '#0b1623')}
+                onChange={(e) => setContrastBgHex(e.target.value)}
+                className="w-5 h-5 rounded cursor-pointer bg-transparent shrink-0"
+              />
+              <input
+                type="text"
+                aria-label="Contrast background hex"
+                value={contrastBgHex}
+                onChange={(e) => setContrastBgHex(e.target.value)}
+                className="w-full min-w-0 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-[#0e1c2c] border border-zinc-300 dark:border-[#1c334c] font-mono-nums text-[10px]"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                const prevFg = brushColor;
+                setBrushColor(normalizeHex(contrastBgHex, '#0b1623'));
+                setContrastBgHex(normalizeHex(prevFg, '#ffffff'));
+              }}
+              className="px-1.5 py-1 rounded border border-zinc-300 dark:border-[#1c334c] text-[9px] text-zinc-500 hover:text-sky-400"
+            >
+              Swap
+            </button>
+            {!contrastEval.aaNormal && (
+              <button
+                type="button"
+                onClick={() => setBrushColor(suggestAccessibleTextColor(contrastBgHex))}
+                className="px-1.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[9px] font-semibold"
+              >
+                Auto AA
+              </button>
+            )}
           </div>
         </div>
         <div

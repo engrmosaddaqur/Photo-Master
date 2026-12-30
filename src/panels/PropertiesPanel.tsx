@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Palette, Pipette } from 'lucide-react';
 import { DraftingInspectorCards } from '../components/DraftingInspectorCards';
+import { TextStylePresetsCard } from '../components/TextStylePresetsCard';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { extractPaletteFromRgbaBuffer, rgbToHsbCmyk } from '../services/pixelTools';
 import { SOFT_PROOF_INTENT_LABELS } from '../services/colorManagement';
 import { estimateTilePyramidGeometry } from '../services/tileCanvasEngine';
@@ -50,6 +52,7 @@ export const PropertiesPanel: React.FC = React.memo(() => {
     snapModes,
     toggleSnapModeFlag,
     language,
+    showToast,
   } = useEditor();
 
   if (!activeDoc) return null;
@@ -86,7 +89,9 @@ export const PropertiesPanel: React.FC = React.memo(() => {
       {/* Prepress Proofing & ICC LUT Card */}
       <section className="rounded-md border border-[var(--ps-panel-border)] bg-[var(--ps-panel-surface)] overflow-hidden">
         <div className="px-2.5 py-1.5 border-b border-[var(--ps-panel-border)]">
-          <span className="text-[11px] font-semibold text-[#29b6f6]">Prepress Proofing &amp; ICC LUT</span>
+          <span className="text-[11px] font-semibold text-[#29b6f6]">
+            {translate(language, 'panel.prepressProofing')}
+          </span>
         </div>
         <div className="p-2.5 space-y-2">
           <div className="grid grid-cols-2 gap-1.5 items-center">
@@ -154,7 +159,9 @@ export const PropertiesPanel: React.FC = React.memo(() => {
       {activeDoc.exif && (
         <section className="rounded-md border border-[var(--ps-panel-border)] bg-[var(--ps-panel-surface)] overflow-hidden">
           <div className="px-2.5 py-1.5 border-b border-[var(--ps-panel-border)]">
-            <span className="text-[11px] font-semibold text-sky-400">EXIF Metadata</span>
+            <span className="text-[11px] font-semibold text-sky-400">
+              {translate(language, 'panel.exifMetadata')}
+            </span>
           </div>
           <div className="p-2.5 space-y-1 text-[11px] text-[var(--ps-panel-muted)]">
             {activeDoc.exif.captureDate && (
@@ -277,6 +284,11 @@ export const PropertiesPanel: React.FC = React.memo(() => {
 
           {selectedLayer.type === 'text' && (
             <div className="space-y-2.5">
+              <TextStylePresetsCard
+                layer={selectedLayer}
+                onApply={(patch, pushHistory) => updateLayerProps(selectedLayer.id, patch, pushHistory)}
+                onNotify={showToast}
+              />
               <div>
                 <label className="block text-[11px] text-zinc-500 mb-1">Text Content</label>
                 <input

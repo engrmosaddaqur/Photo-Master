@@ -8,6 +8,7 @@ import {
   Laptop,
   Monitor,
   Moon,
+  Package,
   PenTool,
   RefreshCw,
   Settings,
@@ -37,6 +38,10 @@ import { triggerBlobDownload } from '../export/exporter';
 import { getBinaryHistoryStats } from '../services/binaryHistoryStore';
 import { getCompositorWorkerStats } from '../layers/compositorWorkerClient';
 import { BenchmarkReport, runStudioPerfBenchmark } from '../services/perfBenchmark';
+import {
+  downloadStudioToolkitPack,
+  importStudioToolkitPackJson,
+} from '../services/studioToolkitPack';
 import { PWAInstallButton } from './PWAPrompts';
 
 export const SettingsModal: React.FC = () => {
@@ -68,6 +73,7 @@ export const SettingsModal: React.FC = () => {
 
 
   const syncImportRef = useRef<HTMLInputElement | null>(null);
+  const toolkitImportRef = useRef<HTMLInputElement | null>(null);
   const gpuInfo = useMemo(() => detectGpuCapabilities(), [settingsModalOpen]);
   const [webGpuEnabled, setWebGpuEnabled] = React.useState<boolean>(() => isWebGpuPreferred());
   const [webGpuCaps, setWebGpuCaps] = React.useState<GpuComputeCapabilities | null>(null);
@@ -392,6 +398,57 @@ export const SettingsModal: React.FC = () => {
                 type="file"
                 accept=".pmsync,.json"
                 onChange={handleImportSync}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          {/* Portable Studio Toolkit Pack (.json) */}
+          <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <Package className="w-4 h-4 text-sky-500" />
+              <span>Portable Studio Toolkit Pack (.json)</span>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              Share or back up custom swatches, export presets, and typography style presets in a single offline .json file.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadStudioToolkitPack();
+                  showToast('Exported Studio Toolkit Pack (.json)');
+                }}
+                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" /> Export Toolkit .json
+              </button>
+              <button
+                type="button"
+                onClick={() => toolkitImportRef.current?.click()}
+                className="py-2 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800 hover:bg-sky-500 hover:text-zinc-950 font-medium flex items-center justify-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" /> Import Toolkit .json
+              </button>
+              <input
+                ref={toolkitImportRef}
+                type="file"
+                accept=".json"
+                aria-label="Import Studio Toolkit Pack JSON"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  const text = await file.text();
+                  const res = importStudioToolkitPackJson(text);
+                  if (!res.ok) {
+                    showToast(res.error ?? 'Failed to import toolkit pack');
+                    return;
+                  }
+                  showToast(
+                    `Imported ${res.importedSwatches} swatches, ${res.importedExportPresets} export presets, ${res.importedTextStyles} text styles`
+                  );
+                }}
                 className="hidden"
               />
             </div>

@@ -92,6 +92,17 @@ export const BeforeAfterModal: React.FC = () => {
             {autoSweep ? 'Stop Sweep' : 'Auto Sweep'}
           </button>
           <button
+            type="button"
+            onClick={() => {
+              setAutoSweep(false);
+              setComparisonMode('none');
+              window.dispatchEvent(new CustomEvent('photomaster-open-comparison-lab'));
+            }}
+            className="px-3 py-1.5 rounded-md bg-[#0e1c2c] border border-[#1c334c] hover:bg-[#1c334c] text-sky-300 text-xs font-medium whitespace-nowrap"
+          >
+            2-Up / 4-Up Lab
+          </button>
+          <button
             onClick={() => {
               setAutoSweep(false);
               setComparisonMode('none');

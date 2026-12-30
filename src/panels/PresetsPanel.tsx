@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { translate } from '../i18n/translations';
 import {
   BookmarkPlus,
   Check,
@@ -60,6 +61,7 @@ export const PresetsPanel: React.FC = React.memo(() => {
     isProcessingAi,
     openBatchModal,
     showToast,
+    language,
   } = useEditor();
 
   const [filterMode, setFilterMode] = useState<'library' | 'favorites' | 'recent' | 'mine'>('library');
@@ -400,7 +402,7 @@ export const PresetsPanel: React.FC = React.memo(() => {
             type="text"
             value={presetSearch}
             onChange={(e) => setPresetSearch(e.target.value)}
-            placeholder={`Search ${allPresets.length} offline presets...`}
+            placeholder={translate(language, 'panel.presetsSearch')}
             className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-400"
           />
         </div>

@@ -90,6 +90,7 @@ export interface BatchProcessConfig {
   dpi?: number;
   watermark?: ExportWatermarkOptions;
   syncExif?: boolean;
+  stripMetadata?: boolean;
   exifMetadata?: ExifMetadata;
   renameConfig?: BatchRenameConfig;
 }
@@ -774,8 +775,9 @@ export async function runBatchQueue(params: {
       macroRotation = macroOut.rotation90;
     }
 
-    const resolvedExif: ExifMetadata | undefined =
-      config.syncExif && config.exifMetadata
+    const resolvedExif: ExifMetadata | undefined = config.stripMetadata
+      ? undefined
+      : config.syncExif && config.exifMetadata
         ? {
             ...config.exifMetadata,
             syncedAt: new Date().toISOString(),
@@ -888,7 +890,7 @@ export async function runBatchQueue(params: {
     });
 
     let finalBlob = exported.blob;
-    if (config.exportFormat === 'jpeg' && resolvedExif) {
+    if (config.exportFormat === 'jpeg' && resolvedExif && !config.stripMetadata) {
       finalBlob = await embedExifInJpegBlob(exported.blob, resolvedExif);
     }
 
@@ -902,7 +904,8 @@ export async function runBatchQueue(params: {
     }
     if (config.aspectCrop && config.aspectCrop !== 'original') summaryParts.push(config.aspectCrop);
     if (config.watermark?.enabled) summaryParts.push('Watermark');
-    if (config.syncExif && resolvedExif) summaryParts.push('EXIF Synced');
+    if (config.stripMetadata) summaryParts.push('Metadata Stripped');
+    else if (config.syncExif && resolvedExif) summaryParts.push('EXIF Synced');
     if (renamed) summaryParts.push('Renamed');
 
     results.push({

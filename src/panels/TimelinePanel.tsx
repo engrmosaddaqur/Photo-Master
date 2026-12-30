@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import {
   DEFAULT_ANIMATION_CONFIG,
   evaluateLayerAtFrame,
@@ -56,6 +57,7 @@ export const TimelinePanel: React.FC = React.memo(() => {
     exportAnimatedGif,
     setExportModalOpen,
     setVideoExtractModalOpen,
+    language,
   } = useEditor();
 
   if (!activeDoc) return null;
@@ -124,7 +126,7 @@ export const TimelinePanel: React.FC = React.memo(() => {
               }`}
             >
               {isPlayingAnimation ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{isPlayingAnimation ? 'Pause' : 'Play'}</span>
+              <span>{isPlayingAnimation ? translate(language, 'panel.pause') : translate(language, 'panel.play')}</span>
             </button>
             <button
               type="button"
