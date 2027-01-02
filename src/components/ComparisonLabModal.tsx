@@ -4,6 +4,7 @@ import { useEditor } from '../state/EditorContext';
 import { renderDocumentToCanvas } from '../layers/compositor';
 import { PresetDefinition } from '../types/editor';
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
 type CompareSlotSource =
   | { kind: 'original' }
@@ -33,6 +34,7 @@ export const ComparisonLabModal: React.FC<ComparisonLabModalProps> = ({ open, on
   const { activeDoc, activePreset, allPresets, applyPreset, jumpToHistory, showToast } =
     useEditor();
   useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
   const [layout, setLayout] = useState<'2up' | '4up'>('2up');
   const [zoom, setZoom] = useState<number>(1);
@@ -133,6 +135,7 @@ export const ComparisonLabModal: React.FC<ComparisonLabModalProps> = ({ open, on
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Multi-View Comparison Lab"

@@ -140,6 +140,9 @@ export default defineConfig(() => {
           manualChunks(id: string) {
             if (id.includes('node_modules')) {
               if (id.includes('three')) return 'vendor-3d';
+              if (id.includes('ag-psd')) return 'vendor-psd';
+              if (id.includes('utif2') || id.includes('/utif/')) return 'vendor-tiff';
+              if (id.includes('pica')) return 'vendor-pica';
               if (id.includes('react') || id.includes('scheduler')) return 'vendor-react';
               if (id.includes('lucide-react')) return 'vendor-icons';
               if (id.includes('motion')) return 'vendor-motion';
@@ -156,8 +159,23 @@ export default defineConfig(() => {
             if (id.includes('/src/services/printEngine')) {
               return 'engine-print';
             }
+            if (id.includes('/src/services/exrTiffIccFormats') || id.includes('/src/services/bmpEncoder')) {
+              return 'engine-exr-tiff';
+            }
             if (id.includes('/src/services/proFormats')) {
               return 'engine-formats';
+            }
+            if (id.includes('/src/workspace/photoshopToolCatalog')) {
+              return 'ui-tool-catalog';
+            }
+            if (id.includes('/src/workspace/ToolOptionsToolbar')) {
+              return 'ui-tool-options';
+            }
+            if (id.includes('/src/workspace/workspaceEngine')) {
+              return 'ui-workspace-engine';
+            }
+            if (id.includes('/src/state/EditorContext')) {
+              return 'studio-context';
             }
             if (id.includes('/src/workspace/ToolbarSystem')) {
               return 'ui-toolbar-system';

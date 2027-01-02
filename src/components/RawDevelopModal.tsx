@@ -1,7 +1,9 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { Aperture, Check, RotateCcw, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import {
   DEFAULT_RAW_DEVELOP_SETTINGS,
   developRawPixels,
@@ -20,8 +22,10 @@ export const RawDevelopModal: React.FC = () => {
     setPendingRawImport,
     openDevelopedRawDocument,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(rawDevelopModalOpen, () => setRawDevelopModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(rawDevelopModalOpen);
 
 
   const [settings, setSettings] = useState<RawDevelopSettings>(DEFAULT_RAW_DEVELOP_SETTINGS);
@@ -133,10 +137,11 @@ export const RawDevelopModal: React.FC = () => {
   return (
     <div
       onClick={() => setRawDevelopModalOpen(false)}
+      ref={dialogRef}
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Camera RAW Develop Studio"
+      aria-label={translate(language, 'modal.rawDevelop')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -148,7 +153,7 @@ export const RawDevelopModal: React.FC = () => {
               <Aperture className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-display font-semibold">Camera RAW Develop Studio</h2>
+              <h2 className="text-sm font-display font-semibold">{translate(language, 'modal.rawDevelop')}</h2>
               <p className="text-[11px] text-zinc-500">
                 {pendingRawImport
                   ? `${pendingRawImport.fileName} · ${pendingRawImport.cameraMakeModel} · ${pendingRawImport.bitDepthLabel}`

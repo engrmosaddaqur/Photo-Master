@@ -9,6 +9,11 @@ import {
   loadCustomTextStyles,
   saveCustomTextStyle,
 } from './textStylesStore';
+import {
+  WorkspaceProfile,
+  loadCustomWorkspaceProfiles,
+  saveCustomWorkspaceProfile,
+} from './workspaceProfilesStore';
 
 export const SWATCHES_STORAGE_KEY = 'photomaster_custom_swatches';
 
@@ -19,6 +24,7 @@ export interface StudioToolkitPack {
   swatches: string[];
   exportPresets: SavedExportPreset[];
   textStyles: TextStylePreset[];
+  workspaceProfiles?: WorkspaceProfile[];
 }
 
 export interface StudioToolkitImportResult {
@@ -26,6 +32,7 @@ export interface StudioToolkitImportResult {
   importedSwatches: number;
   importedExportPresets: number;
   importedTextStyles: number;
+  importedWorkspaceProfiles?: number;
   error?: string;
 }
 
@@ -42,6 +49,7 @@ export function buildStudioToolkitPack(storage?: Storage | null): StudioToolkitP
     swatches,
     exportPresets: loadCustomExportPresets(storage),
     textStyles: loadCustomTextStyles(storage),
+    workspaceProfiles: loadCustomWorkspaceProfiles(storage),
   };
 }
 
@@ -152,11 +160,35 @@ export function importStudioToolkitPackJson(
     }
   }
 
+  let importedWorkspaceProfiles = 0;
+  if (Array.isArray(pack.workspaceProfiles)) {
+    for (const profile of pack.workspaceProfiles) {
+      if (profile && typeof profile.name === 'string' && profile.name.trim()) {
+        const res = saveCustomWorkspaceProfile(
+          {
+            name: profile.name,
+            description: profile.description ?? 'Imported layout',
+            platformMode: profile.platformMode ?? 'desktop',
+            showLeftToolbar: typeof profile.showLeftToolbar === 'boolean' ? profile.showLeftToolbar : true,
+            showBottomFilmstrip:
+              typeof profile.showBottomFilmstrip === 'boolean' ? profile.showBottomFilmstrip : true,
+            rightPanelTab: profile.rightPanelTab ?? 'presets',
+            visionMode: profile.visionMode ?? 'none',
+            safeZoneId: profile.safeZoneId ?? 'none',
+          },
+          storage
+        );
+        if (res.saved) importedWorkspaceProfiles++;
+      }
+    }
+  }
+
   return {
     ok: true,
     importedSwatches,
     importedExportPresets,
     importedTextStyles,
+    importedWorkspaceProfiles,
   };
 }
 

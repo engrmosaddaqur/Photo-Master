@@ -155,6 +155,31 @@ export const RgbHistogram: React.FC = () => {
   const [refreshTick, setRefreshTick] = useState(0);
   const [hist, setHist] = useState<RgbHistogramData | null>(null);
   const [scopeData, setScopeData] = useState<WaveformParadeData | null>(null);
+  const [clipShadows, setClipShadows] = useState(false);
+  const [clipHighlights, setClipHighlights] = useState(false);
+
+  useEffect(() => {
+    const onClipEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ shadows?: boolean; highlights?: boolean }>).detail;
+      if (!detail) return;
+      if (typeof detail.shadows === 'boolean') setClipShadows(detail.shadows);
+      if (typeof detail.highlights === 'boolean') setClipHighlights(detail.highlights);
+    };
+    window.addEventListener('photomaster-set-clipping-preview', onClipEvent);
+    return () => window.removeEventListener('photomaster-set-clipping-preview', onClipEvent);
+  }, []);
+
+  const toggleClipping = (kind: 'shadows' | 'highlights') => {
+    const nextShadows = kind === 'shadows' ? !clipShadows : clipShadows;
+    const nextHighlights = kind === 'highlights' ? !clipHighlights : clipHighlights;
+    setClipShadows(nextShadows);
+    setClipHighlights(nextHighlights);
+    window.dispatchEvent(
+      new CustomEvent('photomaster-set-clipping-preview', {
+        detail: { shadows: nextShadows, highlights: nextHighlights },
+      })
+    );
+  };
 
   useEffect(() => {
     if (!activeDoc || collapsed || activeTab !== 'histogram') return;
@@ -435,13 +460,39 @@ export const RgbHistogram: React.FC = () => {
                 <span className="text-emerald-400">G {hist.meanG}</span>
                 <span className="text-sky-400">B {hist.meanB}</span>
               </div>
-              <div className="flex items-center gap-2">
-                <span className={hist.shadowClipPct > 5 ? 'text-sky-400 font-semibold' : ''}>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={clipShadows}
+                  aria-label="Toggle shadow clipping overlay"
+                  title="Toggle crushed-shadow clipping overlay (blue)"
+                  onClick={() => toggleClipping('shadows')}
+                  className={`px-1 py-0.5 rounded-xs border transition-colors ${
+                    clipShadows
+                      ? 'bg-sky-500/25 border-sky-400 text-sky-300 font-semibold'
+                      : hist.shadowClipPct > 5
+                        ? 'border-transparent text-sky-400 font-semibold hover:border-sky-500/40'
+                        : 'border-transparent hover:border-slate-500/40'
+                  }`}
+                >
                   Shd {hist.shadowClipPct}%
-                </span>
-                <span className={hist.highlightClipPct > 3 ? 'text-rose-400 font-semibold' : ''}>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={clipHighlights}
+                  aria-label="Toggle highlight clipping overlay"
+                  title="Toggle blown-highlight clipping overlay (red)"
+                  onClick={() => toggleClipping('highlights')}
+                  className={`px-1 py-0.5 rounded-xs border transition-colors ${
+                    clipHighlights
+                      ? 'bg-rose-500/25 border-rose-400 text-rose-300 font-semibold'
+                      : hist.highlightClipPct > 3
+                        ? 'border-transparent text-rose-400 font-semibold hover:border-rose-500/40'
+                        : 'border-transparent hover:border-slate-500/40'
+                  }`}
+                >
                   Hi {hist.highlightClipPct}%
-                </span>
+                </button>
               </div>
             </div>
           )}

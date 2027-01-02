@@ -1,7 +1,9 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronRight, Sparkles, Wand2, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { DESIGN_TEMPLATES } from '../templates/catalog';
 
 export const WorkflowModal: React.FC = () => {
@@ -19,8 +21,10 @@ export const WorkflowModal: React.FC = () => {
     recommendPresetsForPhoto,
     recommendations,
     isRecommending,
+    language,
   } = useEditor();
   useModalEscape(Boolean(workflowModalType), () => setWorkflowModalType(null));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(Boolean(workflowModalType));
 
 
   const [step, setStep] = useState(1);
@@ -48,9 +52,9 @@ export const WorkflowModal: React.FC = () => {
   };
 
   return (
-    <div role="dialog"
+    <div ref={dialogRef} role="dialog"
       aria-modal="true"
-      aria-label="Workflow"
+      aria-label={translate(language, 'modal.workflow')}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">

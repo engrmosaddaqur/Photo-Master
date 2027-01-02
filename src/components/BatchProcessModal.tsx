@@ -1,4 +1,5 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
@@ -30,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { PRESET_CATEGORIES } from '../presets/library';
 import { SAMPLE_PHOTOS } from '../services/samplePhotos';
 import {
@@ -59,6 +61,7 @@ import { renderDocumentToCanvas } from '../layers/compositor';
 import { RESOLUTION_ENHANCE_PRESETS } from '../services/pixelTools';
 import { PrintIccProfile } from '../services/proFormats';
 import { parseBatchDroplet, serializeBatchDroplet } from '../services/filterScriptSandbox';
+import { downloadBatchReportHtml } from '../services/batchReport';
 import {
   AutoEnhanceMode,
   ExifMetadata,
@@ -133,8 +136,10 @@ export const BatchProcessModal: React.FC = () => {
     saveCustomPreset,
     openBatchProcessedDocuments,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(batchModalOpen, () => setBatchModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(batchModalOpen);
 
 
   // Queue & filter state
@@ -649,9 +654,9 @@ export const BatchProcessModal: React.FC = () => {
   );
 
   return (
-    <div role="dialog"
+    <div ref={dialogRef} role="dialog"
       aria-modal="true"
-      aria-label="Batch Image Processor"
+      aria-label={translate(language, 'modal.batch')}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div className="w-full max-w-6xl max-h-[94vh] rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-zinc-900 dark:text-zinc-100 studio-modal-enter">
         {/* Universal Studio Header */}
@@ -662,7 +667,7 @@ export const BatchProcessModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-display font-semibold leading-tight truncate">
-                Universal Batch Photo Studio
+                {translate(language, 'modal.batch')}
               </h2>
               <p className="text-[11px] text-zinc-500 font-mono-nums truncate">
                 {selectedIds.length} queued · {exportFormat.toUpperCase()} · {aspectCrop === 'original' ? 'Original aspect' : `${aspectCrop} crop`}
@@ -760,7 +765,7 @@ export const BatchProcessModal: React.FC = () => {
 
             <button
               type="button"
-              aria-label="Close batch processor"
+              aria-label={translate(language, 'modal.close')}
               onClick={() => {
                 cancelRef.current = true;
                 setBatchModalOpen(false);
@@ -2086,6 +2091,21 @@ export const BatchProcessModal: React.FC = () => {
           <div className="flex items-center gap-2">
             {results.length > 0 ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadBatchReportHtml({
+                      results,
+                      stripMetadata,
+                      exportFormat,
+                      exportQuality,
+                    });
+                    showToast(`Exported batch privacy report (${results.length} files)`);
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 text-sky-400" /> Export Report
+                </button>
                 <button
                   type="button"
                   onClick={() => openBatchProcessedDocuments(results.map((r) => r.document))}

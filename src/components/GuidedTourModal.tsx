@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, CheckCircle2, ChevronRight, Play, Sparkles, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { SAMPLE_PHOTOS } from '../services/samplePhotos';
 import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
@@ -129,7 +130,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({ open, onClose 
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Interactive Guided Lessons"
+        aria-label={translate(editor.language, 'modal.guidedTour')}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl rounded-xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden focus:outline-none"
@@ -137,14 +138,14 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({ open, onClose 
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-sky-400" />
-            <h2 className="text-sm font-semibold">Interactive Guided Lessons</h2>
+            <h2 className="text-sm font-semibold">{translate(editor.language, 'modal.guidedTour')}</h2>
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
               Offline • Bundled Samples
             </span>
           </div>
           <button
             type="button"
-            aria-label="Close Guided Lessons"
+            aria-label={translate(editor.language, 'modal.close')}
             onClick={onClose}
             className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100"
           >

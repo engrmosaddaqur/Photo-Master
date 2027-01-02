@@ -1,7 +1,9 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { Film, Layers, Lock, Play, Sparkles, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 
 export interface ExtractedVideoFrame {
   id: string;
@@ -35,8 +37,10 @@ export const VideoExtractModal: React.FC = () => {
     setRightPanelCollapsed,
     setRightPanelTab,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(videoExtractModalOpen, () => setVideoExtractModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(videoExtractModalOpen);
 
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -208,9 +212,10 @@ export const VideoExtractModal: React.FC = () => {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Video Frame Extractor"
+      aria-label={translate(language, 'modal.videoExtract')}
       onClick={() => setVideoExtractModalOpen(false)}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
     >
@@ -223,12 +228,12 @@ export const VideoExtractModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Film className="w-4 h-4 text-sky-500" />
             <h2 className="text-sm font-display font-semibold">
-              Video-to-Layers & Cinemagraph Extractor
+              {translate(language, 'modal.videoExtract')}
             </h2>
           </div>
           <button
             type="button"
-            aria-label="Close Video Extractor"
+            aria-label={translate(language, 'modal.close')}
             onClick={() => setVideoExtractModalOpen(false)}
             className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >

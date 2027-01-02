@@ -16,6 +16,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import {
   getInstalledLocalModels,
   installLocalNeuralModel,
@@ -57,6 +58,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
     runDepthPortraitBokeh,
     runHairEdgeMatting,
     showToast,
+    language,
   } = useEditor();
 
   const [instruction, setInstruction] = useState('');
@@ -132,7 +134,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
             <span>{aiError}</span>
           </div>
           <button onClick={clearAiError} className="text-[11px] underline shrink-0">
-            Dismiss
+            {translate(language, 'panel.dismiss')}
           </button>
         </div>
       )}
@@ -140,7 +142,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
       {/* Offline Pixel AI Tools */}
       <div className="space-y-2">
         <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-          Cutout, Healing &amp; Resolution (Works Offline)
+          {translate(language, 'panel.aiOfflineTools')}
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -149,7 +151,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
             <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>Remove Background</span>
+            <span>{translate(language, 'panel.removeBg')}</span>
           </button>
           <button
             onClick={performObjectRemoval}
@@ -157,7 +159,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
             <Eraser className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>Remove Object</span>
+            <span>{translate(language, 'panel.removeObj')}</span>
           </button>
           <button
             onClick={() => setResolutionModalOpen(true)}
@@ -173,7 +175,7 @@ export const AiAssistantPanel: React.FC = React.memo(() => {
             className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-left flex items-center gap-2 disabled:opacity-40"
           >
             <Wand2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>AI Color Balance</span>
+            <span>{translate(language, 'panel.aiColorBalance')}</span>
           </button>
         </div>
 

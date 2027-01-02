@@ -1,20 +1,24 @@
 import { useModalEscape } from '../hooks/useModalEscape';
-import React, { useMemo, useRef } from 'react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Cpu,
   Download,
   Globe,
   Keyboard,
   Laptop,
+  LayoutGrid,
   Monitor,
   Moon,
   Package,
   PenTool,
+  Plus,
   RefreshCw,
   Settings,
   Smartphone,
   Sparkles,
   Sun,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -42,6 +46,13 @@ import {
   downloadStudioToolkitPack,
   importStudioToolkitPackJson,
 } from '../services/studioToolkitPack';
+import {
+  BUILTIN_WORKSPACE_PROFILES,
+  WorkspaceProfile,
+  deleteCustomWorkspaceProfile,
+  loadCustomWorkspaceProfiles,
+  saveCustomWorkspaceProfile,
+} from '../services/workspaceProfilesStore';
 import { PWAInstallButton } from './PWAPrompts';
 
 export const SettingsModal: React.FC = () => {
@@ -58,6 +69,8 @@ export const SettingsModal: React.FC = () => {
     setShowLeftToolbar,
     showBottomFilmstrip,
     setShowBottomFilmstrip,
+    rightPanelTab,
+    setRightPanelTab,
     setShortcutsModalOpen,
     language,
     setLanguage,
@@ -70,10 +83,46 @@ export const SettingsModal: React.FC = () => {
     showToast,
   } = useEditor();
   useModalEscape(settingsModalOpen, () => setSettingsModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(settingsModalOpen);
 
 
   const syncImportRef = useRef<HTMLInputElement | null>(null);
   const toolkitImportRef = useRef<HTMLInputElement | null>(null);
+  const [customProfiles, setCustomProfiles] = useState<WorkspaceProfile[]>(() => loadCustomWorkspaceProfiles());
+  const [newProfileName, setNewProfileName] = useState('');
+
+  const applyWorkspaceProfile = (profile: WorkspaceProfile) => {
+    setPlatformMode(profile.platformMode);
+    setShowLeftToolbar(profile.showLeftToolbar);
+    setShowBottomFilmstrip(profile.showBottomFilmstrip);
+    setRightPanelTab(profile.rightPanelTab);
+    if (profile.visionMode) {
+      window.dispatchEvent(new CustomEvent('photomaster-set-vision-sim', { detail: profile.visionMode }));
+    }
+    if (profile.safeZoneId) {
+      window.dispatchEvent(new CustomEvent('photomaster-set-safe-zone', { detail: profile.safeZoneId }));
+    }
+    showToast(`Applied workspace profile "${profile.name}"`);
+  };
+
+  const handleSaveCurrentProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newProfileName.trim();
+    if (!label) return;
+    const res = saveCustomWorkspaceProfile({
+      name: label,
+      description: `${platformMode} · ${rightPanelTab}`,
+      platformMode,
+      showLeftToolbar,
+      showBottomFilmstrip,
+      rightPanelTab,
+    });
+    setCustomProfiles(res.list);
+    setNewProfileName('');
+    if (res.saved) {
+      showToast(`Saved workspace profile "${res.saved.name}"`);
+    }
+  };
   const gpuInfo = useMemo(() => detectGpuCapabilities(), [settingsModalOpen]);
   const [webGpuEnabled, setWebGpuEnabled] = React.useState<boolean>(() => isWebGpuPreferred());
   const [webGpuCaps, setWebGpuCaps] = React.useState<GpuComputeCapabilities | null>(null);
@@ -115,6 +164,7 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={translate(language, 'settings.title')}
@@ -403,6 +453,61 @@ export const SettingsModal: React.FC = () => {
             </div>
           </div>
 
+          {/* Named Workspace Profiles (Offline Local Layouts) */}
+          <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <LayoutGrid className="w-4 h-4 text-sky-500" />
+              <span>{translate(language, 'profiles.title')}</span>
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              {translate(language, 'profiles.description')}
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[...BUILTIN_WORKSPACE_PROFILES, ...customProfiles].map((profile) => (
+                <div
+                  key={profile.id}
+                  className="flex items-center gap-1 rounded-xl bg-zinc-100 dark:bg-zinc-800/80 border border-transparent hover:border-sky-500/60 pr-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyWorkspaceProfile(profile)}
+                    className="flex-1 min-w-0 text-left px-2.5 py-2"
+                  >
+                    <div className="text-xs font-semibold truncate">{profile.name}</div>
+                    <div className="text-[10px] text-zinc-500 truncate">{profile.description}</div>
+                  </button>
+                  {!profile.builtin && (
+                    <button
+                      type="button"
+                      aria-label={`Delete workspace profile ${profile.name}`}
+                      onClick={() => setCustomProfiles(deleteCustomWorkspaceProfile(profile.id))}
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-900/20 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleSaveCurrentProfile} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+                placeholder={translate(language, 'profiles.savePlaceholder')}
+                aria-label="New workspace profile name"
+                className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="submit"
+                disabled={!newProfileName.trim()}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" /> Save
+              </button>
+            </form>
+          </div>
+
           {/* Portable Studio Toolkit Pack (.json) */}
           <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
             <div className="flex items-center gap-2 font-semibold text-sm">
@@ -410,7 +515,7 @@ export const SettingsModal: React.FC = () => {
               <span>Portable Studio Toolkit Pack (.json)</span>
             </div>
             <p className="text-[11px] text-zinc-500">
-              Share or back up custom swatches, export presets, and typography style presets in a single offline .json file.
+              Share or back up custom swatches, export presets, typography styles, and workspace profiles in a single offline .json file.
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -445,8 +550,9 @@ export const SettingsModal: React.FC = () => {
                     showToast(res.error ?? 'Failed to import toolkit pack');
                     return;
                   }
+                  setCustomProfiles(loadCustomWorkspaceProfiles());
                   showToast(
-                    `Imported ${res.importedSwatches} swatches, ${res.importedExportPresets} export presets, ${res.importedTextStyles} text styles`
+                    `Imported ${res.importedSwatches} swatches, ${res.importedExportPresets} export presets, ${res.importedTextStyles} text styles, ${res.importedWorkspaceProfiles ?? 0} profiles`
                   );
                 }}
                 className="hidden"

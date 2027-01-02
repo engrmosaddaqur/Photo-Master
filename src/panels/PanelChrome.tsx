@@ -9,6 +9,7 @@ import {
   Unlink2,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { BlendMode } from '../types/editor';
 
 export interface PanelMenuItem {
@@ -153,6 +154,7 @@ export const CloneSourcePanel: React.FC = React.memo(() => {
     setCloneSampleAllLayers,
     setActiveTool,
     showToast,
+    language,
   } = useEditor();
 
   const [activeSlot, setActiveSlot] = useState(0);
@@ -209,8 +211,8 @@ export const CloneSourcePanel: React.FC = React.memo(() => {
             patchSlot({ ...DEFAULT_SLOT });
             showToast(`Clone Source ${activeSlot + 1} transform reset`);
           }}
-          title="Reset Transform"
-          aria-label="Reset Transform"
+          title={translate(language, 'panel.resetTransform')}
+          aria-label={translate(language, 'panel.resetTransform')}
           className="p-1 rounded-xs hover:bg-black/10 dark:hover:bg-white/10 text-[var(--ps-panel-muted)] hover:text-[var(--ps-panel-text)]"
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -365,7 +367,7 @@ export const CloneSourcePanel: React.FC = React.memo(() => {
               onChange={(e) => setCloneShowOverlay(e.target.checked)}
               className="accent-[#1473e6]"
             />
-            Show Overlay
+            {translate(language, 'panel.showOverlay')}
           </label>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input

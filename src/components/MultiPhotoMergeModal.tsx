@@ -1,7 +1,9 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { Combine, Layers, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { loadImageElement } from '../services/samplePhotos';
 import {
   mergeFocusStackBuffer,
@@ -27,8 +29,10 @@ export const MultiPhotoMergeModal: React.FC = () => {
     cameraBracketPhotos,
     setCameraBracketPhotos,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(multiMergeModalOpen, () => setMultiMergeModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(multiMergeModalOpen);
 
 
   const [mode, setMode] = useState<MergeMode>('hdr');
@@ -205,10 +209,11 @@ export const MultiPhotoMergeModal: React.FC = () => {
   return (
     <div
       onClick={() => setMultiMergeModalOpen(false)}
+      ref={dialogRef}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Multi-Photo Merge Studio"
+      aria-label={translate(language, 'modal.multiMerge')}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -221,7 +226,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-sm font-display font-semibold">
-                Multi-Photo Computational Merge Studio
+                {translate(language, 'modal.multiMerge')}
               </h2>
               <p className="text-[11px] text-zinc-500">
                 Combine multiple exposures, focus slices, or wide-field panorama frames
@@ -232,7 +237,7 @@ export const MultiPhotoMergeModal: React.FC = () => {
             type="button"
             onClick={() => setMultiMergeModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
-            aria-label="Close Multi-Photo Merge"
+            aria-label={translate(language, 'modal.close')}
           >
             <X className="w-4 h-4" />
           </button>

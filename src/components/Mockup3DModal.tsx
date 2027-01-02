@@ -1,4 +1,6 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
@@ -32,8 +34,10 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
     brushColor,
     addLayer,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -154,10 +158,11 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 flex flex-col bg-[#0c0f15] text-zinc-100 select-none"
       role="dialog"
       aria-modal="true"
-      aria-label="3D Product Mockup & Extrusion Studio"
+      aria-label={translate(language, 'modal.mockup3d')}
     >
       {/* Top Studio Bar */}
       <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#12161f] border-b border-zinc-800 shrink-0">
@@ -167,7 +172,7 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
           </div>
           <div className="min-w-0">
             <h2 className="text-xs font-semibold tracking-wide text-zinc-100 truncate">
-              3D Product Mockup &amp; Extrusion Studio
+              {translate(language, 'modal.mockup3d')}
             </h2>
             <p className="text-[11px] text-zinc-400 truncate">
               Local physically-based WebGL studio · Drag to orbit · Scroll to zoom
@@ -213,7 +218,7 @@ export const Mockup3DModal: React.FC<Mockup3DModalProps> = ({ open, onClose }) =
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close 3D Studio"
+            aria-label={translate(language, 'modal.close')}
             className="p-1.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-100 shrink-0"
           >
             <X className="w-4 h-4" />

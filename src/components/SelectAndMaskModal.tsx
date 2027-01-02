@@ -1,7 +1,9 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, RotateCcw, Sliders, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { computeSelectAndMaskBuffer, decontaminateEdgeColorsBuffer } from '../services/pixelTools';
 import { computeSelectAndMaskAsync } from '../preset-engine/workerClient';
 import { loadImageElement } from '../services/samplePhotos';
@@ -18,8 +20,10 @@ export const SelectAndMaskModal: React.FC = () => {
     selection,
     applySelectAndMaskResult,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(selectAndMaskModalOpen, () => setSelectAndMaskModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(selectAndMaskModalOpen);
 
 
   const [edgeRadius, setEdgeRadius] = useState<number>(3);
@@ -199,10 +203,11 @@ export const SelectAndMaskModal: React.FC = () => {
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Select and Mask Workspace"
+      aria-label={translate(language, 'modal.selectMask')}
     >
       <div className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden text-zinc-900 dark:text-zinc-100 studio-modal-enter">
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
@@ -211,7 +216,7 @@ export const SelectAndMaskModal: React.FC = () => {
               <Sliders className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-display font-semibold">Select & Mask Edge Refinement</h2>
+              <h2 className="text-sm font-display font-semibold">{translate(language, 'modal.selectMask')}</h2>
               <p className="text-[11px] text-zinc-500">
                 Refine selection edges with luminance snap, feather, contrast & edge shift
               </p>

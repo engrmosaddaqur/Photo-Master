@@ -1,4 +1,6 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -39,8 +41,10 @@ export const ResolutionEnhanceModal: React.FC = () => {
     performResolutionEnhance,
     analyzeAiResolution,
     isProcessingAi,
+    language,
   } = useEditor();
   useModalEscape(resolutionModalOpen, () => setResolutionModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(resolutionModalOpen);
 
 
   const [presetId, setPresetId] = useState<ResolutionEnhancePresetId>('hd-clarity');
@@ -237,9 +241,10 @@ export const ResolutionEnhanceModal: React.FC = () => {
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="AI Resolution & Clarity Studio"
+        aria-label={translate(language, 'modal.resolution')}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden text-zinc-900 dark:text-zinc-100 studio-modal-enter"
       >
@@ -250,7 +255,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
               <Maximize2 className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-display font-semibold">AI Resolution &amp; Clarity Studio</h2>
+              <h2 className="text-sm font-display font-semibold">{translate(language, 'modal.resolution')}</h2>
               <p className="text-[11px] text-zinc-500">
                 Catmull-Rom Super-Resolution, anti-ringing detail synthesis &amp; AI sharpness tuning
               </p>
@@ -258,7 +263,7 @@ export const ResolutionEnhanceModal: React.FC = () => {
           </div>
           <button
             type="button"
-            aria-label="Close resolution enhancer"
+            aria-label={translate(language, 'modal.close')}
             onClick={() => setResolutionModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >

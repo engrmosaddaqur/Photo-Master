@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import {
   DEFAULT_KERNEL_3X3,
   FILTER_CATALOG,
@@ -34,7 +35,7 @@ export const FilterGalleryModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
-  const { activeDoc, addLayer, updateLayerProps, showToast } = useEditor();
+  const { activeDoc, addLayer, updateLayerProps, showToast, language } = useEditor();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<'All' | FilterCategory>('All');
   const [config, setConfig] = useState<FilterNodeConfig>(() => getDefaultFilterConfig('gaussian-blur'));
@@ -193,7 +194,7 @@ export const FilterGalleryModal: React.FC<{
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
       role="dialog"
       aria-modal="true"
-      aria-label="Filter Gallery & Pipeline Studio"
+      aria-label={translate(language, 'modal.filterGallery')}
       onClick={onClose}
     >
       <div
@@ -204,7 +205,7 @@ export const FilterGalleryModal: React.FC<{
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-display font-semibold">Filter Gallery &amp; Processing Pipeline</h2>
+              <h2 className="text-sm font-display font-semibold">{translate(language, 'modal.filterGallery')}</h2>
               <p className="text-[10px] text-zinc-500">
                 Input Buffer → {config.linearRgb ? 'Linear RGB' : 'sRGB'} → {activeEntry.name} ({activeEntry.category}) → Output · {renderMs} ms
               </p>
@@ -225,7 +226,7 @@ export const FilterGalleryModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Filter Gallery"
+              aria-label={translate(language, 'modal.close')}
               className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
             >
               <X className="w-4 h-4" />

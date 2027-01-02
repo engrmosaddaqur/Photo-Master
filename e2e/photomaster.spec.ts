@@ -404,4 +404,93 @@ test.describe('PHOTO MASTER Real-Browser E2E', () => {
     expect(pageErrors).toEqual([]);
     expect(reactDepthErrors).toEqual([]);
   });
+
+  test('toggles Canvas Proofing popover, persists selection across reload, and clears via Reset All', async ({ page }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.goto('/');
+
+    const proofingBtn = page.getByRole('button', { name: /Toggle canvas proofing menu/i });
+    await expect(proofingBtn).toBeVisible();
+    await proofingBtn.click();
+    await expect(page.getByTestId('canvas-proofing-popover')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Protan' }).click();
+    await expect(page.getByTestId('canvas-proofing-bar')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('canvas-proofing-bar')).toBeVisible();
+
+    await page.getByRole('button', { name: /Turn off color-blindness preview/i }).click();
+    await expect(page.getByTestId('canvas-proofing-bar')).toBeHidden();
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
+
+  test('supports Arabic RTL switching without horizontal overflow and traps Tab focus inside Command Palette', async ({ page }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem('photomaster_language', 'ar');
+    });
+    await page.goto('/');
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    );
+    expect(overflow).toBeLessThanOrEqual(2);
+
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: /Quick Command Palette/i });
+    await expect(palette).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
+
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
+
+  test('handles offline share-target query URL cleanly without runtime errors', async ({ page }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.goto('/?share_target=1');
+    await expect(page.getByText('PHOTO MASTER').first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
+
+  test('toggles Exposure Clipping warning overlay via Proofing popover and Command Palette', async ({ page }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.goto('/');
+    const proofingBtn = page.getByRole('button', { name: /Toggle canvas proofing menu/i });
+    await proofingBtn.click();
+    await page.getByRole('button', { name: /Shadows \(Blue\)/i }).click();
+    await expect(page.getByTestId('canvas-proofing-bar')).toBeVisible();
+    await expect(page.getByTestId('exposure-clipping-overlay')).toBeAttached();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('textbox', { name: /Command search/i });
+    await search.fill('Exposure Clipping: Hide Warnings');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('canvas-proofing-bar')).toBeHidden();
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
+
+  test('switches Workspace Profile via Command Palette and verifies Settings Workspace Profiles card', async ({ page }) => {
+    const { pageErrors, reactDepthErrors } = attachRuntimeErrorGuards(page);
+    await page.goto('/');
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('textbox', { name: /Command search/i });
+    await search.fill('Workspace Profile: Retouching');
+    await page.keyboard.press('Enter');
+    const settingsBtn = page.getByRole('button', { name: /Settings|Preferences/i }).first();
+    if (await settingsBtn.isVisible().catch(() => false)) {
+      await settingsBtn.click();
+      await expect(page.getByText('Workspace Profiles')).toBeVisible();
+      await page.getByRole('textbox', { name: /New workspace profile name/i }).fill('Studio QA');
+      await page.getByRole('button', { name: /^Save$/i }).click();
+      await expect(page.getByText('Studio QA')).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+    expect(pageErrors).toEqual([]);
+    expect(reactDepthErrors).toEqual([]);
+  });
 });

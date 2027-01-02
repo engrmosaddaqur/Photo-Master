@@ -163,7 +163,52 @@ export type TranslationKey =
   | 'panel.actions'
   | 'panel.presetsSearch'
   | 'panel.clean'
-  | 'panel.sensitive';
+  | 'panel.sensitive'
+  | 'panel.aiOfflineTools'
+  | 'panel.removeBg'
+  | 'panel.removeObj'
+  | 'panel.aiColorBalance'
+  | 'panel.dismiss'
+  | 'panel.showOverlay'
+  | 'panel.resetTransform'
+  | 'modal.close'
+  | 'modal.about'
+  | 'modal.batch'
+  | 'modal.beforeAfter'
+  | 'modal.commandPalette'
+  | 'modal.commandSearch'
+  | 'modal.devPipeline'
+  | 'modal.filterGallery'
+  | 'modal.guidedTour'
+  | 'modal.layerEngine'
+  | 'modal.mockup3d'
+  | 'modal.multiMerge'
+  | 'modal.print'
+  | 'modal.rawDevelop'
+  | 'modal.resolution'
+  | 'modal.selectMask'
+  | 'modal.selectStudio'
+  | 'modal.videoExtract'
+  | 'modal.workflow'
+  | 'proofing.button'
+  | 'proofing.title'
+  | 'proofing.resetAll'
+  | 'proofing.visionSim'
+  | 'proofing.safeZones'
+  | 'proofing.matchDoc'
+  | 'proofing.clipping'
+  | 'proofing.shadowsBlue'
+  | 'proofing.highlightsRed'
+  | 'proofing.turnOffVision'
+  | 'proofing.hideSafeZone'
+  | 'proofing.turnOffClipping'
+  | 'snapshots.saved'
+  | 'snapshots.applyAll'
+  | 'snapshots.preview'
+  | 'snapshots.restore'
+  | 'profiles.title'
+  | 'profiles.description'
+  | 'profiles.savePlaceholder';
 
 const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
   en: {
@@ -318,6 +363,51 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'panel.presetsSearch': 'Search presets…',
     'panel.clean': 'Clean',
     'panel.sensitive': 'Sensitive',
+    'panel.aiOfflineTools': 'Cutout, Healing & Resolution (Works Offline)',
+    'panel.removeBg': 'Remove Background',
+    'panel.removeObj': 'Remove Object',
+    'panel.aiColorBalance': 'AI Color Balance',
+    'panel.dismiss': 'Dismiss',
+    'panel.showOverlay': 'Show Overlay',
+    'panel.resetTransform': 'Reset Transform',
+    'modal.close': 'Close',
+    'modal.about': 'About PHOTO MASTER',
+    'modal.batch': 'Batch Image Processor',
+    'modal.beforeAfter': 'Before and After Comparison',
+    'modal.commandPalette': 'Quick Command Palette',
+    'modal.commandSearch': 'Command search',
+    'modal.devPipeline': 'Developer & UI/UX Asset Pipeline',
+    'modal.filterGallery': 'Filter Gallery & Processing Pipeline',
+    'modal.guidedTour': 'Interactive Guided Lessons',
+    'modal.layerEngine': 'Layer Engine, FX & Scene Graph Studio',
+    'modal.mockup3d': '3D Product Mockup & Extrusion Studio',
+    'modal.multiMerge': 'Multi-Photo Merge Studio',
+    'modal.print': 'Universal Print Studio',
+    'modal.rawDevelop': 'Camera RAW Develop Studio',
+    'modal.resolution': 'AI Resolution & Clarity Studio',
+    'modal.selectMask': 'Select & Mask Edge Refinement',
+    'modal.selectStudio': 'Select Engine & Matting Studio',
+    'modal.videoExtract': 'Video Frame Extractor',
+    'modal.workflow': 'Workflow',
+    'proofing.button': 'Proofing',
+    'proofing.title': 'Canvas Proofing',
+    'proofing.resetAll': 'Reset All',
+    'proofing.visionSim': 'Color-Blindness Sim',
+    'proofing.safeZones': 'Social Safe-Zones',
+    'proofing.matchDoc': 'Match Doc',
+    'proofing.clipping': 'Exposure Clipping',
+    'proofing.shadowsBlue': 'Shadows (Blue)',
+    'proofing.highlightsRed': 'Highlights (Red)',
+    'proofing.turnOffVision': 'Turn off color-blindness preview',
+    'proofing.hideSafeZone': 'Hide social safe-zone overlay',
+    'proofing.turnOffClipping': 'Turn off clipping warning overlay',
+    'snapshots.saved': 'Saved Snapshots',
+    'snapshots.applyAll': 'Apply to all open photos',
+    'snapshots.preview': 'Preview snapshot',
+    'snapshots.restore': 'Restore snapshot',
+    'profiles.title': 'Workspace Profiles',
+    'profiles.description': 'Switch quickly between Photography, Retouching, Typography, Print, or your own saved studio layouts.',
+    'profiles.savePlaceholder': 'Save current layout as...',
   },
   bn: {
     'app.title': 'PHOTO MASTER',
@@ -471,6 +561,51 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'panel.presetsSearch': 'প্রিসেট খুঁজুন…',
     'panel.clean': 'নিরাপদ',
     'panel.sensitive': 'সংবেদনশীল',
+    'panel.aiOfflineTools': 'কাটআউট, হিলিং ও রেজোলিউশন (অফলাইন)',
+    'panel.removeBg': 'ব্যাকগ্রাউন্ড মুছুন',
+    'panel.removeObj': 'অবজেক্ট মুছুন',
+    'panel.aiColorBalance': 'এআই কালার ব্যালান্স',
+    'panel.dismiss': 'বন্ধ করুন',
+    'panel.showOverlay': 'ওভারলে দেখান',
+    'panel.resetTransform': 'রূপান্তর রিসেট করুন',
+    'modal.close': 'বন্ধ করুন',
+    'modal.about': 'PHOTO MASTER সম্পর্কে',
+    'modal.batch': 'ব্যাচ ইমেজ প্রসেসর',
+    'modal.beforeAfter': 'আগে ও পরে তুলনা',
+    'modal.commandPalette': 'কুইক কমান্ড প্যালেট',
+    'modal.commandSearch': 'কমান্ড খুঁজুন',
+    'modal.devPipeline': 'ডেভেলপার ও UI/UX অ্যাসেট পাইপলাইন',
+    'modal.filterGallery': 'ফিল্টার গ্যালারি ও প্রসেসিং পাইপলাইন',
+    'modal.guidedTour': 'ইন্টারঅ্যাক্টিভ গাইডেড লেসন',
+    'modal.layerEngine': 'লেয়ার ইঞ্জিন, FX ও সিন গ্রাফ স্টুডিও',
+    'modal.mockup3d': '৩ডি প্রোডাক্ট মকআপ ও এক্সট্রুশন স্টুডিও',
+    'modal.multiMerge': 'মাল্টি-ফটো মার্জ স্টুডিও',
+    'modal.print': 'ইউনিভার্সাল প্রিন্ট স্টুডিও',
+    'modal.rawDevelop': 'ক্যামেরা RAW ডেভেলপ স্টুডিও',
+    'modal.resolution': 'AI রেজোলিউশন ও ক্ল্যারিটি স্টুডিও',
+    'modal.selectMask': 'সিলেক্ট ও মাস্ক এজ রিফাইনমেন্ট',
+    'modal.selectStudio': 'সিলেক্ট ইঞ্জিন ও ম্যাটিং স্টুডিও',
+    'modal.videoExtract': 'ভিডিও ফ্রেম এক্সট্রাক্টর',
+    'modal.workflow': 'ওয়ার্কফ্লো',
+    'proofing.button': 'প্রুফিং',
+    'proofing.title': 'ক্যানভাস প্রুফিং',
+    'proofing.resetAll': 'সব রিসেট',
+    'proofing.visionSim': 'কালার-ব্লাইন্ডনেস সিম',
+    'proofing.safeZones': 'সোশ্যাল সেফ-জোন',
+    'proofing.matchDoc': 'ডক মাপ',
+    'proofing.clipping': 'এক্সপোজার ক্লিপিং',
+    'proofing.shadowsBlue': 'শ্যাডো (নীল)',
+    'proofing.highlightsRed': 'হাইলাইট (লাল)',
+    'proofing.turnOffVision': 'কালার-ব্লাইন্ডনেস প্রিভিউ বন্ধ করুন',
+    'proofing.hideSafeZone': 'সোশ্যাল সেফ-জোন ওভারলে লুকান',
+    'proofing.turnOffClipping': 'ক্লিপিং সতর্কতা ওভারলে বন্ধ করুন',
+    'snapshots.saved': 'সংরক্ষিত স্ন্যাপশট',
+    'snapshots.applyAll': 'খোলা সব ছবিতে প্রয়োগ করুন',
+    'snapshots.preview': 'স্ন্যাপশট প্রিভিউ',
+    'snapshots.restore': 'স্ন্যাপশট পুনরুদ্ধার',
+    'profiles.title': 'ওয়ার্কস্পেস প্রোফাইল',
+    'profiles.description': 'ফটোগ্রাফি, রিটাচিং, টাইপোগ্রাফি, প্রিন্ট বা আপনার সংরক্ষিত লেআউটে দ্রুত সুইচ করুন।',
+    'profiles.savePlaceholder': 'বর্তমান লেআউট সংরক্ষণ করুন...',
   },
   es: {
     'app.title': 'PHOTO MASTER',
@@ -624,6 +759,51 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'panel.presetsSearch': 'Buscar preajustes…',
     'panel.clean': 'Limpio',
     'panel.sensitive': 'Sensible',
+    'panel.aiOfflineTools': 'Recorte, Corrección y Resolución (Sin conexión)',
+    'panel.removeBg': 'Quitar fondo',
+    'panel.removeObj': 'Eliminar objeto',
+    'panel.aiColorBalance': 'Balance de color IA',
+    'panel.dismiss': 'Cerrar',
+    'panel.showOverlay': 'Mostrar superposición',
+    'panel.resetTransform': 'Restablecer transformación',
+    'modal.close': 'Cerrar',
+    'modal.about': 'Acerca de PHOTO MASTER',
+    'modal.batch': 'Procesador de Imágenes por Lotes',
+    'modal.beforeAfter': 'Comparación Antes y Después',
+    'modal.commandPalette': 'Paleta Rápida de Comandos',
+    'modal.commandSearch': 'Buscar comando',
+    'modal.devPipeline': 'Canal de Recursos para Desarrolladores y UI/UX',
+    'modal.filterGallery': 'Galería de Filtros y Procesamiento',
+    'modal.guidedTour': 'Lecciones Guiadas Interactivas',
+    'modal.layerEngine': 'Motor de Capas, FX y Escena',
+    'modal.mockup3d': 'Maqueta 3D de Producto y Extrusión',
+    'modal.multiMerge': 'Estudio de Fusión de Varias Fotos',
+    'modal.print': 'Estudio Universal de Impresión',
+    'modal.rawDevelop': 'Estudio de Revelado Camera RAW',
+    'modal.resolution': 'Estudio de Resolución y Claridad IA',
+    'modal.selectMask': 'Seleccionar y Aplicar Máscara',
+    'modal.selectStudio': 'Motor de Selección y Recorte',
+    'modal.videoExtract': 'Extractor de Fotogramas de Video',
+    'modal.workflow': 'Flujo de Trabajo',
+    'proofing.button': 'Pruebas',
+    'proofing.title': 'Pruebas del Lienzo',
+    'proofing.resetAll': 'Restablecer Todo',
+    'proofing.visionSim': 'Simulación de Daltonismo',
+    'proofing.safeZones': 'Zonas Seguras Sociales',
+    'proofing.matchDoc': 'Ajustar Doc',
+    'proofing.clipping': 'Recorte de Exposición',
+    'proofing.shadowsBlue': 'Sombras (Azul)',
+    'proofing.highlightsRed': 'Luces (Rojo)',
+    'proofing.turnOffVision': 'Desactivar vista previa de daltonismo',
+    'proofing.hideSafeZone': 'Ocultar guía de zona segura social',
+    'proofing.turnOffClipping': 'Desactivar aviso de recorte',
+    'snapshots.saved': 'Instantáneas Guardadas',
+    'snapshots.applyAll': 'Aplicar a todas las fotos abiertas',
+    'snapshots.preview': 'Previsualizar instantánea',
+    'snapshots.restore': 'Restaurar instantánea',
+    'profiles.title': 'Perfiles de Espacio de Trabajo',
+    'profiles.description': 'Cambia rápidamente entre Fotografía, Retoque, Tipografía, Impresión o tus diseños guardados.',
+    'profiles.savePlaceholder': 'Guardar diseño actual como...',
   },
   ar: {
     'app.title': 'PHOTO MASTER',
@@ -777,6 +957,51 @@ const DICTIONARIES: Record<AppLanguage, Record<TranslationKey, string>> = {
     'panel.presetsSearch': 'البحث في الإعدادات…',
     'panel.clean': 'نظيف',
     'panel.sensitive': 'حساس',
+    'panel.aiOfflineTools': 'القص والإصلاح والدقة (يعمل دون إنترنت)',
+    'panel.removeBg': 'إزالة الخلفية',
+    'panel.removeObj': 'إزالة العنصر',
+    'panel.aiColorBalance': 'توازن الألوان بالذكاء',
+    'panel.dismiss': 'إغلاق',
+    'panel.showOverlay': 'إظهار الطبقة العلوية',
+    'panel.resetTransform': 'إعادة ضبط التحويل',
+    'modal.close': 'إغلاق',
+    'modal.about': 'حول PHOTO MASTER',
+    'modal.batch': 'معالج الصور الدفعي',
+    'modal.beforeAfter': 'مقارنة قبل وبعد',
+    'modal.commandPalette': 'لوحة الأوامر السريعة',
+    'modal.commandSearch': 'البحث عن أمر',
+    'modal.devPipeline': 'مسار أصول المطورين وواجهة المستخدم',
+    'modal.filterGallery': 'معرض المرشحات ومسار المعالجة',
+    'modal.guidedTour': 'دروس إرشادية تفاعلية',
+    'modal.layerEngine': 'محرك الطبقات والمؤثرات ومخطط المشهد',
+    'modal.mockup3d': 'استوديو نماذج المنتجات ثلاثية الأبعاد',
+    'modal.multiMerge': 'استوديو دمج الصور المتعددة',
+    'modal.print': 'استوديو الطباعة الشامل',
+    'modal.rawDevelop': 'استوديو معالجة Camera RAW',
+    'modal.resolution': 'استوديو الدقة والوضوح بالذكاء',
+    'modal.selectMask': 'تحسين حواف التحديد والقناع',
+    'modal.selectStudio': 'محرك التحديد والعزل',
+    'modal.videoExtract': 'مستخرج إطارات الفيديو',
+    'modal.workflow': 'سير العمل',
+    'proofing.button': 'التدقيق',
+    'proofing.title': 'تدقيق اللوحة',
+    'proofing.resetAll': 'إعادة ضبط الكل',
+    'proofing.visionSim': 'محاكاة عمى الألوان',
+    'proofing.safeZones': 'المناطق الآمنة للشبكات',
+    'proofing.matchDoc': 'مطابقة المستند',
+    'proofing.clipping': 'قص التعريض',
+    'proofing.shadowsBlue': 'الظلال (أزرق)',
+    'proofing.highlightsRed': 'الإضاءة (أحمر)',
+    'proofing.turnOffVision': 'إيقاف معاينة عمى الألوان',
+    'proofing.hideSafeZone': 'إخفاء دليل المنطقة الآمنة',
+    'proofing.turnOffClipping': 'إيقاف تحذير قص التعريض',
+    'snapshots.saved': 'اللقطات المحفوظة',
+    'snapshots.applyAll': 'تطبيق على جميع الصور المفتوحة',
+    'snapshots.preview': 'معاينة اللقطة',
+    'snapshots.restore': 'استعادة اللقطة',
+    'profiles.title': 'ملفات مساحة العمل',
+    'profiles.description': 'بدّل سريعًا بين التصوير والتنقيح والخطوط والطباعة أو تخطيطاتك المحفوظة.',
+    'profiles.savePlaceholder': 'حفظ التخطيط الحالي باسم...',
   },
 };
 

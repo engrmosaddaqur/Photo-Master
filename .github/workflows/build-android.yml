@@ -55,15 +55,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
 
       - name: Cache npm downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.npm
           key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json', 'bun.lock', 'package.json') }}
@@ -73,7 +73,10 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
+            npm ci --no-audit --no-fund || {
+              echo "::warning::package-lock.json is out of sync with package.json; falling back to npm install."
+              npm install --no-audit --no-fund
+            }
           else
             npm install --no-audit --no-fund
           fi
@@ -90,13 +93,13 @@ jobs:
         run: npm run build
 
       - name: Set up Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -107,8 +110,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Install Android SDK Platform 35 & accept licenses
+      - name: Ensure Android SDK Platform 35 & accept licenses
         run: |
           set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -119,7 +124,9 @@ jobs:
           fi
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+            if [ ! -d "$SDK_DIR/platforms/android-35" ] || [ ! -d "$SDK_DIR/build-tools/35.0.0" ]; then
+              sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+            fi
           else
             echo "::warning::sdkmanager not found on PATH; continuing with preinstalled SDK at $SDK_DIR."
           fi
@@ -132,6 +139,7 @@ jobs:
           set -euo pipefail
           npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -f android/gradlew ]; then
+            rm -rf /tmp/pm-android-backup
             mkdir -p /tmp/pm-android-backup
             [ -f android/app/proguard-rules.pro ] && cp android/app/proguard-rules.pro /tmp/pm-android-backup/proguard-rules.pro
             rm -rf android
@@ -155,8 +163,18 @@ jobs:
               if (perms.length) {
                 xml = xml.replace("</manifest>", "    " + perms.join("\n    ") + "\n</manifest>");
               }
+              const filters = [];
               if (!xml.includes("image/*")) {
-                xml = xml.replace("</activity>", "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:mimeType=\"image/*\" />\n            </intent-filter>\n            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:mimeType=\"application/octet-stream\" />\n            </intent-filter>\n        </activity>");
+                filters.push("            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:mimeType=\"image/*\" />\n            </intent-filter>");
+              }
+              if (!xml.includes("application/vnd.photomaster.project")) {
+                filters.push("            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:mimeType=\"application/x-photomaster-project\" />\n                <data android:mimeType=\"application/vnd.photomaster.project\" />\n            </intent-filter>");
+              }
+              if (!xml.includes(".*\\\\.pmd")) {
+                filters.push("            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <data android:scheme=\"file\" />\n                <data android:scheme=\"content\" />\n                <data android:mimeType=\"application/octet-stream\" />\n                <data android:host=\"*\" />\n                <data android:pathPattern=\".*\\\\.pmd\" />\n                <data android:pathPattern=\".*\\\\.pmaster\" />\n                <data android:pathPattern=\".*\\\\.pmdroplet\" />\n                <data android:pathPattern=\".*\\\\.psd\" />\n            </intent-filter>");
+              }
+              if (filters.length) {
+                xml = xml.replace("</activity>", filters.join("\n") + "\n        </activity>");
               }
               fs.writeFileSync(p, xml);
             '
@@ -252,7 +270,7 @@ jobs:
         run: rm -f android/app/release.keystore android/app/ephemeral-release.keystore
 
       - name: Upload PHOTO-MASTER.apk artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_name || 'PHOTO-MASTER-Android' }}
           path: |

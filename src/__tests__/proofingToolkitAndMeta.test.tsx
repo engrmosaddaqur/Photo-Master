@@ -275,6 +275,7 @@ describe('Color-Blindness Proofing, Safe-Zones, Text Styles, Metadata Audit & To
       importedSwatches: 2,
       importedExportPresets: 1,
       importedTextStyles: 1,
+      importedWorkspaceProfiles: 0,
     });
 
     // Re-importing the exact same swatches deduplicates cleanly

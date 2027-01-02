@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useModalEscape } from '../hooks/useModalEscape';
 import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import {
   Check,
   Code2,
@@ -83,6 +84,7 @@ export const DevPipelineModal: React.FC<{
     showGamutWarning,
     setShowGamutWarning,
     showToast,
+    language,
   } = useEditor();
 
   const [tab, setTab] = useState<DevPipelineTab>(initialTab);
@@ -233,7 +235,7 @@ export const DevPipelineModal: React.FC<{
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Developer & UI/UX Asset Pipeline Studio"
+      aria-label={translate(language, 'modal.devPipeline')}
       onClick={onClose}
     >
       <div
@@ -243,12 +245,12 @@ export const DevPipelineModal: React.FC<{
         <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Code2 className="w-4 h-4 text-sky-400" />
-            <h2 className="text-sm font-display font-semibold">Developer &amp; UI/UX Asset Pipeline</h2>
+            <h2 className="text-sm font-display font-semibold">{translate(language, 'modal.devPipeline')}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Developer Pipeline"
+            aria-label={translate(language, 'modal.close')}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
           >
             <X className="w-4 h-4" />

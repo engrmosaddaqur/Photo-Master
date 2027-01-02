@@ -1,4 +1,6 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
@@ -53,8 +55,10 @@ export const PrintModal: React.FC = () => {
     allPresets,
     setResolutionModalOpen,
     showToast,
+    language,
   } = useEditor();
   useModalEscape(printModalOpen, () => setPrintModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(printModalOpen);
 
 
   const [settings, setSettings] = useState<PrintSettings>(() => loadSavedPrintSettings());
@@ -361,9 +365,10 @@ export const PrintModal: React.FC = () => {
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Universal Print Studio"
+        aria-label={translate(language, 'modal.print')}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-5xl max-h-[92vh] rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden flex flex-col text-zinc-900 dark:text-zinc-100 studio-modal-enter"
       >
@@ -375,7 +380,7 @@ export const PrintModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-display font-semibold truncate">
-                Universal Print &amp; Prepress Studio
+                {translate(language, 'modal.print')}
               </h2>
               <p className="text-xs text-zinc-500 truncate">
                 ISO, ANSI &amp; Photo lab sizes · Contact sheets · ICC press output · System Print &amp; PDF
@@ -397,7 +402,7 @@ export const PrintModal: React.FC = () => {
             </button>
             <button
               type="button"
-              aria-label="Close Print Studio"
+              aria-label={translate(language, 'modal.close')}
               onClick={() => setPrintModalOpen(false)}
               className="p-2 rounded-lg text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >

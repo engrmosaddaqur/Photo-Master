@@ -1,4 +1,5 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Focus, Grid3X3, Layers, RefreshCw, SunMedium, Upload, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
@@ -83,6 +84,7 @@ export const CameraCaptureModal: React.FC = () => {
     setIsReady(false);
   }, []);
 
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(cameraModalOpen);
   useModalEscape(cameraModalOpen, () => {
     stopStream();
     setCameraModalOpen(false);
@@ -331,6 +333,7 @@ export const CameraCaptureModal: React.FC = () => {
         stopStream();
         setCameraModalOpen(false);
       }}
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Camera Capture"

@@ -314,7 +314,7 @@ describe('Completion Suite — All 6 Upgrade Groups', () => {
     expect(screen.getAllByText('Portrait Retouch & Smart Grade').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Vector Crest & Vertex Editing')).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText('Close Guided Lessons'));
+    fireEvent.click(screen.getByLabelText('Close'));
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Interactive Guided Lessons' })).toBeNull()
     );

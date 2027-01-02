@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useModalEscape } from '../hooks/useModalEscape';
 import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -70,6 +71,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
     flattenAllLayers,
     lastTileReport,
     showToast,
+    language,
   } = useEditor();
 
   const [tab, setTab] = useState<LayerEngineTab>(initialTab);
@@ -179,7 +181,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Layer Engine & FX Studio"
+      aria-label={translate(language, 'modal.layerEngine')}
     >
       <div className="w-full max-w-5xl rounded-2xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
@@ -187,7 +189,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Layers className="h-4 w-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-semibold">Layer Engine, FX &amp; Scene Graph Studio</h2>
+              <h2 className="text-sm font-semibold">{translate(language, 'modal.layerEngine')}</h2>
               <p className="text-[11px] text-zinc-400">
                 Active: <strong className="text-zinc-200">{selectedLayer?.name ?? 'None'}</strong> · Premultiplied Alpha · Pass-Through vs Normal Isolation
               </p>
@@ -196,7 +198,7 @@ export const LayerEngineModal: React.FC<LayerEngineModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Layer Engine Studio"
+            aria-label={translate(language, 'modal.close')}
             className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
           >
             <X className="h-4 w-4" />

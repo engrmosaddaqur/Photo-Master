@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import {
   Command,
   CornerDownLeft,
@@ -15,10 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { RightPanelTab, ToolId } from '../types/editor';
 import { openUniversalOpenDialog, openUniversalSaveDialog } from './UniversalFileDialog';
 import { VISION_SIM_PRESETS } from '../services/visionSim';
 import { SOCIAL_SAFE_ZONE_PRESETS } from '../services/socialSafeZones';
+import {
+  BUILTIN_WORKSPACE_PROFILES,
+  loadCustomWorkspaceProfiles,
+} from '../services/workspaceProfilesStore';
 
 export interface PaletteCommand {
   id: string;
@@ -111,6 +117,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   useModalEscape(open, onClose);
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(open);
 
   useEffect(() => {
     if (!open) return;
@@ -342,6 +349,92 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       });
     }
 
+    items.push(
+      {
+        id: 'clip-shadows-on',
+        label: 'Exposure Clipping: Show Crushed Shadows (Blue)',
+        category: 'Actions',
+        keywords: 'exposure clipping shadows black crushed overlay warning histogram blue',
+        run: () => {
+          window.dispatchEvent(
+            new CustomEvent('photomaster-set-clipping-preview', {
+              detail: { shadows: true },
+            })
+          );
+        },
+      },
+      {
+        id: 'clip-highlights-on',
+        label: 'Exposure Clipping: Show Blown Highlights (Red)',
+        category: 'Actions',
+        keywords: 'exposure clipping highlights white blown overexposed overlay warning histogram red',
+        run: () => {
+          window.dispatchEvent(
+            new CustomEvent('photomaster-set-clipping-preview', {
+              detail: { highlights: true },
+            })
+          );
+        },
+      },
+      {
+        id: 'clip-both-on',
+        label: 'Exposure Clipping: Show Shadows & Highlights',
+        category: 'Actions',
+        keywords: 'exposure clipping both zebra warning overlay shadows highlights',
+        run: () => {
+          window.dispatchEvent(
+            new CustomEvent('photomaster-set-clipping-preview', {
+              detail: { shadows: true, highlights: true },
+            })
+          );
+        },
+      },
+      {
+        id: 'clip-off',
+        label: 'Exposure Clipping: Hide Warnings',
+        category: 'Actions',
+        keywords: 'exposure clipping off hide clear reset warning overlay',
+        run: () => {
+          window.dispatchEvent(
+            new CustomEvent('photomaster-set-clipping-preview', {
+              detail: { shadows: false, highlights: false },
+            })
+          );
+        },
+      }
+    );
+
+    const workspaceProfiles = [
+      ...BUILTIN_WORKSPACE_PROFILES,
+      ...loadCustomWorkspaceProfiles(),
+    ];
+    for (const profile of workspaceProfiles) {
+      items.push({
+        id: `workspace-profile-${profile.id}`,
+        label: `Workspace Profile: ${profile.name}`,
+        category: 'Actions',
+        keywords: `workspace layout profile desk preset ${profile.name} ${profile.description}`,
+        run: () => {
+          ed.setPlatformMode(profile.platformMode);
+          ed.setShowLeftToolbar(profile.showLeftToolbar);
+          ed.setShowBottomFilmstrip(profile.showBottomFilmstrip);
+          ed.setRightPanelCollapsed(false);
+          ed.setRightPanelTab(profile.rightPanelTab);
+          if (profile.visionMode) {
+            window.dispatchEvent(
+              new CustomEvent('photomaster-set-vision-sim', { detail: profile.visionMode })
+            );
+          }
+          if (profile.safeZoneId) {
+            window.dispatchEvent(
+              new CustomEvent('photomaster-set-safe-zone', { detail: profile.safeZoneId })
+            );
+          }
+          ed.showToast(`Applied workspace profile "${profile.name}"`);
+        },
+      });
+    }
+
     return items;
   }, [ed, onOpenComparisonLab]);
 
@@ -385,9 +478,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Quick Command Palette"
+      aria-label={translate(ed.language, 'modal.commandPalette')}
       onClick={onClose}
       className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4"
     >
@@ -418,7 +512,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search tools, presets, panels, modals, or actions…"
-            aria-label="Command search"
+            aria-label={translate(ed.language, 'modal.commandSearch')}
             className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
           <kbd className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-[#050b12] border border-[#1c334c] text-[10px] font-mono-nums text-slate-400">
@@ -427,7 +521,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Command Palette"
+            aria-label={translate(ed.language, 'modal.close')}
             className="p-1 rounded-lg hover:bg-[#1c334c]/60 text-slate-400 hover:text-slate-100"
           >
             <X className="w-4 h-4" />

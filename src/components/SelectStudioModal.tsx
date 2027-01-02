@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useModalEscape } from '../hooks/useModalEscape';
 import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
+import { translate } from '../i18n/translations';
 import {
   Check,
   Cloud,
@@ -85,6 +86,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
     saveActiveSelectionChannel,
     applySelectAndMaskResult,
     showToast,
+    language,
   } = useEditor();
 
   const [tab, setTab] = useState<SelectStudioTab>(initialTab);
@@ -443,7 +445,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Select Engine & Matting Studio"
+      aria-label={translate(language, 'modal.selectStudio')}
     >
       <div className="w-full max-w-5xl rounded-2xl border border-zinc-700 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
@@ -451,7 +453,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-4 w-4 text-sky-400" />
             <div>
-              <h2 className="text-sm font-semibold">Select Engine &amp; Matting Studio</h2>
+              <h2 className="text-sm font-semibold">{translate(language, 'modal.selectStudio')}</h2>
               <p className="text-[11px] text-zinc-400">
                 8-bit/Float32 soft spatial-gating alpha buffer · Offline Trimap &amp; Color Decontamination
               </p>
@@ -466,7 +468,7 @@ export const SelectStudioModal: React.FC<SelectStudioModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Select Studio"
+              aria-label={translate(language, 'modal.close')}
               className="p-1.5 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
             >
               <X className="h-4 w-4" />

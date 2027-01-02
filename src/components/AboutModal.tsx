@@ -1,23 +1,26 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React from 'react';
 import { X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { BRAND_EMBLEM_URL } from '../services/samplePhotos';
 
 export const AboutModal: React.FC = () => {
-  const { aboutModalOpen, setAboutModalOpen, allPresets } = useEditor();
+  const { aboutModalOpen, setAboutModalOpen, allPresets, language } = useEditor();
   useModalEscape(aboutModalOpen, () => setAboutModalOpen(false));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(aboutModalOpen);
 
   if (!aboutModalOpen) return null;
 
   return (
-    <div role="dialog"
+    <div ref={dialogRef} role="dialog"
       aria-modal="true"
-      aria-label="About PHOTO MASTER"
+      aria-label={translate(language, 'modal.about')}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800">
-          <span className="text-sm font-display font-semibold">About PHOTO MASTER</span>
+          <span className="text-sm font-display font-semibold">{translate(language, 'modal.about')}</span>
           <button
             onClick={() => setAboutModalOpen(false)}
             className="p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"

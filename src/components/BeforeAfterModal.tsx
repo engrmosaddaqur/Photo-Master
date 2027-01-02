@@ -1,12 +1,15 @@
 import { useModalEscape } from '../hooks/useModalEscape';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, SplitSquareHorizontal, X } from 'lucide-react';
 import { useEditor } from '../state/EditorContext';
+import { translate } from '../i18n/translations';
 import { renderDocumentToCanvas } from '../layers/compositor';
 
 export const BeforeAfterModal: React.FC = () => {
-  const { activeDoc, activePreset, comparisonMode, setComparisonMode } = useEditor();
+  const { activeDoc, activePreset, comparisonMode, setComparisonMode, language } = useEditor();
   useModalEscape(comparisonMode === 'fullscreen', () => setComparisonMode('none'));
+  const dialogRef = useAccessibleDialog<HTMLDivElement>(comparisonMode === 'fullscreen');
 
   const [split, setSplit] = useState(50);
   const [dragging, setDragging] = useState(false);
@@ -66,13 +69,13 @@ export const BeforeAfterModal: React.FC = () => {
   if (comparisonMode !== 'fullscreen' || !activeDoc) return null;
 
   return (
-    <div role="dialog"
+    <div ref={dialogRef} role="dialog"
       aria-modal="true"
-      aria-label="Before and After Comparison"
+      aria-label={translate(language, 'modal.beforeAfter')}
       className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col studio-modal-enter">
       <div className="flex items-center justify-between px-6 py-3 border-b border-zinc-800">
         <div className="flex items-center gap-3 text-sm">
-          <span className="font-display font-semibold text-zinc-100">Full-Screen Comparison</span>
+          <span className="font-display font-semibold text-zinc-100">{translate(language, 'modal.beforeAfter')}</span>
           <span className="text-zinc-500">·</span>
           <span className="text-zinc-400">
             {activePreset ? `${activePreset.name} (${activeDoc.presetIntensity}%)` : 'Manual Adjustments'}
