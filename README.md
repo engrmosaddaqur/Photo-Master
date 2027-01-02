@@ -36,8 +36,7 @@ npm run build
 
 Every push to `main` / `master`, version tag (`v*`), or manual workflow dispatch builds native installers automatically on GitHub Actions:
 
-- **Android APK (`PHOTO-MASTER.apk`)**: Built with Capacitor 7 + Java 21 + Android SDK 35 (`.github/workflows/build-android.yml` and `.github/workflows/release.yml`).
-- **Windows 64-bit Installer (`PHOTO-MASTER-Setup.exe`) & Portable (`PHOTO-MASTER-Portable.exe`)**: Built with Tauri v2 + Rust MSVC + NSIS (`.github/workflows/build-windows.yml` and `.github/workflows/release.yml`).
-- **One-Click Downloads**: Open **Releases → Latest** on GitHub (or download the `PHOTO-MASTER-APK-and-EXE`, `PHOTO-MASTER-Android`, or `PHOTO-MASTER-Windows` artifacts directly from any GitHub Actions run).
+- **Single Unified Workflow (`.github/workflows/release.yml`)**: Validates typecheck/tests/build once, compiles both **Android APK (`PHOTO-MASTER.apk`)** (Capacitor 7 + Java 21 + Android SDK 35) and **Windows 64-bit Installer (`PHOTO-MASTER-Setup.exe`) & Portable (`PHOTO-MASTER-Portable.exe`)** (Tauri v2 + Rust MSVC + NSIS) in parallel, and publishes them together in one release bundle.
+- **One-Click Downloads**: Open **Releases → Latest** on GitHub (or download the `PHOTO-MASTER-APK-and-EXE`, `release-android`, or `release-windows` artifacts directly from the workflow run).
 - **Optional Play Store / Release Keystore Secrets**: Set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` in GitHub Repository Secrets for production release signing; otherwise an installable APK is signed automatically.
 

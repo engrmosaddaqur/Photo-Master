@@ -298,25 +298,24 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
     expect(translate('ar', 'menu.layer')).toBe('طبقة');
   });
 
-  it('validates GitHub Actions APK and Windows EXE workflow and native packaging manifests', () => {
+  it('validates unified GitHub Actions APK + EXE workflow and native packaging manifests', () => {
     const rootDir = path.resolve(__dirname, '../..');
-    const androidWf = fs.readFileSync(path.join(rootDir, '.github/workflows/build-android.yml'), 'utf8');
-    const windowsWf = fs.readFileSync(path.join(rootDir, '.github/workflows/build-windows.yml'), 'utf8');
-    const releaseWf = fs.readFileSync(path.join(rootDir, '.github/workflows/release.yml'), 'utf8');
+    const workflowsDir = path.join(rootDir, '.github/workflows');
+    const workflowFiles = fs.readdirSync(workflowsDir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'));
+    expect(workflowFiles).toEqual(['release.yml']);
+
+    const releaseWf = fs.readFileSync(path.join(workflowsDir, 'release.yml'), 'utf8');
     const capCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'capacitor.config.json'), 'utf8'));
     const tauriCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf8'));
 
-    expect(androidWf).toContain('npx --yes cap add android');
-    expect(androidWf).toContain('npx --yes cap sync android');
-    expect(androidWf).toContain('./gradlew assemble');
-    expect(androidWf).toContain('PHOTO-MASTER.apk');
-
-    expect(windowsWf).toContain('x86_64-pc-windows-msvc');
-    expect(windowsWf).toContain('tauri build');
-    expect(windowsWf).toContain('--bundles nsis');
-    expect(windowsWf).toContain('PHOTO-MASTER-Setup.exe');
-
+    expect(releaseWf).toContain('npx --yes cap add android');
+    expect(releaseWf).toContain('npx --yes cap sync android');
+    expect(releaseWf).toContain('./gradlew assemble');
     expect(releaseWf).toContain('PHOTO-MASTER.apk');
+
+    expect(releaseWf).toContain('x86_64-pc-windows-msvc');
+    expect(releaseWf).toContain('tauri build');
+    expect(releaseWf).toContain('--bundles nsis');
     expect(releaseWf).toContain('PHOTO-MASTER-Setup.exe');
     expect(releaseWf).toContain('PHOTO-MASTER-Portable.exe');
     expect(releaseWf).toContain('PHOTO-MASTER-APK-and-EXE');
@@ -337,13 +336,9 @@ describe('Universal Pro Studio Engines (All 6 Pillars + CI)', () => {
     expect(fs.existsSync(path.join(rootDir, 'public/pwa-512x512.png'))).toBe(true);
     expect(fs.existsSync(path.join(rootDir, 'public/pwa-maskable-512x512.png'))).toBe(true);
 
-    expect(androidWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
-    expect(androidWf).toContain('ic_launcher.png');
-    expect(androidWf).toContain('ic_launcher_background.xml');
-    expect(windowsWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
-    expect(windowsWf).toContain('PHOTO-MASTER-Portable.exe');
-    expect(releaseWf).toContain('./.github/workflows/build-android.yml');
-    expect(releaseWf).toContain('./.github/workflows/build-windows.yml');
+    expect(releaseWf).toContain('Photo_Master_Neon_Lens_Icon_eea1fce2.png');
+    expect(releaseWf).toContain('ic_launcher.png');
+    expect(releaseWf).toContain('ic_launcher_background.xml');
 
     const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
     expect(indexHtml).toContain('/apple-touch-icon.png');
